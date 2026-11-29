@@ -71,11 +71,12 @@ test('falls back to clean host for other domains', () => {
 })
 
 console.log('character playlist field')
-test('character entity definition includes playlist URL field', () => {
+test('character entity definition includes playlist URL field at the end', () => {
   const charDef = BUILTIN_TYPES.find((t) => t.key === 'character')
   assert.ok(charDef, 'character type exists')
-  const field = charDef.fields.find((f) => f.key === 'playlist')
-  assert.ok(field, 'playlist field exists')
+  const field = charDef.fields.at(-1)
+  assert.ok(field, 'last field exists')
+  assert.equal(field.key, 'playlist')
   assert.equal(field.label, 'Плейлист')
   assert.equal(field.kind, 'url')
   assert.equal(field.icon, 'list-music')

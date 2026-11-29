@@ -57,6 +57,11 @@ async function save() {
         <span class="faint small">Автор статьи и мастера могут редактировать всегда. Статьи с секретами мастера игрокам недоступны для правки.</span>
       </div>
       <label class="field"><span>Всплывающая подсказка (вместо начала текста)</span><textarea v-model="tooltip" class="input" rows="2" maxlength="500" placeholder="Короткое описание для карточки при наведении" /></label>
+      <label v-if="world.isMaster" class="field"><span>Тип статьи</span>
+        <select v-model="type" class="input"><option v-for="t in allTypes()" :key="t.key" :value="t.key">{{ t.label }}</option></select>
+        <span v-if="type !== entity.type" class="faint small">Поля типа «{{ typeDef(entity.type).label }}» сохранятся в данных, но могут не отображаться.</span>
+      </label>
+      <label class="check"><input v-model="isTemplate" type="checkbox" /> Шаблон: предлагать как основу при создании новых статей этого типа</label>
       <div v-if="type === 'character'" class="field">
         <span>Плейлист</span>
         <div class="row gap-sm">
@@ -67,11 +72,6 @@ async function save() {
         <span v-if="badPlaylist" class="url-warn small">Укажите корректную ссылку (http:// или https://)</span>
         <span v-else class="faint small">Ссылка на плейлист персонажа (YouTube, Spotify и т. п.) — отображается в карточке персонажа.</span>
       </div>
-      <label v-if="world.isMaster" class="field"><span>Тип статьи</span>
-        <select v-model="type" class="input"><option v-for="t in allTypes()" :key="t.key" :value="t.key">{{ t.label }}</option></select>
-        <span v-if="type !== entity.type" class="faint small">Поля типа «{{ typeDef(entity.type).label }}» сохранятся в данных, но могут не отображаться.</span>
-      </label>
-      <label class="check"><input v-model="isTemplate" type="checkbox" /> Шаблон: предлагать как основу при создании новых статей этого типа</label>
     </div>
     <template #footer>
       <button class="btn" @click="emit('close')">Отмена</button>

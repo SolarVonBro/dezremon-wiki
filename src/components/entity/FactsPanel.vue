@@ -115,15 +115,21 @@ function removeOrg(r: OrgMembership) {
 
 const shown = computed(() => def.value.fields.filter((f) => {
   const v = props.entity.fields?.[f.key]
-  if (f.kind === 'pairs') return false
+  if (f.kind === 'pairs' || f.kind === 'url') return false
   if (props.editing) return true
   if (f.kind === 'bool') return !!v
-  if (f.kind === 'url') return typeof v === 'string' && v.trim().length > 0
   if (Array.isArray(v)) return v.length > 0
   return v !== undefined && v !== null && v !== ''
 }))
 const pairFields = computed(() => def.value.fields.filter((f) => f.kind === 'pairs' && (props.editing || pairs(f.key).length)))
-const hasAnything = computed(() => props.editing || shown.value.length || visibleOrgRows.value.length || props.entity.kind || props.entity.parentId || pairFields.value.length)
+const urlFields = computed(() => def.value.fields.filter((f) => {
+  if (f.kind !== 'url') return false
+  if (props.editing) return true
+  const v = props.entity.fields?.[f.key]
+  return typeof v === 'string' && v.trim().length > 0
+}))
+const hasMainFacts = computed(() => shown.value.length > 0 || (props.entity.type === 'character' && visibleOrgRows.value.length > 0) || !!props.entity.kind || !!(props.entity.parentId && def.value.parentLabel))
+const hasAnything = computed(() => props.editing || hasMainFacts.value || pairFields.value.length || urlFields.value.length)
 const pickTypes = (f: FieldDef) => f.target ?? allTypes().map((t) => t.key)
 const PAIR_PRIVATE_HINT = 'Для скрытых от игроков деталей используйте приватные атрибуты или секретные блоки.'
 </script>
@@ -131,7 +137,7 @@ const PAIR_PRIVATE_HINT = 'Для скрытых от игроков детал�
 <template>
   <div v-if="hasAnything" class="card card-pad" :class="{ 'facts-edit': editing }">
     <div class="section-title">{{ def.label }}</div>
-    <dl v-if="!editing" class="facts">
+    <dl v-if="!editing && (hasMainFacts || (!pairFields.length && urlFields.length))" class="facts">
       <template v-if="entity.kind"><dt>Тип</dt><dd>{{ entity.kind }}</dd></template>
       <template v-if="entity.parentId && def.parentLabel"><dt>{{ def.parentLabel }}</dt><dd><EntityLink :id="entity.parentId" /></dd></template>
       <template v-for="f in shown" :key="f.key">
@@ -141,14 +147,6 @@ const PAIR_PRIVATE_HINT = 'Для скрытых от игроков детал�
           <template v-else-if="f.kind === 'entities'"><EntityLink v-for="id in entity.fields[f.key]" :key="id" :id="id" /></template>
           <template v-else-if="f.kind === 'bool'">да</template>
           <template v-else-if="f.kind === 'color'"><span class="swatch-sm" :style="{ background: entity.fields[f.key] }" /> {{ entity.fields[f.key] }}</template>
-          <template v-else-if="f.kind === 'url'">
-            <a v-if="safeHttpUrl(entity.fields[f.key])" class="fact-link" :href="safeHttpUrl(entity.fields[f.key])!" target="_blank" rel="noopener noreferrer" :title="safeHttpUrl(entity.fields[f.key])!">
-              <Icon :name="f.icon || 'external-link'" :size="14" />
-              <span class="ellipsis">{{ urlLabel(safeHttpUrl(entity.fields[f.key])!) }}</span>
-              <Icon v-if="f.icon" name="external-link" :size="12" class="faint" />
-            </a>
-            <template v-else>{{ entity.fields[f.key] }}</template>
-          </template>
           <template v-else>{{ entity.fields[f.key] }}</template>
         </dd>
       </template>
@@ -162,8 +160,21 @@ const PAIR_PRIVATE_HINT = 'Для скрытых от игроков детал�
           </div>
         </dd>
       </template>
+      <template v-if="!pairFields.length">
+        <template v-for="f in urlFields" :key="f.key">
+          <dt>{{ f.label }}</dt>
+          <dd>
+            <a v-if="safeHttpUrl(entity.fields[f.key])" class="fact-link" :href="safeHttpUrl(entity.fields[f.key])!" target="_blank" rel="noopener noreferrer" :title="safeHttpUrl(entity.fields[f.key])!">
+              <Icon :name="f.icon || 'external-link'" :size="14" />
+              <span class="ellipsis">{{ urlLabel(safeHttpUrl(entity.fields[f.key])!) }}</span>
+              <Icon v-if="f.icon" name="external-link" :size="12" class="faint" />
+            </a>
+            <template v-else>{{ entity.fields[f.key] }}</template>
+          </dd>
+        </template>
+      </template>
     </dl>
-    <div v-else class="stack-sm">
+    <div v-else-if="editing" class="stack-sm">
       <div v-if="entity.type === 'character'" class="field"><span>Тип персонажа</span><CharTypeSwitch compact :model-value="charTypeOfKind(entity.kind)" @update:model-value="setCharType" /></div>
       <label class="field"><span>Тип (подтип)</span><input ref="kindInput" v-model="kind" class="input input-sm" :placeholder="def.kindPlaceholder" @blur="saveKind" /></label>
       <label v-if="def.parentLabel" class="field"><span>{{ def.parentLabel }}</span><EntityPicker :model-value="entity.parentId" :types="[entity.type]" :exclude="[entity.id]" @update:model-value="setParent" /></label>
@@ -176,28 +187,6 @@ const PAIR_PRIVATE_HINT = 'Для скрытых от игроков детал�
         </label>
         <label v-else-if="f.kind === 'bool'" class="check small"><input type="checkbox" :checked="!!entity.fields[f.key]" @change="setField(f.key, ($event.target as HTMLInputElement).checked)" /> {{ f.label }}</label>
         <label v-else-if="f.kind === 'color'" class="field"><span>{{ f.label }}</span><input type="color" class="input input-sm" style="height: 32px; padding: 2px" :value="entity.fields[f.key] || '#c9a227'" @change="setField(f.key, ($event.target as HTMLInputElement).value)" /></label>
-        <div v-else-if="f.kind === 'url'" class="field">
-          <span>{{ f.label }}</span>
-          <div class="row gap-sm">
-            <input
-              v-model="local[f.key]"
-              class="input input-sm grow"
-              :class="{ bad: isBadUrl(f.key) }"
-              type="url"
-              maxlength="1000"
-              :placeholder="f.placeholder || 'https://…'"
-              @blur="saveUrl(f.key)"
-              @keydown.enter="($event.target as HTMLInputElement).blur()"
-            />
-            <a v-if="safeHttpUrl(local[f.key])" class="icon-btn url-act" :href="safeHttpUrl(local[f.key])!" target="_blank" rel="noopener noreferrer" title="Открыть ссылку">
-              <Icon name="external-link" :size="14" />
-            </a>
-            <button v-if="local[f.key]" type="button" class="icon-btn url-act" title="Очистить" @mousedown.prevent @click="clearUrl(f.key)">
-              <Icon name="x" :size="14" />
-            </button>
-          </div>
-          <span v-if="isBadUrl(f.key)" class="url-warn small">Укажите корректную ссылку (http:// или https://)</span>
-        </div>
         <div v-else-if="f.kind === 'entity'" class="field"><span>{{ f.label }}</span><EntityPicker :model-value="entity.fields[f.key] ?? null" :types="pickTypes(f)" @update:model-value="(v) => setField(f.key, v)" /></div>
         <div v-else-if="f.kind === 'entities'" class="field"><span>{{ f.label }}</span>
           <div class="row wrap gap-sm">
@@ -250,6 +239,47 @@ const PAIR_PRIVATE_HINT = 'Для скрытых от игроков детал�
         <button class="btn btn-sm btn-ghost" :title="PAIR_PRIVATE_HINT" @click="setPairs(f.key, [...pairs(f.key), { name: '', value: '' }])"><Icon name="plus" :size="14" /> Добавить ({{ f.placeholder }})</button>
       </div>
     </div>
+
+    <div v-if="!editing && pairFields.length && urlFields.length" class="url-tail">
+      <dl class="facts">
+        <template v-for="f in urlFields" :key="f.key">
+          <dt>{{ f.label }}</dt>
+          <dd>
+            <a v-if="safeHttpUrl(entity.fields[f.key])" class="fact-link" :href="safeHttpUrl(entity.fields[f.key])!" target="_blank" rel="noopener noreferrer" :title="safeHttpUrl(entity.fields[f.key])!">
+              <Icon :name="f.icon || 'external-link'" :size="14" />
+              <span class="ellipsis">{{ urlLabel(safeHttpUrl(entity.fields[f.key])!) }}</span>
+              <Icon v-if="f.icon" name="external-link" :size="12" class="faint" />
+            </a>
+            <template v-else>{{ entity.fields[f.key] }}</template>
+          </dd>
+        </template>
+      </dl>
+    </div>
+
+    <div v-if="editing && urlFields.length" class="url-tail stack-sm">
+      <div v-for="f in urlFields" :key="f.key" class="field">
+        <span>{{ f.label }}</span>
+        <div class="row gap-sm">
+          <input
+            v-model="local[f.key]"
+            class="input input-sm grow"
+            :class="{ bad: isBadUrl(f.key) }"
+            type="url"
+            maxlength="1000"
+            :placeholder="f.placeholder || 'https://…'"
+            @blur="saveUrl(f.key)"
+            @keydown.enter="($event.target as HTMLInputElement).blur()"
+          />
+          <a v-if="safeHttpUrl(local[f.key])" class="icon-btn url-act" :href="safeHttpUrl(local[f.key])!" target="_blank" rel="noopener noreferrer" title="Открыть ссылку">
+            <Icon name="external-link" :size="14" />
+          </a>
+          <button v-if="local[f.key]" type="button" class="icon-btn url-act" title="Очистить" @mousedown.prevent @click="clearUrl(f.key)">
+            <Icon name="x" :size="14" />
+          </button>
+        </div>
+        <span v-if="isBadUrl(f.key)" class="url-warn small">Укажите корректную ссылку (http:// или https://)</span>
+      </div>
+    </div>
   </div>
 </template>
 
@@ -259,6 +289,7 @@ const PAIR_PRIVATE_HINT = 'Для скрытых от игроков детал�
 .org-view-row { line-height: 1.35; }
 .org-edit-row { display: flex; flex-direction: column; gap: 5px; padding: 6px 8px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface-2); }
 .org-status { width: auto; flex-shrink: 0; padding: 2px 6px; font-size: 12px; }
+.url-tail { margin-top: 14px; padding-top: 10px; border-top: 1px solid var(--border); }
 .fact-link { display: inline-flex; align-items: center; gap: 5px; max-width: 100%; min-width: 0; }
 .fact-link > .icon { flex-shrink: 0; }
 .url-act { width: 26px; height: 26px; flex-shrink: 0; }
