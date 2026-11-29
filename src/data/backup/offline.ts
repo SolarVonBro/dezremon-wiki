@@ -2,6 +2,7 @@
 // Opens from disk without the app: html/index.html lists every article, each article is
 // html/<type>/<slug>-<id>.html, images are taken from ../../images/<id>.<ext>.
 import { sanitize } from '@/data/html'
+import { safeHttpUrl, urlLabel } from '@/data/urls'
 import { escapeHtml, slugify } from '@/data/util'
 import { BUILTIN_TYPES, customTypeDef, type EntityTypeDef } from '@/model/entityTypes'
 import type {
@@ -241,6 +242,10 @@ export function buildOfflineSite(input: OfflineInput): Map<string, string> {
         return `<dl class="pairs">${items.map((p: any) => `<dt>${escapeHtml(String(p.name ?? ''))}</dt><dd>${escapeHtml(String(p.value ?? ''))}</dd>`).join('')}</dl>`
       }
       case 'color': return `<span class="swatch" style="background:${escapeHtml(String(v))}"></span>${escapeHtml(String(v))}`
+      case 'url': {
+        const href = safeHttpUrl(String(v))
+        return href ? `<a href="${escapeHtml(href)}" target="_blank" rel="noopener noreferrer">${escapeHtml(urlLabel(href))}</a>` : escapeHtml(String(v))
+      }
       default: return typeof v === 'object' ? '' : escapeHtml(String(v))
     }
   }

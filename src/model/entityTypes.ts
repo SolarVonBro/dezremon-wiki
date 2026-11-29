@@ -1,6 +1,6 @@
 import type { CustomType } from './types'
 
-export type FieldKind = 'text' | 'textarea' | 'number' | 'bool' | 'entity' | 'entities' | 'pairs' | 'color' | 'select'
+export type FieldKind = 'text' | 'textarea' | 'number' | 'bool' | 'entity' | 'entities' | 'pairs' | 'color' | 'select' | 'url'
 
 export interface FieldDef {
   key: string
@@ -9,6 +9,7 @@ export interface FieldDef {
   /** For entity/entities: allowed target types. */
   target?: string[]
   placeholder?: string
+  icon?: string
   options?: { value: string; label: string }[]
 }
 
@@ -44,6 +45,7 @@ export const BUILTIN_TYPES: EntityTypeDef[] = [
       loc(),
       { key: 'raceIds', label: 'Расы', kind: 'entities', target: ['race'] },
       { key: 'familyIds', label: 'Семьи', kind: 'entities', target: ['family'] },
+      { key: 'playlist', label: 'Плейлист', kind: 'url', icon: 'list-music', placeholder: 'https://www.youtube.com/playlist?list=…' },
       { key: 'appearance', label: 'Внешность', kind: 'pairs', placeholder: 'Рост, глаза, волосы…' },
       { key: 'personality', label: 'Личность', kind: 'pairs', placeholder: 'Цели, страхи, черты…' },
     ],

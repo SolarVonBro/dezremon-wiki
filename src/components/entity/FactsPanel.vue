@@ -8,6 +8,7 @@ import EntityLink from '@/components/common/EntityLink.vue'
 import EntityPicker from '@/components/common/EntityPicker.vue'
 import CharTypeSwitch from './CharTypeSwitch.vue'
 import { CHAR_TYPE_KIND, charTypeOfKind, type CharType } from '@/data/charType'
+import { safeHttpUrl, urlLabel } from '@/data/urls'
 import type { Entity, OrgMembership } from '@/model/types'
 
 const props = defineProps<{ entity: Entity; editing: boolean }>()
@@ -19,7 +20,7 @@ const kind = ref(props.entity.kind)
 const aliases = ref(props.entity.aliases.join(', '))
 const local = ref<Record<string, any>>({ ...props.entity.fields })
 const kindInput = ref<HTMLInputElement | null>(null)
-watch(() => props.entity, (e) => {
+watch(() => [props.entity, props.editing] as const, ([e]) => {
   // the type also changes from the PC / NPC switch and the tags: keep it fresh unless it is being typed
   if (document.activeElement !== kindInput.value) kind.value = e.kind
   if (document.activeElement?.closest('.facts-edit')) return
@@ -30,6 +31,26 @@ watch(() => props.entity, (e) => {
 function setField(key: string, value: any) {
   local.value[key] = value
   void world.updateEntity(props.entity.id, { fields: { ...props.entity.fields, [key]: value } })
+}
+function saveUrl(key: string) {
+  const raw = String(local.value[key] ?? '').trim()
+  if (!raw) {
+    local.value[key] = ''
+    if (props.entity.fields?.[key]) setField(key, '')
+    return
+  }
+  const href = safeHttpUrl(raw)
+  if (!href) return
+  local.value[key] = href
+  if (href !== (props.entity.fields?.[key] ?? '')) setField(key, href)
+}
+function clearUrl(key: string) {
+  local.value[key] = ''
+  if (props.entity.fields?.[key]) setField(key, '')
+}
+function isBadUrl(key: string): boolean {
+  const raw = String(local.value[key] ?? '').trim()
+  return !!raw && !safeHttpUrl(raw)
 }
 function saveKind() { if (kind.value !== props.entity.kind) void world.updateEntity(props.entity.id, { kind: kind.value.trim() }) }
 // characters: PC / NPC / no type is the same «Тип» field (the PC / NPC tags follow it in the store)
@@ -97,6 +118,7 @@ const shown = computed(() => def.value.fields.filter((f) => {
   if (f.kind === 'pairs') return false
   if (props.editing) return true
   if (f.kind === 'bool') return !!v
+  if (f.kind === 'url') return typeof v === 'string' && v.trim().length > 0
   if (Array.isArray(v)) return v.length > 0
   return v !== undefined && v !== null && v !== ''
 }))
@@ -119,6 +141,14 @@ const PAIR_PRIVATE_HINT = 'Для скрытых от игроков детал�
           <template v-else-if="f.kind === 'entities'"><EntityLink v-for="id in entity.fields[f.key]" :key="id" :id="id" /></template>
           <template v-else-if="f.kind === 'bool'">да</template>
           <template v-else-if="f.kind === 'color'"><span class="swatch-sm" :style="{ background: entity.fields[f.key] }" /> {{ entity.fields[f.key] }}</template>
+          <template v-else-if="f.kind === 'url'">
+            <a v-if="safeHttpUrl(entity.fields[f.key])" class="fact-link" :href="safeHttpUrl(entity.fields[f.key])!" target="_blank" rel="noopener noreferrer" :title="safeHttpUrl(entity.fields[f.key])!">
+              <Icon :name="f.icon || 'external-link'" :size="14" />
+              <span class="ellipsis">{{ urlLabel(safeHttpUrl(entity.fields[f.key])!) }}</span>
+              <Icon v-if="f.icon" name="external-link" :size="12" class="faint" />
+            </a>
+            <template v-else>{{ entity.fields[f.key] }}</template>
+          </template>
           <template v-else>{{ entity.fields[f.key] }}</template>
         </dd>
       </template>
@@ -146,6 +176,28 @@ const PAIR_PRIVATE_HINT = 'Для скрытых от игроков детал�
         </label>
         <label v-else-if="f.kind === 'bool'" class="check small"><input type="checkbox" :checked="!!entity.fields[f.key]" @change="setField(f.key, ($event.target as HTMLInputElement).checked)" /> {{ f.label }}</label>
         <label v-else-if="f.kind === 'color'" class="field"><span>{{ f.label }}</span><input type="color" class="input input-sm" style="height: 32px; padding: 2px" :value="entity.fields[f.key] || '#c9a227'" @change="setField(f.key, ($event.target as HTMLInputElement).value)" /></label>
+        <div v-else-if="f.kind === 'url'" class="field">
+          <span>{{ f.label }}</span>
+          <div class="row gap-sm">
+            <input
+              v-model="local[f.key]"
+              class="input input-sm grow"
+              :class="{ bad: isBadUrl(f.key) }"
+              type="url"
+              maxlength="1000"
+              :placeholder="f.placeholder || 'https://…'"
+              @blur="saveUrl(f.key)"
+              @keydown.enter="($event.target as HTMLInputElement).blur()"
+            />
+            <a v-if="safeHttpUrl(local[f.key])" class="icon-btn url-act" :href="safeHttpUrl(local[f.key])!" target="_blank" rel="noopener noreferrer" title="Открыть ссылку">
+              <Icon name="external-link" :size="14" />
+            </a>
+            <button v-if="local[f.key]" type="button" class="icon-btn url-act" title="Очистить" @mousedown.prevent @click="clearUrl(f.key)">
+              <Icon name="x" :size="14" />
+            </button>
+          </div>
+          <span v-if="isBadUrl(f.key)" class="url-warn small">Укажите корректную ссылку (http:// или https://)</span>
+        </div>
         <div v-else-if="f.kind === 'entity'" class="field"><span>{{ f.label }}</span><EntityPicker :model-value="entity.fields[f.key] ?? null" :types="pickTypes(f)" @update:model-value="(v) => setField(f.key, v)" /></div>
         <div v-else-if="f.kind === 'entities'" class="field"><span>{{ f.label }}</span>
           <div class="row wrap gap-sm">
@@ -207,4 +259,9 @@ const PAIR_PRIVATE_HINT = 'Для скрытых от игроков детал�
 .org-view-row { line-height: 1.35; }
 .org-edit-row { display: flex; flex-direction: column; gap: 5px; padding: 6px 8px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface-2); }
 .org-status { width: auto; flex-shrink: 0; padding: 2px 6px; font-size: 12px; }
+.fact-link { display: inline-flex; align-items: center; gap: 5px; max-width: 100%; min-width: 0; }
+.fact-link > .icon { flex-shrink: 0; }
+.url-act { width: 26px; height: 26px; flex-shrink: 0; }
+.input.bad { border-color: var(--danger); }
+.url-warn { color: var(--danger); }
 </style>
