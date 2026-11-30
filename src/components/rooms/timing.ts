@@ -17,13 +17,20 @@ export function itemEnd(it: QueueItem | null | undefined, duration: number): num
   return duration || 0
 }
 
+/** Whether the track repeats its single current item locally instead of advancing to another item. */
+export function trackLoopsLocally(t: Pick<RoomTrack, 'loop' | 'autoNext'>, itemCount: number): boolean {
+  if (t.loop === 'one') return true
+  return t.autoNext !== false && t.loop === 'all' && itemCount === 1
+}
+
 /** Video seconds since the item's start where the track is right now (not wrapped). */
-export function trackRel(t: Pick<RoomTrack, 'playing' | 'position' | 'at'>, it: QueueItem | null | undefined, serverNow: number): number {
-  return t.playing ? t.position + (Math.max(0, serverNow - t.at) / 1000) * itemRate(it) : t.position
+export function trackRel(t: Pick<RoomTrack, 'playing' | 'position' | 'at' | 'pendingAt'>, it: QueueItem | null | undefined, serverNow: number): number {
+  if (!t.playing || t.pendingAt) return t.position
+  return t.position + (Math.max(0, serverNow - t.at) / 1000) * itemRate(it)
 }
 
 /** Expected video time; a single repeating item loops inside its interval. */
-export function expectedTime(t: Pick<RoomTrack, 'playing' | 'position' | 'at'>, it: QueueItem | null | undefined, duration: number, serverNow: number, loops: boolean): number {
+export function expectedTime(t: Pick<RoomTrack, 'playing' | 'position' | 'at' | 'pendingAt'>, it: QueueItem | null | undefined, duration: number, serverNow: number, loops: boolean): number {
   const s = itemStart(it)
   const e = itemEnd(it, duration)
   let rel = trackRel(t, it, serverNow)

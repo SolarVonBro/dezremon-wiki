@@ -4,7 +4,7 @@ import { errorText } from '@/data/util'
 import { ref } from 'vue'
 import { useSession } from '@/stores/session'
 import { addItems, makeItem } from '@/data/rooms'
-import { fetchTitle, fetchTitles, formatTime, parseYouTube, playlistIdsViaPlayer, playlistViaApi, searchYouTube, thumbUrl, type SearchResult } from './youtube'
+import { fetchSingleVideoInfo, fetchTitles, formatTime, parseYouTube, playlistIdsViaPlayer, playlistViaApi, searchYouTube, thumbUrl, type SearchResult } from './youtube'
 import Icon from '@/components/common/Icon.vue'
 import type { QueueItem } from '@/model/types'
 import { toast } from '@/components/common/toast'
@@ -41,12 +41,14 @@ async function submit() {
   if (!s || busy.value) return
   const p = parseYouTube(s)
   try {
-    if (p?.listId && (!p.videoId || confirm('Это ссылка на плейлист. Добавить весь плейлист? (Отмена — только это видео)'))) {
+    // Auto-generated YouTube Mixes (RD...) are not importable playlists; when a videoId is also present, add the video directly.
+    const usableListId = p?.listId && !(p.videoId && /^RD/.test(p.listId)) ? p.listId : undefined
+    if (usableListId && (!p?.videoId || confirm('Это ссылка на плейлист. Добавить весь плейлист? (Отмена — только это видео)'))) {
       busy.value = 'Загружаю плейлист…'
       let list: Array<{ videoId: string; title: string; duration: number }>
-      if (props.apiKey) list = await playlistViaApi(p.listId, props.apiKey)
+      if (props.apiKey) list = await playlistViaApi(usableListId, props.apiKey)
       else {
-        const ids = (await playlistIdsViaPlayer(p.listId)).slice(0, 200)
+        const ids = (await playlistIdsViaPlayer(usableListId)).slice(0, 200)
         busy.value = `Названия: 0 / ${ids.length}…`
         const titles = await fetchTitles(ids)
         list = ids.map((id) => ({ videoId: id, title: titles.get(id) ?? '', duration: 0 }))
@@ -57,7 +59,8 @@ async function submit() {
       text.value = ''
     } else if (p?.videoId) {
       busy.value = 'Добавляю…'
-      await add([{ videoId: p.videoId, title: await fetchTitle(p.videoId), duration: 0 }])
+      const info = await fetchSingleVideoInfo(p.videoId, props.apiKey)
+      await add([{ videoId: p.videoId, title: info.title, duration: info.duration }])
       text.value = ''
     } else if (props.apiKey) {
       busy.value = 'Ищу…'

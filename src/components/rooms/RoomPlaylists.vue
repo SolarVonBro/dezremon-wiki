@@ -1,7 +1,8 @@
 <script setup lang="ts">
 // Playlists of the room in the side panel — the music always plays one of them (there is no separate queue).
 // One playlist is always open (the switcher in the header changes it); new music goes into it from the add field
-// above the player. Clicking a song plays the playlist from it; edits apply live. Rows are reordered by dragging.
+// above the player. Clicking a song plays the playlist from it; edits apply live. Rows are reordered by dragging
+// and scroll independently via the mouse wheel.
 import { computed, ref } from 'vue'
 import { useSession } from '@/stores/session'
 import {
@@ -11,6 +12,8 @@ import {
 import { errorText, plural } from '@/data/util'
 import { formatTime, thumbUrl, watchUrl } from './youtube'
 import { timingLabel } from './timing'
+import { unavailShort, type UnavailInfo } from './availability'
+import type { AffectedListener } from './RoomLayer.vue'
 import { useDragSort } from './dragSort'
 import ItemEditor from './ItemEditor.vue'
 import Icon from '@/components/common/Icon.vue'
@@ -18,16 +21,23 @@ import Dropdown from '@/components/common/Dropdown.vue'
 import { toast } from '@/components/common/toast'
 import type { QueueItem, RoomPlaylist, RoomTrack } from '@/model/types'
 
-const props = defineProps<{
+const props = withDefaults(defineProps<{
   rid: string
   playlists: RoomPlaylist[]
   /** the playlist shown (chosen by the room page, remembered per browser) */
   open: RoomPlaylist | null
   tracks: RoomTrack[]
   canControl: boolean
+  isHost?: boolean
+  durations?: Record<string, number>
   /** video time of the main track right now (re-anchoring when the playing song's start/speed changes) */
   mainNowTime: () => number
-}>()
+  /** returns unavailability info for the current viewer, or null if available */
+  myUnavailOf?: (videoId: string) => UnavailInfo | null
+  /** returns present listeners who cannot play this video (for host/admin view) */
+  adminUnavailOf?: (videoId: string) => AffectedListener[]
+}>(), { isHost: false, durations: () => ({}), myUnavailOf: () => null, adminUnavailOf: () => [] })
+
 const emit = defineEmits<{ select: [pid: string] }>()
 const session = useSession()
 const uid = () => session.user!.uid
@@ -42,7 +52,8 @@ const playersOf = (pid: string) => props.tracks.filter((t) => t.playlistId === p
 /** where a click on a song plays: the track already playing this playlist (music first), else the music */
 const targetOf = (pid: string) => [...playersOf(pid)].sort((a, b) => (a.kind === 'main' ? -1 : 0) - (b.kind === 'main' ? -1 : 0))[0] ?? main.value
 const playingIn = (pid: string, itemId: string) => playersOf(pid).find((t) => t.current === itemId) ?? null
-const total = (p: RoomPlaylist) => p.items.reduce((s, x) => s + (x.duration || 0), 0)
+const durOf = (it: QueueItem) => it.duration || props.durations[it.videoId] || 0
+const total = (p: RoomPlaylist) => p.items.reduce((s, x) => s + durOf(x), 0)
 const countText = (p: RoomPlaylist) => `${p.items.length} ${plural(p.items.length, 'трек', 'трека', 'треков')}${total(p) ? ' · ' + formatTime(total(p)) : ''}`
 
 // ---------- playlists ----------
@@ -89,6 +100,10 @@ function saveItem(patch: ItemPatch) {
   const reanchor = m && m.playlistId === p.id && m.current === it.id ? { tid: m.id, itemId: it.id, videoTimeNow: props.mainNowTime() } : undefined
   void run(editPlaylistItem(props.rid, p.id, uid(), it.id, patch, playersOf(p.id).map((t) => t.id), reanchor))
 }
+
+function adminTooltip(list: AffectedListener[]): string {
+  return list.map((u) => `${u.name}${u.country ? ` (${u.country})` : ''}: ${unavailShort(u.info)}`).join('\n')
+}
 </script>
 
 <template>
@@ -132,7 +147,7 @@ function saveItem(patch: ItemPatch) {
       <div class="faint small">{{ countText(open) }}<template v-if="playersOf(open.id).length"> · <b class="playing-now">играет</b><template v-if="playersOf(open.id)[0].kind !== 'main'"> на «{{ playersOf(open.id)[0].name }}»</template></template></div>
       <div v-if="!open.items.length" class="faint small empty-pl">Плейлист пуст.<template v-if="canControl"> Вставьте ссылку YouTube в поле над плеером — она попадёт сюда.</template></div>
       <div class="pl-list" @pointerdown="canControl && drag.onPointerDown($event)">
-        <div v-for="(it, i) in open.items" :key="it.id" class="pl-item" :class="{ cur: !!playingIn(open.id, it.id), clickable: canControl }" data-sort-row
+        <div v-for="(it, i) in open.items" :key="it.id" class="pl-item" :class="{ cur: !!playingIn(open.id, it.id), clickable: canControl, unavail: !!myUnavailOf(it.videoId) }" data-sort-row
           :title="canControl ? 'Играть с этого трека' : it.title" @click="playFrom(open, it.id)">
           <span v-if="canControl && open.items.length > 1" class="grip" data-drag-handle title="Перетащите, чтобы поменять порядок" @click.stop><Icon name="grip-vertical" :size="16" /></span>
           <div class="thumb">
@@ -143,8 +158,15 @@ function saveItem(patch: ItemPatch) {
           <div class="grow" style="min-width: 0">
             <div class="pl-item-title">{{ it.title || it.videoId }}</div>
             <div class="faint small">
-              <template v-if="it.duration">{{ formatTime(it.duration) }}</template>
+              <template v-if="durOf(it)">{{ formatTime(durOf(it)) }}</template>
               <span v-if="timingLabel(it, formatTime)" class="timing">{{ timingLabel(it, formatTime) }}</span>
+            </div>
+            <div v-if="myUnavailOf(it.videoId)" class="pl-unavail" @click.stop>
+              <Icon name="triangle-alert" :size="12" /> {{ unavailShort(myUnavailOf(it.videoId)!) }}
+            </div>
+            <div v-if="isHost && adminUnavailOf(it.videoId).length" class="pl-admin-unavail" :title="adminTooltip(adminUnavailOf(it.videoId))" @click.stop>
+              <Icon name="globe" :size="11" />
+              <span>Недоступно у: <template v-for="(u, idx) in adminUnavailOf(it.videoId).slice(0, 3)" :key="u.uid"><template v-if="idx">, </template>{{ u.name }}<template v-if="u.country"> ({{ u.country }})</template></template><template v-if="adminUnavailOf(it.videoId).length > 3"> и ещё {{ adminUnavailOf(it.videoId).length - 3 }}</template></span>
             </div>
           </div>
           <div class="pl-actions">
@@ -156,33 +178,48 @@ function saveItem(patch: ItemPatch) {
           </div>
         </div>
       </div>
-      <ItemEditor v-if="editing" :item="editing" :duration="editing.duration || 0" @save="saveItem" @close="editing = null" />
+      <ItemEditor v-if="editing" :item="editing" :duration="durOf(editing)" @save="saveItem" @close="editing = null" />
     </template>
     <div v-else class="faint small empty-pl">{{ canControl ? 'Создаю плейлист…' : 'Плейлистов пока нет.' }}</div>
   </div>
 </template>
 
 <style scoped>
-.pls { display: flex; flex-direction: column; gap: 10px; }
+.pls { display: flex; flex-direction: column; gap: 10px; min-height: 0; }
 .pls-head { display: flex; align-items: center; gap: 6px; }
 .pl-ico { color: var(--accent); flex-shrink: 0; }
 .switcher { display: inline-flex; align-items: center; gap: 4px; max-width: 250px; border: 1px solid var(--border); background: var(--surface-2); border-radius: 8px; padding: 4px 8px 4px 10px; cursor: pointer; color: var(--text); font: 700 19px var(--font-head); }
 .switcher:hover { border-color: var(--accent); }
 .playing-now { color: var(--accent); }
 .empty-pl { padding: 10px 2px; }
-.pl-list { display: flex; flex-direction: column; gap: 4px; }
-.pl-item { display: flex; align-items: center; gap: 10px; padding: 5px 6px; border-radius: 10px; user-select: none; }
+.pl-list {
+  display: flex; flex-direction: column; gap: 4px;
+  max-height: clamp(280px, calc(100vh - 300px), 660px);
+  overflow-y: auto; overscroll-behavior: contain; padding-right: 4px; scrollbar-width: thin;
+}
+.pl-item { display: flex; align-items: center; gap: 10px; padding: 5px 6px; border-radius: 10px; user-select: none; flex-shrink: 0; }
 .pl-item.clickable { cursor: pointer; }
 .pl-item:hover { background: var(--surface-2); }
 .pl-item.cur { background: var(--accent-soft); }
+.pl-item.unavail .thumb img { opacity: .5; filter: grayscale(.5); }
 .thumb { position: relative; width: 104px; height: 58px; flex-shrink: 0; border-radius: 6px; overflow: hidden; background: #000; }
 .thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
 .thumb-n { position: absolute; left: 4px; bottom: 3px; font-size: 11px; font-weight: 700; color: #fff; background: rgb(0 0 0 / 60%); border-radius: 4px; padding: 0 5px; }
 .thumb-badge { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; background: color-mix(in srgb, var(--accent) 55%, rgb(0 0 0 / 30%)); color: #fff; }
 .grip { width: 16px; height: 40px; margin-right: -4px; }
 .pl-item-title { font-size: 14px; line-height: 1.3; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
+.pl-unavail {
+  display: inline-flex; align-items: center; gap: 4px; margin-top: 3px; padding: 1px 6px; border-radius: 6px;
+  background: color-mix(in srgb, var(--danger) 14%, transparent); color: var(--danger); font-size: 11.5px; line-height: 1.3; max-width: 100%;
+}
+.pl-admin-unavail {
+  display: flex; align-items: flex-start; gap: 4px; margin-top: 3px; padding: 2px 6px; border-radius: 6px;
+  background: color-mix(in srgb, var(--warning) 14%, transparent); color: var(--text-muted); font-size: 11.5px; line-height: 1.3;
+}
+.pl-admin-unavail .icon { color: var(--warning); margin-top: 2px; }
 .pl-actions { display: flex; flex-direction: column; gap: 0; flex-shrink: 0; }
 .icon-btn.sm { width: 26px; height: 24px; }
 .timing { display: inline-block; margin-left: 4px; padding: 0 5px; border-radius: 6px; background: var(--accent-soft); color: var(--text-muted); font-size: 11px; }
 @media (min-width: 1001px) { .pl-actions { opacity: .55; } .pl-item:hover .pl-actions { opacity: 1; } }
+@media (max-width: 1000px) { .pl-list { max-height: min(55vh, 460px); } }
 </style>

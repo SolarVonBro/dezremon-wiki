@@ -495,9 +495,12 @@ await t('a listener adds himself to the room, not anybody else; cannot rename it
   const s = await assertSucceeds(getDocs(query(collection(player2, 'rooms'), where('memberUids', 'array-contains', 'player2'))))
   if (s.size !== 1) throw new Error('expected 1, got ' + s.size)
 })
-await t('hosts-only control: a listener cannot pause or seek, but may advance to the next item', async () => {
+await t('hosts-only control: a listener cannot pause or seek, but may advance to the next item or stop when autoNext is off', async () => {
   await assertFails(updateDoc(doc(player2, 'rooms', 'rLink', 'tracks', 'main'), { playing: true, position: 30, at: now, rev: 1 }))
+  await assertFails(updateDoc(doc(player2, 'rooms', 'rLink', 'tracks', 'main'), { current: 'q1', position: 0, at: now, playing: false, rev: 1, updatedAt: now, updatedBy: 'player2' }))
   await assertSucceeds(updateDoc(doc(player2, 'rooms', 'rLink', 'tracks', 'main'), { current: 'q2', position: 0, at: now, playing: true, rev: 1, updatedAt: now, updatedBy: 'player2' }))
+  await assertSucceeds(updateDoc(doc(owner, 'rooms', 'rLink', 'tracks', 'main'), { autoNext: false }))
+  await assertSucceeds(updateDoc(doc(player2, 'rooms', 'rLink', 'tracks', 'main'), { current: 'q2', position: 0, at: now, playing: false, rev: 2, updatedAt: now, updatedBy: 'player2' }))
   await assertFails(setDoc(doc(player2, 'rooms', 'rLink', 'tracks', 'rain'), track({ kind: 'layer' })))
 })
 await t('"everyone" mode: listeners control and add layers', async () => {

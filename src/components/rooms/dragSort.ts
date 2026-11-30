@@ -1,14 +1,15 @@
 // Drag-and-drop reordering of a vertical list with the mouse and on touch screens (pointer events; HTML5 drag and
 // drop does not work on phones). Rows carry `data-sort-row`, the grip carries `data-drag-handle`; put
-// @pointerdown="onPointerDown" on the list. While dragging, the row follows the pointer and the rows it passes
-// slide out of the way; on release onDrop(from, to) is called with splice-style indexes.
+// @pointerdown="onPointerDown" on the list. Supports both window scrolling and independently scrollable lists
+// (overflow-y: auto). On release onDrop(from, to) is called with splice-style indexes.
 import { onBeforeUnmount } from 'vue'
 
 interface DragState {
   rows: HTMLElement[]
+  scroller: HTMLElement | null
   from: number
   to: number
-  startPageY: number
+  startY: number
   clientY: number
   mids: number[]
   step: number
@@ -17,12 +18,24 @@ interface DragState {
   scroll: ReturnType<typeof setInterval>
 }
 
+function findScrollContainer(el: HTMLElement): HTMLElement | null {
+  let cur: HTMLElement | null = el
+  while (cur && cur !== document.body && cur !== document.documentElement) {
+    const oy = getComputedStyle(cur).overflowY
+    if ((oy === 'auto' || oy === 'scroll') && cur.scrollHeight > cur.clientHeight + 1) return cur
+    cur = cur.parentElement
+  }
+  return null
+}
+
+const scrollOffset = (scroller: HTMLElement | null) => window.scrollY + (scroller ? scroller.scrollTop : 0)
+
 export function useDragSort(onDrop: (from: number, to: number) => void) {
   let st: DragState | null = null
 
   function update() {
     if (!st) return
-    const dy = st.clientY + window.scrollY - st.startPageY
+    const dy = st.clientY + scrollOffset(st.scroller) - st.startY
     st.rows[st.from].style.transform = `translateY(${dy}px)`
     const center = st.mids[st.from] + dy
     let to = st.from
@@ -66,18 +79,32 @@ export function useDragSort(onDrop: (from: number, to: number) => void) {
     const from = rows.indexOf(row)
     if (from < 0 || rows.length < 2) return
     e.preventDefault()
+    const scroller = findScrollContainer(list)
     const rects = rows.map((r) => r.getBoundingClientRect())
     const gap = rects.length > 1 ? Math.max(0, (from < rects.length - 1 ? rects[from + 1].top - rects[from].bottom : rects[from].top - rects[from - 1].bottom)) : 0
+    const off = scrollOffset(scroller)
     handle.setPointerCapture(e.pointerId)
     st = {
-      rows, from, to: from, startPageY: e.clientY + window.scrollY, clientY: e.clientY,
-      mids: rects.map((r) => r.top + window.scrollY + r.height / 2), step: rects[from].height + gap, handle, pointerId: e.pointerId,
-      // keep scrolling the page while the pointer rests near the top/bottom edge
+      rows, scroller, from, to: from, startY: e.clientY + off, clientY: e.clientY,
+      mids: rects.map((r) => r.top + off + r.height / 2), step: rects[from].height + gap, handle, pointerId: e.pointerId,
+      // keep scrolling the list (or page) while the pointer rests near the top/bottom edge
       scroll: setInterval(() => {
         if (!st) return
-        const edge = 70
-        const v = st.clientY < edge ? -Math.ceil((edge - st.clientY) / 5) : st.clientY > window.innerHeight - edge ? Math.ceil((st.clientY - window.innerHeight + edge) / 5) : 0
-        if (v) { window.scrollBy(0, v); update() }
+        if (st.scroller) {
+          const box = st.scroller.getBoundingClientRect()
+          const edge = Math.min(54, box.height / 4)
+          const v = st.clientY < box.top + edge ? -Math.ceil((box.top + edge - st.clientY) / 5)
+            : st.clientY > box.bottom - edge ? Math.ceil((st.clientY - (box.bottom - edge)) / 5) : 0
+          if (v) {
+            const prev = st.scroller.scrollTop
+            st.scroller.scrollTop += v
+            if (st.scroller.scrollTop !== prev) update()
+          }
+        } else {
+          const edge = 70
+          const v = st.clientY < edge ? -Math.ceil((edge - st.clientY) / 5) : st.clientY > window.innerHeight - edge ? Math.ceil((st.clientY - window.innerHeight + edge) / 5) : 0
+          if (v) { window.scrollBy(0, v); update() }
+        }
       }, 16),
     }
     row.classList.add('sort-dragging')

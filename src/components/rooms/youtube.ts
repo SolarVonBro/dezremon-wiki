@@ -1,5 +1,7 @@
 // YouTube helpers for music rooms: the IFrame player API, link parsing, titles (oEmbed, no key needed),
-// playlist expansion and search (search needs a YouTube Data API key — service/config, set in the admin panel).
+// playlist expansion, availability metadata (regionRestriction/embeddable) and search
+// (search and batch availability checks use the YouTube Data API key — service/config, set in the admin panel).
+import type { VideoAvailabilityMeta } from './availability'
 
 declare global {
   interface Window { YT?: any; onYouTubeIframeAPIReady?: () => void }
@@ -7,17 +9,29 @@ declare global {
 
 let apiPromise: Promise<any> | null = null
 
-/** Loads https://www.youtube.com/iframe_api once and resolves with window.YT. */
-export function loadYouTubeApi(): Promise<any> {
+/** Loads https://www.youtube.com/iframe_api once and resolves with window.YT (times out cleanly if YouTube is blocked). */
+export function loadYouTubeApi(timeoutMs = 15000): Promise<any> {
   if (window.YT?.Player) return Promise.resolve(window.YT)
   if (!apiPromise) {
     apiPromise = new Promise((resolve, reject) => {
+      let settled = false
+      const done = (ok: boolean, val: any) => {
+        if (settled) return
+        settled = true
+        clearTimeout(timer)
+        if (ok) resolve(val)
+        else { apiPromise = null; reject(val) }
+      }
+      const timer = setTimeout(() => done(false, new Error('Плеер YouTube не ответил (возможно, YouTube недоступен в вашей сети)')), timeoutMs)
       const prev = window.onYouTubeIframeAPIReady
-      window.onYouTubeIframeAPIReady = () => { prev?.(); resolve(window.YT) }
+      window.onYouTubeIframeAPIReady = () => { prev?.(); done(true, window.YT) }
+      if (typeof window.YT?.ready === 'function') {
+        window.YT.ready(() => done(true, window.YT))
+      }
       const s = document.createElement('script')
       s.src = 'https://www.youtube.com/iframe_api'
       s.async = true
-      s.onerror = () => { apiPromise = null; reject(new Error('Не удалось загрузить плеер YouTube')) }
+      s.onerror = () => done(false, new Error('Не удалось загрузить плеер YouTube'))
       document.head.appendChild(s)
     })
   }
@@ -151,6 +165,64 @@ export async function playlistViaApi(listId: string, key: string): Promise<Searc
   const d = await durations(out.map((x) => x.videoId), key).catch(() => new Map<string, number>())
   out.forEach((x) => { x.duration = d.get(x.videoId) ?? 0 })
   return out
+}
+
+/**
+ * Batch-fetches availability metadata (existence, embeddable, regionRestriction, age rating) and duration
+ * for up to any number of YouTube video IDs via YouTube Data API v3 (1 quota unit per 50 videos).
+ */
+export async function fetchVideoAvailability(ids: string[], key: string): Promise<Map<string, VideoAvailabilityMeta>> {
+  const out = new Map<string, VideoAvailabilityMeta>()
+  if (!key || !ids.length) return out
+  const unique = [...new Set(ids.filter((id) => ID_RE.test(id)))]
+  for (let i = 0; i < unique.length; i += 50) {
+    const chunk = unique.slice(i, i + 50)
+    const j = await api(`videos?part=contentDetails,status&id=${chunk.join(',')}`, key)
+    const seen = new Set<string>()
+    for (const v of j.items ?? []) {
+      const id = String(v.id ?? '')
+      if (!id) continue
+      seen.add(id)
+      const rr = v.contentDetails?.regionRestriction
+      const allowed = Array.isArray(rr?.allowed) ? rr.allowed.map((c: any) => String(c).toUpperCase()) : undefined
+      const blocked = Array.isArray(rr?.blocked) ? rr.blocked.map((c: any) => String(c).toUpperCase()) : undefined
+      const privacy = v.status?.privacyStatus
+      const upload = v.status?.uploadStatus
+      const exists = privacy !== 'private' && upload !== 'deleted' && upload !== 'rejected' && upload !== 'failed'
+      out.set(id, {
+        exists,
+        embeddable: v.status?.embeddable !== false,
+        ageRestricted: v.contentDetails?.contentRating?.ytRating === 'ytAgeRestricted',
+        ...(allowed ? { allowed } : {}),
+        ...(blocked ? { blocked } : {}),
+        duration: isoDuration(v.contentDetails?.duration ?? ''),
+      })
+    }
+    // Any requested ID omitted from items is deleted or private
+    for (const id of chunk) {
+      if (!seen.has(id)) {
+        out.set(id, { exists: false, embeddable: false, ageRestricted: false, duration: 0 })
+      }
+    }
+  }
+  return out
+}
+
+/** Fetches title + duration for a single video (uses Data API when key is configured, falls back to oEmbed). */
+export async function fetchSingleVideoInfo(videoId: string, key: string): Promise<{ title: string; duration: number }> {
+  if (key) {
+    try {
+      const j = await api(`videos?part=snippet,contentDetails&id=${encodeURIComponent(videoId)}`, key)
+      const v = j.items?.[0]
+      if (v) {
+        return {
+          title: decode(v.snippet?.title ?? ''),
+          duration: isoDuration(v.contentDetails?.duration ?? ''),
+        }
+      }
+    } catch { /* fall back to oEmbed */ }
+  }
+  return { title: await fetchTitle(videoId), duration: 0 }
 }
 
 export function formatTime(sec: number): string {

@@ -29,10 +29,10 @@ export function normalizeRoom(id: string, d: any): Room {
     controlMode: 'hosts', createdAt: 0, updatedAt: 0, lastActiveAt: 0, ...d, id,
   }
 }
-export function normalizeTrack(id: string, d: any): RoomTrack {
+export function normalizeTrack(id: string, d: any, pendingAt = false): RoomTrack {
   return {
     name: '', kind: 'layer', order: 0, queue: [], current: null, playing: false, position: 0, volume: 100, loop: 'all', shuffle: false,
-    rev: 0, updatedAt: 0, updatedBy: '', ...d, at: ms(d.at), id,
+    rev: 0, updatedAt: 0, updatedBy: '', ...d, autoNext: d.autoNext !== false, at: ms(d.at), pendingAt, id,
   }
 }
 
@@ -45,7 +45,7 @@ export async function createRoom(user: UserLike, data: Pick<Room, 'name' | 'camp
   b.set(ref, room)
   b.set(doc(db, 'rooms', ref.id, 'tracks', 'main'), {
     name: 'Музыка', kind: 'main', order: 0, queue: [], current: null, playlistId: null, playing: false, position: 0, at: serverTimestamp(), volume: 100,
-    loop: 'all', shuffle: false, rev: 0, updatedAt: t, updatedBy: user.uid,
+    loop: 'all', shuffle: false, autoNext: true, rev: 0, updatedAt: t, updatedBy: user.uid,
   })
   await b.commit()
   // every room starts with a playlist (the side panel always shows one); a separate write: the playlist rules
@@ -74,7 +74,11 @@ export const roomUrl = (rid: string) => `${location.origin}${location.pathname}#
 // ---------- tracks ----------
 export function watchTracks(rid: string, cb: (rows: RoomTrack[]) => void, onErr: (e: unknown) => void = () => {}) {
   return onSnapshot(collection(db, 'rooms', rid, 'tracks'), (s) => cb(s.docs
-    .map((d) => normalizeTrack(d.id, d.data({ serverTimestamps: 'estimate' })))
+    .map((d) => {
+      const raw = d.data({ serverTimestamps: 'none' })
+      const pendingAt = d.metadata.hasPendingWrites && raw.at === null
+      return normalizeTrack(d.id, d.data({ serverTimestamps: 'estimate' }), pendingAt)
+    })
     .sort((a, b) => (a.kind === b.kind ? a.order - b.order : a.kind === 'main' ? -1 : 1))), onErr)
 }
 
@@ -118,7 +122,8 @@ export const playFromPlaylist = (rid: string, tid: string, uid: string, pid: str
 export function nextItemId(t: Pick<RoomTrack, 'loop' | 'shuffle'>, q: QueueItem[], fromId: string | null, dir: 1 | -1 = 1): string | null {
   if (!q.length) return null
   const i = q.findIndex((x) => x.id === fromId)
-  if (t.loop === 'one' && dir === 1 && i >= 0) return q[i].id
+  if (i < 0) return dir === -1 ? q[q.length - 1].id : q[0].id
+  if (t.loop === 'one' && dir === 1) return q[i].id
   if (t.shuffle && dir === 1 && q.length > 1) {
     let j = i
     while (j === i) j = Math.floor(Math.random() * q.length)
@@ -133,6 +138,7 @@ export function nextItemId(t: Pick<RoomTrack, 'loop' | 'shuffle'>, q: QueueItem[
 /**
  * A video ended (reported by any listener): move on, once. The transaction re-checks that the track still plays
  * the ended item at the same revision, so concurrent reports from other listeners turn into no-ops.
+ * When `autoNext` is false (and repeat-one is not active), playback stops instead of switching to the next track.
  */
 export async function advanceAfterEnd(rid: string, tid: string, uid: string, endedId: string, seenRev: number) {
   await runTransaction(db, async (tx) => {
@@ -140,6 +146,11 @@ export async function advanceAfterEnd(rid: string, tid: string, uid: string, end
     if (!s.exists()) return
     const t = normalizeTrack(s.id, s.data())
     if (t.current !== endedId || t.rev !== seenRev || !t.playing) return
+    if (t.loop === 'one') return // single-track repeat: every client loops it locally
+    if (t.autoNext === false) {
+      tx.update(trackRef(rid, tid), { current: endedId, position: 0, playing: false, at: serverTimestamp(), rev: t.rev + 1, updatedAt: now(), updatedBy: uid })
+      return
+    }
     const next = nextItemId(t, await itemsInTx(tx, rid, t), endedId)
     if (next === endedId) return // single looping item: every client loops it locally
     tx.update(trackRef(rid, tid), { current: next, position: 0, playing: next !== null, at: serverTimestamp(), rev: t.rev + 1, updatedAt: now(), updatedBy: uid })
@@ -152,14 +163,22 @@ export const skip = (rid: string, tid: string, uid: string, t: RoomTrack, items:
   return updateDoc(trackRef(rid, tid), { current: next, position: 0, playing: next !== null, ...stamp(uid) })
 }
 
-export const setTrackProps = (rid: string, tid: string, uid: string, patch: Partial<Pick<RoomTrack, 'name' | 'volume' | 'loop' | 'shuffle'>>) =>
-  updateDoc(trackRef(rid, tid), { ...patch, updatedAt: now(), updatedBy: uid })
+export const setTrackProps = (
+  rid: string,
+  tid: string,
+  uid: string,
+  patch: Partial<Pick<RoomTrack, 'name' | 'volume' | 'loop' | 'shuffle' | 'autoNext'>>,
+  reanchorRel?: number,
+) => updateDoc(trackRef(rid, tid), {
+  ...patch,
+  ...(typeof reanchorRel === 'number' ? { position: Math.max(0, reanchorRel), ...stamp(uid) } : { updatedAt: now(), updatedBy: uid }),
+})
 
 export async function addTrack(rid: string, uid: string, name: string, order: number): Promise<string> {
   const id = randomId(10)
   await setDoc(trackRef(rid, id), {
     name, kind: 'layer', order, queue: [], current: null, playlistId: null, playing: false, position: 0, at: serverTimestamp(), volume: 60, loop: 'one' as LoopMode,
-    shuffle: false, rev: 0, updatedAt: now(), updatedBy: uid,
+    shuffle: false, autoNext: true, rev: 0, updatedAt: now(), updatedBy: uid,
   })
   return id
 }
@@ -297,7 +316,7 @@ export async function deletePlaylist(rid: string, pid: string, uid: string, trac
  * keeps the position of a playing item whose start/speed changed.
  */
 async function editPlaylistLive(rid: string, pid: string, uid: string, fn: (items: QueueItem[]) => QueueItem[], trackIds: string[] = [],
-  reanchor?: { tid: string; itemId: string; videoTimeNow: number }) {
+  reanchor?: { tid: string; itemId: string; videoTimeNow: number; force?: boolean }) {
   await runTransaction(db, async (tx) => {
     const ps = await tx.get(playlistRef(rid, pid))
     if (!ps.exists()) throw new Error('Плейлист удалён')
@@ -313,12 +332,14 @@ async function editPlaylistLive(rid: string, pid: string, uid: string, fn: (item
         tx.update(trackRef(rid, t.id), { current: next?.id ?? null, position: 0, playing: !!next && t.playing, at: serverTimestamp(), rev: t.rev + 1, updatedAt: now(), updatedBy: uid })
       } else if (reanchor && reanchor.tid === t.id && reanchor.itemId === t.current) {
         const a = before.find((x) => x.id === t.current)!, b = items.find((x) => x.id === t.current)!
-        if (timingChanged(a, b)) tx.update(trackRef(rid, t.id), { position: Math.max(0, reanchor.videoTimeNow - (b.start ?? 0)), at: serverTimestamp(), rev: t.rev + 1, updatedAt: now(), updatedBy: uid })
+        if (reanchor.force || timingChanged(a, b)) tx.update(trackRef(rid, t.id), { position: Math.max(0, reanchor.videoTimeNow - (b.start ?? 0)), at: serverTimestamp(), rev: t.rev + 1, updatedAt: now(), updatedBy: uid })
       }
     }
   })
 }
-export const addToPlaylist = (rid: string, pid: string, uid: string, items: QueueItem[]) => editPlaylistLive(rid, pid, uid, (q) => [...q, ...items])
+export const addToPlaylist = (rid: string, pid: string, uid: string, items: QueueItem[],
+  trackIds: string[] = [], reanchor?: { tid: string; itemId: string; videoTimeNow: number; force?: boolean }) =>
+  editPlaylistLive(rid, pid, uid, (q) => [...q, ...items], trackIds, reanchor)
 export const movePlaylistItemTo = (rid: string, pid: string, uid: string, itemId: string, to: number) => editPlaylistLive(rid, pid, uid, (q) => moveTo(q, itemId, to))
 export const removeFromPlaylist = (rid: string, pid: string, uid: string, itemId: string, trackIds: string[]) =>
   editPlaylistLive(rid, pid, uid, (q) => q.filter((x) => x.id !== itemId), trackIds)
@@ -333,6 +354,13 @@ export async function appendPlaylistToQueue(rid: string, tid: string, uid: strin
 }
 
 // ---------- presence & clock ----------
+export interface ListenerMeta {
+  country?: string | null
+  failedVideos?: Record<string, number>
+  okVideos?: string[]
+  ytBlocked?: boolean
+}
+
 /**
  * Keeps rooms/{rid}/listeners/{uid} fresh while the room is open and measures the offset between the local clock
  * and Firestore's (serverTimestamp → value in the local cache right after the write is acknowledged).
@@ -341,24 +369,43 @@ export class Presence {
   offset = 0
   private bestRtt = Infinity
   private timer: ReturnType<typeof setInterval> | null = null
+  private extraTimers: Array<ReturnType<typeof setTimeout>> = []
+  private stopped = false
+  private meta: ListenerMeta = {}
   private ref
   constructor(private rid: string, private user: UserLike, private onOffset: (ms: number) => void) {
     this.ref = doc(db, 'rooms', rid, 'listeners', user.uid)
   }
   async start() {
+    this.stopped = false
     await this.beat(true)
+    if (this.stopped) return
     this.timer = setInterval(() => { void this.beat(false) }, 60_000)
     // a couple of quick extra samples improve the clock estimate
-    setTimeout(() => { void this.beat(false) }, 3000)
-    setTimeout(() => { void this.beat(false) }, 9000)
+    this.extraTimers.push(setTimeout(() => { void this.beat(false) }, 3000))
+    this.extraTimers.push(setTimeout(() => { void this.beat(false) }, 9000))
+  }
+  /** Updates availability/region metadata on this listener's presence doc immediately. */
+  async updateMeta(patch: ListenerMeta) {
+    this.meta = { ...this.meta, ...patch }
+    if (this.stopped) return
+    try {
+      await setDoc(this.ref, {
+        uid: this.user.uid, displayName: nameOf(this.user), photoURL: this.user.photoURL ?? null,
+        ...this.meta,
+      }, { merge: true })
+    } catch { /* offline: next heartbeat will carry it */ }
   }
   private async beat(first: boolean) {
+    if (this.stopped) return
     const t0 = now()
     try {
       await setDoc(this.ref, {
         uid: this.user.uid, displayName: nameOf(this.user), photoURL: this.user.photoURL ?? null, at: serverTimestamp(),
+        ...this.meta,
         ...(first ? { joinedAt: now() } : {}),
       }, { merge: true })
+      if (this.stopped) return
       const t1 = now()
       const s = await getDocFromCache(this.ref).catch(() => null)
       const server = s?.get('at')
@@ -370,8 +417,11 @@ export class Presence {
     } catch { /* offline: try again on the next beat */ }
   }
   stop() {
+    this.stopped = true
     if (this.timer) clearInterval(this.timer)
     this.timer = null
+    this.extraTimers.forEach((t) => clearTimeout(t))
+    this.extraTimers = []
     void deleteDoc(this.ref).catch(() => {})
   }
 }
@@ -380,7 +430,13 @@ export class Presence {
 export const PRESENCE_TTL = 150_000
 export function watchListeners(rid: string, cb: (rows: RoomListener[]) => void) {
   return onSnapshot(collection(db, 'rooms', rid, 'listeners'), (s) => cb(s.docs
-    .map((d) => { const x = d.data({ serverTimestamps: 'estimate' }); return { displayName: '', photoURL: null, joinedAt: 0, ...x, at: ms(x.at), uid: d.id } as RoomListener })
+    .map((d) => {
+      const x = d.data({ serverTimestamps: 'estimate' })
+      return {
+        displayName: '', photoURL: null, joinedAt: 0, country: null, failedVideos: {}, okVideos: [], ytBlocked: false,
+        ...x, at: ms(x.at), uid: d.id,
+      } as RoomListener
+    })
     .sort((a, b) => a.joinedAt - b.joinedAt)), () => cb([]))
 }
 

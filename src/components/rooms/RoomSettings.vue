@@ -4,20 +4,32 @@ import { onBeforeUnmount, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { useSession } from '@/stores/session'
 import { watchMyCampaigns } from '@/data/campaigns'
-import { deleteRoom, updateRoom } from '@/data/rooms'
+import { deleteRoom, setTrackProps, updateRoom } from '@/data/rooms'
 import Icon from '@/components/common/Icon.vue'
 import Modal from '@/components/common/Modal.vue'
 import { toast } from '@/components/common/toast'
-import type { Campaign, Room, RoomAccess } from '@/model/types'
+import type { Campaign, Room, RoomAccess, RoomTrack } from '@/model/types'
 
-const props = defineProps<{ room: Room; isOwner: boolean }>()
+const props = defineProps<{
+  room: Room
+  isOwner: boolean
+  mainTrack?: RoomTrack | null
+  /** current relative position of main track (used to re-anchor if stopping local single-item loop) */
+  mainRel?: () => number
+}>()
 const emit = defineEmits<{ close: [] }>()
 const session = useSession()
 const router = useRouter()
 const campaigns = ref<Campaign[]>([])
 const stop = watchMyCampaigns(session.user!.uid, (r) => { campaigns.value = r })
 onBeforeUnmount(stop)
-const form = ref({ name: props.room.name, campaignId: props.room.campaignId ?? '', access: props.room.access as RoomAccess, controlMode: props.room.controlMode })
+const form = ref({
+  name: props.room.name,
+  campaignId: props.room.campaignId ?? '',
+  access: props.room.access as RoomAccess,
+  controlMode: props.room.controlMode,
+  noAutoNext: props.mainTrack?.autoNext === false,
+})
 const busy = ref(false)
 
 async function save() {
@@ -29,6 +41,11 @@ async function save() {
       name: form.value.name.trim(), campaignId: c?.id ?? null, campaignName: c?.name ?? (form.value.campaignId === props.room.campaignId ? props.room.campaignName : ''),
       access: c ? form.value.access : 'link', controlMode: form.value.controlMode,
     })
+    const nextAuto = !form.value.noAutoNext
+    if (props.mainTrack && (props.mainTrack.autoNext !== false) !== nextAuto) {
+      const reanchor = props.mainTrack.playing ? props.mainRel?.() : undefined
+      await setTrackProps(props.room.id, props.mainTrack.id, session.user!.uid, { autoNext: nextAuto }, reanchor)
+    }
     emit('close')
   } catch (e: any) { toast.error('Не удалось сохранить: ' + errorText(e)) } finally { busy.value = false }
 }
@@ -58,7 +75,11 @@ async function remove() {
         <label class="check"><input v-model="form.controlMode" type="radio" value="hosts" /> Владелец и ведущие</label>
         <label class="check"><input v-model="form.controlMode" type="radio" value="everyone" /> Все слушатели</label>
       </div>
-      <p class="faint small" style="margin: 0">Ведущих назначают в списке слушателей. Даже без управления слушатели не дают очереди застрять: когда трек кончается, следующий включается сам.</p>
+      <div v-if="mainTrack" class="field"><span>Переключение треков</span>
+        <label class="check"><input v-model="form.noAutoNext" type="checkbox" /> Не переключать автоматически на следующий трек в плейлисте</label>
+        <p class="faint small" style="margin: 2px 0 0">Когда песня закончится, воспроизведение остановится вместо автоматического перехода к следующей (ручное переключение и повтор одного трека работают как обычно).</p>
+      </div>
+      <p class="faint small" style="margin: 0">Ведущих назначают в списке слушателей. Даже без прав управления слушатели не дают очереди застрять: когда трек кончается, состояние комнаты обновляется само.</p>
     </div>
     <template #footer>
       <button v-if="isOwner" class="btn btn-danger" style="margin-right: auto" :disabled="busy" @click="remove"><Icon name="trash2" :size="14" /> Удалить</button>

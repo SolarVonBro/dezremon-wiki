@@ -660,12 +660,16 @@ export interface RoomTrack {
   volume: number
   loop: LoopMode
   shuffle: boolean
+  /** when false, playback stops at the end of the track instead of automatically switching to the next item (default true) */
+  autoNext?: boolean
   /** bumped on every control change */
   rev: number
   /** set = the track walks through this saved playlist of the room instead of its own queue */
   playlistId?: string | null
   /** (older data) name of a playlist once copied into the queue */
   playlistName?: string
+  /** client-only: true while a local optimistic write still has an uncommitted serverTimestamp() */
+  pendingAt?: boolean
   updatedAt: number
   updatedBy: string
 }
@@ -713,6 +717,14 @@ export interface RoomListener {
   photoURL: string | null
   at: number
   joinedAt: number
+  /** ISO 3166-1 alpha-2 country code detected from the listener's IP (e.g. 'RU', 'DE', 'NL'), or null if unknown */
+  country?: string | null
+  /** videos that failed to play in this listener's YouTube player: videoId → YT error code */
+  failedVideos?: Record<string, number>
+  /** videos that played cleanly in this listener's player even if IP country looked blocked (e.g. YouTube-only proxy) */
+  okVideos?: string[]
+  /** true if the YouTube IFrame API itself failed to load in this listener's browser */
+  ytBlocked?: boolean
 }
 
 export interface RoomMessage {

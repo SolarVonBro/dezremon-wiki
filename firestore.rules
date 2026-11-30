@@ -428,10 +428,13 @@ service cloud.firestore {
       allow delete: if isAdmin() || (signedIn() && resource.data.ownerId == uid());
 
       match /tracks/{t} {
-        // without control a listener may still advance the queue when a video ends (new item from its start)
+        // without control a listener may still advance the queue when a video ends (new item from its start),
+        // or stop playback at the end when autoNext is disabled
         function advanceOnly() {
           return request.resource.data.diff(resource.data).affectedKeys().hasOnly(['current', 'position', 'at', 'playing', 'rev', 'updatedAt', 'updatedBy'])
-            && request.resource.data.position == 0 && request.resource.data.current != resource.data.current;
+            && request.resource.data.position == 0
+            && (request.resource.data.current != resource.data.current
+                || (resource.data.get('autoNext', true) == false && request.resource.data.playing == false));
         }
         function controls() { return isHost(roomNow()) || (canEnter(roomNow()) && roomNow().controlMode == 'everyone'); }
         // the main track is created in one batch with the room: look at the room as it will be
