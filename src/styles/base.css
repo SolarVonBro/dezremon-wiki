@@ -207,7 +207,7 @@ kbd { font: 12px var(--font-mono); padding: 1px 5px; border: 1px solid var(--bor
   min-width: 200px; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius);
   box-shadow: var(--shadow-lg); padding: 5px; display: flex; flex-direction: column;
 }
-.menu-scroll { max-height: 340px; overflow-y: auto; }
+.menu-scroll { max-height: 340px; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; }
 .menu-icons { flex-direction: row; min-width: 0; gap: 2px; }
 .menu-item {
   display: flex; align-items: center; gap: 8px; padding: 7px 10px; border: 0; background: none; text-align: left;

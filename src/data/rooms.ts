@@ -300,6 +300,22 @@ export async function migrateQueueToPlaylist(rid: string, tid: string, user: Use
 }
 export const renamePlaylist = (rid: string, pid: string, name: string) => updateDoc(playlistRef(rid, pid), { name, updatedAt: now() })
 
+/** Saves a new display order for the room's playlists (`order = 0, 1, 2…`); skips untouched docs to minimize writes. */
+export async function reorderPlaylists(rid: string, ordered: Array<Pick<RoomPlaylist, 'id' | 'order'>>) {
+  const updates = ordered
+    .map((p, idx) => ({ id: p.id, order: idx, changed: p.order !== idx }))
+    .filter((u) => u.changed)
+  if (!updates.length) return
+  const t = now()
+  for (let i = 0; i < updates.length; i += 400) {
+    const b = writeBatch(db)
+    for (const u of updates.slice(i, i + 400)) {
+      b.update(playlistRef(rid, u.id), { order: u.order, updatedAt: t })
+    }
+    await b.commit()
+  }
+}
+
 /** Deletes a playlist; tracks that were playing it stop (their own queues are untouched). */
 export async function deletePlaylist(rid: string, pid: string, uid: string, tracks: RoomTrack[]) {
   const b = writeBatch(db)

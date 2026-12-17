@@ -7,7 +7,7 @@ import { computed, ref } from 'vue'
 import { useSession } from '@/stores/session'
 import {
   createPlaylist, deletePlaylist, editPlaylistItem, movePlaylistItemTo, playFromPlaylist,
-  removeFromPlaylist, renamePlaylist, type ItemPatch,
+  removeFromPlaylist, renamePlaylist, reorderPlaylists, type ItemPatch,
 } from '@/data/rooms'
 import { downloadBlob, errorText, plural, slugify } from '@/data/util'
 import { buildRoomExport } from '@/data/roomImport'
@@ -61,7 +61,8 @@ const countText = (p: RoomPlaylist) => `${p.items.length} ${plural(p.items.lengt
 async function create() {
   const name = prompt('Название нового плейлиста (например: Бой, Таверна, Город):', '')
   if (!name?.trim() || !session.user) return
-  try { emit('select', await createPlaylist(props.rid, session.me!, name.trim(), [], props.playlists.length)) } catch (e) { toast.error('Не получилось: ' + errorText(e)) }
+  const nextOrder = props.playlists.reduce((m, p) => Math.max(m, p.order + 1), props.playlists.length)
+  try { emit('select', await createPlaylist(props.rid, session.me!, name.trim(), [], nextOrder)) } catch (e) { toast.error('Не получилось: ' + errorText(e)) }
 }
 function playFrom(p: RoomPlaylist, itemId: string | null, t: RoomTrack | null = targetOf(p.id)) {
   if (!t || !props.canControl) return
@@ -81,6 +82,14 @@ function remove(p: RoomPlaylist) {
   if (next) emit('select', next.id)
   void run(deletePlaylist(props.rid, p.id, uid(), props.tracks))
 }
+function movePlaylist(from: number, to: number) {
+  if (!props.canControl || from === to || from < 0 || to < 0 || from >= props.playlists.length || to >= props.playlists.length) return
+  const next = [...props.playlists]
+  const [moved] = next.splice(from, 1)
+  next.splice(to, 0, moved)
+  void run(reorderPlaylists(props.rid, next))
+}
+const plDrag = useDragSort((from, to) => movePlaylist(from, to))
 
 // ---------- songs ----------
 const drag = useDragSort((from, to) => {
@@ -118,24 +127,41 @@ function adminTooltip(list: AffectedListener[]): string {
   <div class="pls">
     <div class="pls-head">
       <Icon name="list-video" :size="20" class="pl-ico" />
-      <Dropdown placement="bottom-start">
+      <Dropdown placement="bottom-start" keep-open>
         <template #trigger>
           <button class="switcher" :title="'Плейлисты комнаты: ' + playlists.length">
             <span class="ellipsis">{{ open?.name ?? 'Плейлисты' }}</span><Icon name="chevron-down" :size="16" />
           </button>
         </template>
-        <div class="menu menu-scroll" style="min-width: 240px">
-          <div class="menu-label">Плейлисты комнаты</div>
-          <button v-for="p in playlists" :key="p.id" class="menu-item" :class="{ on: p.id === open?.id }" @click="emit('select', p.id)">
-            <Icon :name="playersOf(p.id).some((t) => t.playing) ? 'audio-lines' : 'list-music'" :size="15" />
-            <span class="grow ellipsis">{{ p.name }}</span><span class="faint small">{{ p.items.length }}</span>
-          </button>
-          <template v-if="canControl">
-            <div class="menu-sep" />
-            <button class="menu-item" @click="create"><Icon name="plus" :size="15" /> Новый плейлист</button>
-            <button class="menu-item" @click="emit('import')"><Icon name="upload" :size="15" /> Импорт из W2G / файла</button>
-          </template>
-        </div>
+        <template #default="{ close }">
+          <div class="menu pl-menu">
+            <div class="menu-label row gap-sm">
+              <span class="grow">Плейлисты комнаты</span>
+              <span v-if="canControl && playlists.length > 1" class="pl-order-hint">перетаскивайте</span>
+            </div>
+            <div class="pl-menu-list" @pointerdown="canControl && playlists.length > 1 && plDrag.onPointerDown($event)">
+              <div v-for="(p, i) in playlists" :key="p.id" class="pl-menu-row" :class="{ on: p.id === open?.id }" data-sort-row>
+                <span v-if="canControl && playlists.length > 1" class="pl-grip" data-drag-handle title="Перетащите, чтобы поменять порядок" @click.stop>
+                  <Icon name="grip-vertical" :size="14" />
+                </span>
+                <button type="button" class="pl-menu-btn grow" @click="emit('select', p.id); close()">
+                  <Icon :name="playersOf(p.id).some((t) => t.playing) ? 'audio-lines' : 'list-music'" :size="15" />
+                  <span class="grow ellipsis">{{ p.name }}</span>
+                  <span class="faint small">{{ p.items.length }}</span>
+                </button>
+                <span v-if="canControl && playlists.length > 1" class="pl-move-btns" @click.stop>
+                  <button type="button" class="icon-btn xs" :disabled="i === 0" title="Поднять выше" @click="movePlaylist(i, i - 1)"><Icon name="chevron-up" :size="13" /></button>
+                  <button type="button" class="icon-btn xs" :disabled="i === playlists.length - 1" title="Опустить ниже" @click="movePlaylist(i, i + 1)"><Icon name="chevron-down" :size="13" /></button>
+                </span>
+              </div>
+            </div>
+            <template v-if="canControl">
+              <div class="menu-sep" />
+              <button class="menu-item" @click="close(); create()"><Icon name="plus" :size="15" /> Новый плейлист</button>
+              <button class="menu-item" @click="close(); emit('import')"><Icon name="upload" :size="15" /> Импорт из W2G / файла</button>
+            </template>
+          </div>
+        </template>
       </Dropdown>
       <span class="grow" />
       <template v-if="open">
@@ -235,6 +261,23 @@ function adminTooltip(list: AffectedListener[]): string {
 .pl-admin-unavail .icon { color: var(--warning); margin-top: 2px; }
 .pl-actions { display: flex; flex-direction: column; gap: 0; flex-shrink: 0; }
 .icon-btn.sm { width: 26px; height: 24px; }
+.icon-btn.xs { width: 22px; height: 22px; }
+.icon-btn.xs:disabled { opacity: .28; cursor: default; }
+.pl-menu { min-width: 268px; max-width: min(360px, calc(100vw - 24px)); }
+.pl-order-hint { font-size: 10.5px; font-weight: 500; text-transform: none; letter-spacing: 0; opacity: .75; }
+.pl-menu-list { display: flex; flex-direction: column; gap: 1px; max-height: min(320px, 50vh); overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; }
+.pl-menu-row { display: flex; align-items: center; gap: 2px; border-radius: 6px; user-select: none; flex-shrink: 0; }
+.pl-menu-row:hover, .pl-menu-row.on { background: var(--surface-2); }
+.pl-grip { width: 20px; height: 28px; margin-left: 2px; }
+.pl-menu-btn {
+  display: flex; align-items: center; gap: 8px; padding: 6px 8px; border: 0; background: none; text-align: left;
+  cursor: pointer; color: var(--text); font-size: 14px; min-width: 0; white-space: nowrap;
+}
+.pl-move-btns { display: inline-flex; align-items: center; padding-right: 3px; flex-shrink: 0; }
+@media (min-width: 1001px) {
+  .pl-move-btns { opacity: .35; transition: opacity .12s; }
+  .pl-menu-row:hover .pl-move-btns, .pl-menu-row:focus-within .pl-move-btns { opacity: 1; }
+}
 .timing { display: inline-block; margin-left: 4px; padding: 0 5px; border-radius: 6px; background: var(--accent-soft); color: var(--text-muted); font-size: 11px; }
 @media (min-width: 1001px) { .pl-actions { opacity: .55; } .pl-item:hover .pl-actions { opacity: 1; } }
 @media (max-width: 1000px) { .pl-list { max-height: min(55vh, 460px); } }

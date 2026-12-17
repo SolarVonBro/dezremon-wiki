@@ -7,6 +7,7 @@ import { onBeforeUnmount } from 'vue'
 interface DragState {
   rows: HTMLElement[]
   scroller: HTMLElement | null
+  fixed: boolean
   from: number
   to: number
   startY: number
@@ -28,14 +29,24 @@ function findScrollContainer(el: HTMLElement): HTMLElement | null {
   return null
 }
 
-const scrollOffset = (scroller: HTMLElement | null) => window.scrollY + (scroller ? scroller.scrollTop : 0)
+function isInsideFixed(el: HTMLElement): boolean {
+  let cur: HTMLElement | null = el
+  while (cur && cur !== document.body && cur !== document.documentElement) {
+    if (getComputedStyle(cur).position === 'fixed') return true
+    cur = cur.parentElement
+  }
+  return false
+}
+
+const scrollOffset = (scroller: HTMLElement | null, fixed: boolean) =>
+  (fixed ? 0 : window.scrollY) + (scroller ? scroller.scrollTop : 0)
 
 export function useDragSort(onDrop: (from: number, to: number) => void) {
   let st: DragState | null = null
 
   function update() {
     if (!st) return
-    const dy = st.clientY + scrollOffset(st.scroller) - st.startY
+    const dy = st.clientY + scrollOffset(st.scroller, st.fixed) - st.startY
     st.rows[st.from].style.transform = `translateY(${dy}px)`
     const center = st.mids[st.from] + dy
     let to = st.from
@@ -80,14 +91,15 @@ export function useDragSort(onDrop: (from: number, to: number) => void) {
     if (from < 0 || rows.length < 2) return
     e.preventDefault()
     const scroller = findScrollContainer(list)
+    const fixed = isInsideFixed(list)
     const rects = rows.map((r) => r.getBoundingClientRect())
     const gap = rects.length > 1 ? Math.max(0, (from < rects.length - 1 ? rects[from + 1].top - rects[from].bottom : rects[from].top - rects[from - 1].bottom)) : 0
-    const off = scrollOffset(scroller)
+    const off = scrollOffset(scroller, fixed)
     handle.setPointerCapture(e.pointerId)
     st = {
-      rows, scroller, from, to: from, startY: e.clientY + off, clientY: e.clientY,
+      rows, scroller, fixed, from, to: from, startY: e.clientY + off, clientY: e.clientY,
       mids: rects.map((r) => r.top + off + r.height / 2), step: rects[from].height + gap, handle, pointerId: e.pointerId,
-      // keep scrolling the list (or page) while the pointer rests near the top/bottom edge
+      // keep scrolling the list (or page, unless inside a fixed popover) while the pointer rests near the top/bottom edge
       scroll: setInterval(() => {
         if (!st) return
         if (st.scroller) {
@@ -100,7 +112,7 @@ export function useDragSort(onDrop: (from: number, to: number) => void) {
             st.scroller.scrollTop += v
             if (st.scroller.scrollTop !== prev) update()
           }
-        } else {
+        } else if (!st.fixed) {
           const edge = 70
           const v = st.clientY < edge ? -Math.ceil((edge - st.clientY) / 5) : st.clientY > window.innerHeight - edge ? Math.ceil((st.clientY - window.innerHeight + edge) / 5) : 0
           if (v) { window.scrollBy(0, v); update() }
