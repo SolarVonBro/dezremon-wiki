@@ -8,15 +8,16 @@ export const router = createRouter({
     return { top: 0 }
   },
   routes: [
-    { path: '/', name: 'home', component: () => import('@/views/HomeView.vue') },
     { path: '/login', name: 'login', component: () => import('@/views/LoginView.vue') },
     { path: '/join/:wid/:code', name: 'join', component: () => import('@/views/JoinView.vue') },
-    // The level above worlds: worlds, campaigns, music rooms, the cabinet and the service admin. Every page — these
-    // and the world pages — has the same top bar (AppBar).
+    // The level above worlds: home, news, worlds, campaigns, music rooms, tools, the cabinet and the service admin.
+    // Every page — these and the world pages — has the same top bar (AppBar).
     {
       path: '/',
       component: () => import('@/components/layout/HubLayout.vue'),
       children: [
+        { path: '', name: 'home', component: () => import('@/views/HomeView.vue') },
+        { path: 'news/:id', name: 'newsPost', component: () => import('@/views/NewsPostView.vue') },
         { path: 'worlds', name: 'worlds', component: () => import('@/views/WorldsView.vue') },
         {
           path: 'account', name: 'account', component: () => import('@/views/AccountView.vue'),

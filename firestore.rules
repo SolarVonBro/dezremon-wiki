@@ -97,6 +97,24 @@ service cloud.firestore {
       allow read: if signedIn();
       allow write: if isAdmin();
     }
+    // Admin-only secrets & diagnostics (e.g. Telegram bot token for news mirroring, usage breakdown)
+    match /serviceSecrets/{d} {
+      allow read, write: if isAdmin();
+    }
+    // Public news & release announcements displayed on the Home page (created/edited only by service admins)
+    match /serviceNews/{id} {
+      allow read: if resource.data.published == true || isAdmin();
+      allow write: if isAdmin();
+    }
+    // Public images attached to service news (covers and inline editor images, prefixed with `svc_`)
+    match /serviceImages/{id} {
+      allow read: if true;
+      allow write: if isAdmin();
+    }
+    match /serviceImageChunks/{id} {
+      allow read: if true;
+      allow write: if isAdmin();
+    }
 
     // Storage meter: the free 1 GiB is shared by the whole project, so every world publishes its measured size here
     // (numbers only, no names) and the meter sums them. Written by the world's masters (owner also at creation).

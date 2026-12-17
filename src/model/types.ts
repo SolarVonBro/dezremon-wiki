@@ -533,6 +533,60 @@ export interface ServiceConfig {
   youtubeApiKey: string
 }
 
+/** serviceSecrets/telegram — admin-only Telegram bot settings for mirroring news into a specific forum topic. */
+export interface TelegramNewsConfig {
+  /** Bot token from @BotFather (readable & writable ONLY by service admins). */
+  botToken: string
+  /** Supergroup chat id (e.g. -1001234567890) or @username. */
+  chatId: string
+  /** Target Forum Topic thread id (positive integer, e.g. 42). Required to post strictly into one specific topic. */
+  topicId: number | null
+  /** Optional human-friendly label for the topic shown in the admin UI. */
+  topicLabel?: string
+  /** Whether the "Send to Telegram" checkbox is enabled by default when publishing a new post. */
+  enabledByDefault: boolean
+  /** Append a link to the full news article on the site. */
+  includeSiteLink: boolean
+}
+
+/** serviceImages/{id} — public service-level image (used in news covers and news rich-text bodies). */
+export interface ServiceImageMeta {
+  id: string
+  name: string
+  mime: string
+  width: number
+  height: number
+  size: number
+  chunkCount: number
+  thumb: string
+  createdBy: string
+  createdAt: number
+}
+
+/** serviceNews/{id} — service-wide news / release announcements displayed on the Home page. */
+export interface NewsPost {
+  id: string
+  title: string
+  /** Short plain-text summary for cards (auto-derived from html if left empty). */
+  summary: string
+  /** Full RichEditor HTML (may contain `svc_...` images). */
+  html: string
+  /** Optional cover image id in serviceImages (prefixed with `svc_`). */
+  coverImageId: string | null
+  coverCrop?: { x: number; y: number; zoom: number } | null
+  /** Referenced SemVer versions from src/data/changelog.ts (e.g. ['1.4.0']). */
+  versions: string[]
+  published: boolean
+  pinned: boolean
+  publishedAt: number
+  createdAt: number
+  updatedAt: number
+  createdBy: string
+  authorName: string
+  telegramSentAt?: number | null
+  telegramMessageId?: number | null
+}
+
 // ======================= campaigns =======================
 
 export type CampaignRole = 'gm' | 'player'

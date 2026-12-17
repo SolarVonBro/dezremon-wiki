@@ -46,7 +46,8 @@ import { BlockFormat, WikiTableCell, WikiTableHeader } from './extensions/attrs'
 import { FindReplace } from './extensions/findReplace'
 import { cleanPastedHtml, dataUrlToFile } from './extensions/paste'
 import { useWorld } from '@/stores/world'
-import { pendingImages, uploadImage, uploadPromises } from '@/data/images'
+import { useSession } from '@/stores/session'
+import { pendingImages, SERVICE_IMAGE_PREFIX, uploadImage, uploadPromises, uploadServiceImage } from '@/data/images'
 import { randomId } from '@/data/util'
 import { toast } from '@/components/common/toast'
 import type { Visibility } from '@/model/types'
@@ -63,10 +64,14 @@ const props = withDefaults(defineProps<{
   minHeight?: string
   /** false: no images at all (text that does not live in a world gallery, e.g. a campaign journal) */
   allowImages?: boolean
-}>(), { allowImages: true, allowSecrets: false, placeholder: 'Начните писать… «/» — команды, «@» — ссылка на статью', compact: false, folder: '', autofocus: false, minHeight: '320px' })
+  /** 'service' stores uploaded images in public serviceImages (for Admin News outside any world). */
+  imageScope?: 'world' | 'service'
+}>(), { allowImages: true, imageScope: 'world', allowSecrets: false, placeholder: 'Начните писать… «/» — команды, «@» — ссылка на статью', compact: false, folder: '', autofocus: false, minHeight: '320px' })
 
 const emit = defineEmits<{ dirty: []; 'save-now': []; uploaded: [imageId: string] }>()
 const world = useWorld()
+const session = useSession()
+const nextImageId = () => (props.imageScope === 'service' ? `${SERVICE_IMAGE_PREFIX}${randomId(16)}` : randomId())
 
 const source = ref(false)
 const sourceText = ref('')
@@ -159,7 +164,7 @@ function queueDataImages() {
         if (!props.allowImages) { ed.chain().command(({ tr }) => { tr.delete(pos, pos + node.nodeSize); return true }).run(); return false }
         const file = dataUrlToFile(node.attrs.src, 'pasted')
         if (!file) return
-        const id = randomId()
+        const id = nextImageId()
         pendingImages.set(id, node.attrs.src)
         ed.chain().command(({ tr }) => { tr.setNodeMarkup(pos, undefined, { ...node.attrs, imageId: id, src: null }); return true }).run()
         void startUpload(file, id)
@@ -176,7 +181,9 @@ function uploadVis() {
 async function startUpload(file: File, id: string) {
   pendingUploads.value++
   try {
-    const p = uploadImage(world.access, file, { id, name: file.name || 'image', folder: props.folder, ...uploadVis() })
+    const p = props.imageScope === 'service'
+      ? uploadServiceImage(session.user?.uid ?? '', file, { id, name: file.name || 'image' })
+      : uploadImage(world.access, file, { id, name: file.name || 'image', folder: props.folder, ...uploadVis() })
     uploadPromises.set(id, p)
     p.finally(() => uploadPromises.delete(id)).catch(() => {})
     await p
@@ -195,7 +202,7 @@ async function insertFiles(files: File[], pos?: number) {
   const ed = editor.value
   if (!ed) return
   const items = files.map((f) => {
-    const id = randomId()
+    const id = nextImageId()
     pendingImages.set(id, URL.createObjectURL(f))
     return { f, attrs: { imageId: id, alt: f.name.replace(/\.[^.]+$/, ''), align: 'center' as const, width: null as string | null } }
   })
@@ -216,7 +223,7 @@ async function insertFiles(files: File[], pos?: number) {
 function onImageFiles(files: File[]) {
   if (imageDialog.value === 'replace') {
     const f = files[0]
-    const id = randomId()
+    const id = nextImageId()
     pendingImages.set(id, URL.createObjectURL(f))
     editor.value?.chain().focus().updateAttributes('image', { imageId: id, src: null }).run()
     void startUpload(f, id)
@@ -340,6 +347,7 @@ defineExpose({
       :title="imageDialog === 'replace' ? 'Заменить изображение' : 'Вставить изображение'"
       :multiple="imageDialog === 'insert'"
       :allow-crop="false"
+      :allow-gallery="imageScope !== 'service'"
       :allow-url="true"
       :allow-delete="imageDialog === 'replace'"
       :has-image="imageDialog === 'replace'"

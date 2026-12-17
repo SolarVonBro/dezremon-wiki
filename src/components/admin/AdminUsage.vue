@@ -4,7 +4,11 @@
 import { computed, onMounted, ref } from 'vue'
 import { doc, updateDoc } from 'firebase/firestore'
 import { db } from '@/firebase'
-import { SPARK, SERVICE_USAGE_ID, countWorldDocs, formatBytes, measureService, measureWorld, readProjectUsage, saveWorldUsage, type WorldUsageRow } from '@/data/usage'
+import {
+  SPARK, SERVICE_USAGE_ID, countWorldDocs, formatBytes, measureService, measureWorld,
+  readProjectUsage, readServiceUsageDetail, saveServiceUsageDetail, saveWorldUsage,
+  type WorldUsage, type WorldUsageRow,
+} from '@/data/usage'
 import { relativeTime, plural, errorText } from '@/data/util'
 import { firebaseConfig } from '@/firebaseConfig'
 import Icon from '@/components/common/Icon.vue'
@@ -13,11 +17,48 @@ import type { UserProfile, World } from '@/model/types'
 
 const props = defineProps<{ worlds: World[]; users: Map<string, UserProfile> }>()
 const rows = ref<WorldUsageRow[] | null>(null)
+const svcDetail = ref<WorldUsage | null>(null)
+const showSvcBreakdown = ref(false)
 const busy = ref('')   // id being measured, or 'all'
 const progress = ref('')
 
-async function load() { rows.value = await readProjectUsage().catch(() => []) }
+async function load() {
+  const [r, d] = await Promise.all([readProjectUsage().catch(() => []), readServiceUsageDetail().catch(() => null)])
+  rows.value = r
+  svcDetail.value = d
+}
 onMounted(load)
+
+const SVC_LABELS: Record<string, string> = {
+  users: 'Профили входа (users)',
+  profiles: 'Публичные карточки (profiles)',
+  'users/pf2eCharacters': 'Персонажи PF2e (портреты, инвентарь, заклинания)',
+  'users/statSets': 'Наборы характеристик D&D 5e',
+  campaigns: 'Игры (campaigns)',
+  'campaigns/participants': 'Участники игр',
+  'campaigns/sessions': 'Журналы сессий игр',
+  'campaigns/invites': 'Приглашения в игры',
+  rooms: 'Музыкальные комнаты',
+  'rooms/tracks': 'Дорожки комнат',
+  'rooms/playlists': 'Плейлисты комнат',
+  'rooms/listeners': 'Присутствие слушателей',
+  'rooms/messages': 'Чат комнат',
+  serviceNews: 'Новости сервиса',
+  serviceImages: 'Изображения новостей (метаданные)',
+  serviceImageChunks: 'Изображения новостей (файлы)',
+  service: 'Конфиг сервиса',
+  serviceSecrets: 'Секреты админки (Telegram и др.)',
+  serviceBans: 'Блокировки сервиса',
+  usage: 'Счётчики объёма',
+}
+const svcBreakdown = computed(() => {
+  const by = svcDetail.value?.byCollection
+  if (!by) return []
+  return Object.entries(by)
+    .filter(([, v]) => v.docs > 0 || v.bytes > 0)
+    .map(([k, v]) => ({ key: k, label: SVC_LABELS[k] ?? k, docs: v.docs, bytes: v.bytes }))
+    .sort((a, b) => b.bytes - a.bytes)
+})
 
 const rowOf = (id: string) => rows.value?.find((r) => r.id === id) ?? null
 const total = computed(() => (rows.value ?? []).reduce((s, r) => s + r.bytes, 0))
@@ -41,6 +82,8 @@ async function measureSvc() {
   try {
     const res = await measureService((name) => { progress.value = 'служебные данные: ' + name })
     await saveWorldUsage(SERVICE_USAGE_ID, res)
+    await saveServiceUsageDetail(res)
+    svcDetail.value = res
     await load()
   } finally { busy.value = ''; progress.value = '' }
 }
@@ -93,11 +136,29 @@ const consoleProject = `https://console.firebase.google.com/project/${firebaseCo
               <td style="width: 1%"><button class="btn btn-sm btn-ghost" :disabled="!!busy" @click="run(() => measureOne(w))"><Icon name="refresh-cw" :size="13" :class="{ spin: busy === w.id }" /><span class="hide-sm"> Пересчитать</span></button></td>
             </tr>
             <tr>
-              <td><Icon name="server-cog" :size="14" /> Служебные данные <span class="faint small">(игры, комнаты, профили)</span></td>
+              <td>
+                <button type="button" class="svc-toggle" @click="showSvcBreakdown = !showSvcBreakdown">
+                  <Icon name="server-cog" :size="14" />
+                  <span>Служебные и платформенные данные</span>
+                  <span class="faint small">(PF2e, игры, комнаты, новости, профили)</span>
+                  <Icon v-if="svcBreakdown.length" :name="showSvcBreakdown ? 'chevron-up' : 'chevron-down'" :size="14" class="faint" />
+                </button>
+              </td>
               <td class="muted small">—</td>
               <td class="nowrap" style="text-align: right"><b v-if="svc?.at">{{ formatBytes(svc.bytes) }}</b><span v-else class="faint">не посчитаны</span></td>
               <td class="faint small nowrap">{{ svc?.at ? relativeTime(svc.at) : '—' }}</td>
               <td><button class="btn btn-sm btn-ghost" :disabled="!!busy" @click="run(measureSvc)"><Icon name="refresh-cw" :size="13" :class="{ spin: busy === SERVICE_USAGE_ID }" /><span class="hide-sm"> Пересчитать</span></button></td>
+            </tr>
+            <tr v-if="showSvcBreakdown && svcBreakdown.length" class="svc-detail-row">
+              <td colspan="5">
+                <div class="svc-grid">
+                  <div v-for="item in svcBreakdown" :key="item.key" class="svc-item small">
+                    <span class="grow ellipsis">{{ item.label }}</span>
+                    <span class="faint nowrap">{{ item.docs }} док.</span>
+                    <b class="nowrap" style="min-width: 72px; text-align: right">{{ formatBytes(item.bytes) }}</b>
+                  </div>
+                </div>
+              </td>
             </tr>
             <tr v-for="o in orphans" :key="o.id">
               <td class="faint"><Icon name="triangle-alert" :size="14" /> Замер удалённого мира {{ o.id }}</td><td /><td style="text-align: right">{{ formatBytes(o.bytes) }}</td><td /><td />
@@ -139,4 +200,8 @@ const consoleProject = `https://console.firebase.google.com/project/${firebaseCo
 .meter { height: 12px; border-radius: 6px; background: var(--surface-3); overflow: hidden; }
 .meter-fill { height: 100%; background: linear-gradient(90deg, var(--accent), var(--accent-2)); border-radius: inherit; min-width: 2px; transition: width .4s; }
 .meter.warn .meter-fill { background: linear-gradient(90deg, var(--warning), var(--danger)); }
+.svc-toggle { display: inline-flex; align-items: center; gap: 6px; flex-wrap: wrap; border: 0; background: transparent; padding: 0; cursor: pointer; text-align: left; }
+.svc-detail-row td { background: var(--surface-2); padding: 10px 14px; }
+.svc-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(290px, 1fr)); gap: 6px 18px; }
+.svc-item { display: flex; align-items: center; gap: 8px; min-width: 0; }
 </style>

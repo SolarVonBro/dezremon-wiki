@@ -1179,6 +1179,96 @@
       "fieldPath": "coins",
       "ttl": false,
       "indexes": []
+    },
+    {
+      "collectionGroup": "playlists",
+      "fieldPath": "items",
+      "ttl": false,
+      "indexes": []
+    },
+    {
+      "collectionGroup": "tracks",
+      "fieldPath": "queue",
+      "ttl": false,
+      "indexes": []
+    },
+    {
+      "collectionGroup": "users",
+      "fieldPath": "avatar",
+      "ttl": false,
+      "indexes": []
+    },
+    {
+      "collectionGroup": "users",
+      "fieldPath": "avatarSource",
+      "ttl": false,
+      "indexes": []
+    },
+    {
+      "collectionGroup": "profiles",
+      "fieldPath": "photoURL",
+      "ttl": false,
+      "indexes": []
+    },
+    {
+      "collectionGroup": "campaigns",
+      "fieldPath": "cover",
+      "ttl": false,
+      "indexes": []
+    },
+    {
+      "collectionGroup": "sessions",
+      "fieldPath": "html",
+      "ttl": false,
+      "indexes": []
+    },
+    {
+      "collectionGroup": "serviceNews",
+      "fieldPath": "html",
+      "ttl": false,
+      "indexes": []
+    },
+    {
+      "collectionGroup": "serviceNews",
+      "fieldPath": "summary",
+      "ttl": false,
+      "indexes": []
+    },
+    {
+      "collectionGroup": "serviceNews",
+      "fieldPath": "title",
+      "ttl": false,
+      "indexes": []
+    },
+    {
+      "collectionGroup": "serviceNews",
+      "fieldPath": "coverCrop",
+      "ttl": false,
+      "indexes": []
+    },
+    {
+      "collectionGroup": "serviceImages",
+      "fieldPath": "thumb",
+      "ttl": false,
+      "indexes": []
+    },
+    {
+      "collectionGroup": "serviceImages",
+      "fieldPath": "name",
+      "ttl": false,
+      "indexes": []
+    },
+    {
+      "collectionGroup": "serviceImageChunks",
+      "fieldPath": "data",
+      "ttl": false,
+      "indexes": []
+    },
+    {
+      "collectionGroup": "serviceSecrets",
+      "fieldPath": "botToken",
+      "ttl": false,
+      "indexes": []
     }
   ]
 }

@@ -1,0 +1,346 @@
+// Telegram Bot API helpers for mirroring news strictly into ONE specific forum topic of a supergroup.
+// Uses FormData POST without custom headers (CORS simple request -> no OPTIONS preflight -> works directly from GitHub Pages).
+import type { NewsPost, TelegramNewsConfig } from '../model/types'
+
+/**
+ * Parses a Telegram message/topic URL into `{ chatId, topicId }`:
+ * - Private supergroup: `https://t.me/c/1234567890/42/155` or `https://t.me/c/1234567890/42` -> `{ chatId: '-1001234567890', topicId: 42 }`
+ * - Public supergroup: `https://t.me/mygroup/42/155` or `https://t.me/mygroup/42` -> `{ chatId: '@mygroup', topicId: 42 }`
+ */
+export function parseTelegramTopicLink(input: string): { chatId: string; topicId: number | null; note?: string } | null {
+  const s = input.trim()
+  if (!s) return null
+  let u: URL
+  try {
+    u = new URL(s.startsWith('http') ? s : 'https://' + s)
+  } catch {
+    return null
+  }
+  const host = u.hostname.replace(/^www\./, '').toLowerCase()
+  if (host !== 't.me' && host !== 'telegram.me' && host !== 'telegram.dog') return null
+  const parts = u.pathname.split('/').filter(Boolean)
+  if (!parts.length) return null
+
+  if (parts[0] === 'c' && parts.length >= 2 && /^\d+$/.test(parts[1])) {
+    const chatId = `-100${parts[1]}`
+    if (parts.length >= 4 && /^\d+$/.test(parts[2])) {
+      return { chatId, topicId: Number(parts[2]) }
+    }
+    if (parts.length === 3 && /^\d+$/.test(parts[2])) {
+      return {
+        chatId,
+        topicId: Number(parts[2]),
+        note: 'Убедитесь, что это ссылка на сам топик (а не сообщение в General — для General ID топика равен 1).',
+      }
+    }
+    return { chatId, topicId: null }
+  }
+
+  // Public group: t.me/<username>/<topicId>/<msgId>
+  if (/^[A-Za-z][A-Za-z0-9_]{3,31}$/.test(parts[0]) && !['s', 'joinchat', 'addstickers', 'proxy'].includes(parts[0].toLowerCase())) {
+    const chatId = `@${parts[0]}`
+    if (parts.length >= 3 && /^\d+$/.test(parts[1])) {
+      return { chatId, topicId: Number(parts[1]) }
+    }
+    if (parts.length === 2 && /^\d+$/.test(parts[1])) {
+      return {
+        chatId,
+        topicId: Number(parts[1]),
+        note: 'Убедитесь, что это ID топика, а не номер сообщения в общей ветке.',
+      }
+    }
+    return { chatId, topicId: null }
+  }
+  return null
+}
+
+function escapeTg(s: string): string {
+  return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+}
+
+function escapeAttr(s: string): string {
+  return escapeTg(s).replace(/"/g, '&quot;')
+}
+
+function decodeBasicEntities(s: string): string {
+  return s
+    .replace(/&nbsp;/gi, ' ')
+    .replace(/&quot;/gi, '"')
+    .replace(/&#39;|&#x27;/gi, "'")
+    .replace(/&lt;/gi, '<')
+    .replace(/&gt;/gi, '>')
+    .replace(/&amp;/gi, '&')
+    .replace(/&#(\d+);/g, (_, n) => String.fromCharCode(Number(n)))
+}
+
+/**
+ * Converts TipTap HTML into clean Telegram Bot API HTML (`parse_mode=HTML`).
+ * Pure tokenizer (no DOM required) so it is safe and testable in both Node and browsers.
+ */
+export function htmlToTelegramHtml(html: string): string {
+  if (!html) return ''
+  // Strip script/style/iframe contents completely
+  const cleaned = html
+    .replace(/<(script|style|iframe)[^>]*>[\s\S]*?<\/\1>/gi, '')
+    .replace(/<!--[\s\S]*?-->/g, '')
+
+  const tokenRe = /<(\/?)([a-zA-Z0-9]+)([^>]*)>|([^<]+)/g
+  const openStack: string[] = []
+  let out = ''
+  let inPre = false
+  let inLi = false
+
+  const closeTag = (tag: string) => {
+    const idx = openStack.lastIndexOf(tag)
+    if (idx < 0) return
+    while (openStack.length > idx) {
+      const top = openStack.pop()!
+      out += `</${top}>`
+    }
+  }
+  const closeInlineAll = () => {
+    while (openStack.length) out += `</${openStack.pop()!}>`
+  }
+
+  let m: RegExpExecArray | null
+  while ((m = tokenRe.exec(cleaned)) !== null) {
+    if (m[4] !== undefined) {
+      const rawText = decodeBasicEntities(m[4])
+      const text = inPre ? rawText : rawText.replace(/[ \t\r\n]+/g, ' ')
+      if (!inPre && !text.trim() && (!out || out.endsWith('\n') || out.endsWith(' '))) continue
+      out += escapeTg(text)
+      continue
+    }
+
+    const isClosing = m[1] === '/'
+    const tag = m[2].toLowerCase()
+    const attrs = m[3] ?? ''
+
+    if (!isClosing) {
+      if (tag === 'br') { out += '\n'; continue }
+      if (tag === 'hr') { closeInlineAll(); out += '\n──────────\n'; continue }
+      if (/^h[1-6]$/.test(tag)) {
+        closeInlineAll()
+        if (out && !out.endsWith('\n\n')) out += out.endsWith('\n') ? '\n' : '\n\n'
+        out += '<b>'
+        openStack.push('b')
+        continue
+      }
+      if (tag === 'p' || tag === 'div' || tag === 'section') {
+        if (out && !out.endsWith('\n') && !out.endsWith('• ')) out += '\n'
+        continue
+      }
+      if (tag === 'ul' || tag === 'ol') {
+        if (out && !out.endsWith('\n')) out += '\n'
+        continue
+      }
+      if (tag === 'li') {
+        closeInlineAll()
+        inLi = true
+        if (out && !out.endsWith('\n')) out += '\n'
+        out += '• '
+        continue
+      }
+      if (tag === 'blockquote') {
+        closeInlineAll()
+        if (out && !out.endsWith('\n')) out += '\n'
+        out += '<blockquote>'
+        openStack.push('blockquote')
+        continue
+      }
+      if (tag === 'pre') {
+        closeInlineAll()
+        if (out && !out.endsWith('\n')) out += '\n'
+        out += '<pre>'
+        openStack.push('pre')
+        inPre = true
+        continue
+      }
+      if (tag === 'strong' || tag === 'b') { if (!openStack.includes('b')) { out += '<b>'; openStack.push('b') } continue }
+      if (tag === 'em' || tag === 'i') { if (!openStack.includes('i')) { out += '<i>'; openStack.push('i') } continue }
+      if (tag === 'u') { if (!openStack.includes('u')) { out += '<u>'; openStack.push('u') } continue }
+      if (tag === 's' || tag === 'del' || tag === 'strike') { if (!openStack.includes('s')) { out += '<s>'; openStack.push('s') } continue }
+      if (tag === 'code' && !inPre) { if (!openStack.includes('code')) { out += '<code>'; openStack.push('code') } continue }
+      if (tag === 'a') {
+        const hm = attrs.match(/\bhref\s*=\s*(?:"([^"]+)"|'([^']+)')/i)
+        const href = hm ? decodeBasicEntities(hm[1] ?? hm[2] ?? '').trim() : ''
+        if (/^https?:\/\//i.test(href) && !openStack.includes('a')) {
+          out += `<a href="${escapeAttr(href)}">`
+          openStack.push('a')
+        }
+        continue
+      }
+    } else {
+      if (/^h[1-6]$/.test(tag)) { closeTag('b'); out += '\n'; continue }
+      if (tag === 'p' || tag === 'div' || tag === 'section') {
+        if (out && !out.endsWith('\n')) out += '\n'
+        if (tag === 'p' && !inLi && !out.endsWith('\n\n')) out += '\n'
+        continue
+      }
+      if (tag === 'ul' || tag === 'ol') { inLi = false; if (out && !out.endsWith('\n\n')) out += '\n'; continue }
+      if (tag === 'li') { closeInlineAll(); inLi = false; if (out && !out.endsWith('\n')) out += '\n'; continue }
+      if (tag === 'blockquote') { closeTag('blockquote'); out += '\n'; continue }
+      if (tag === 'pre') { closeTag('pre'); inPre = false; out += '\n'; continue }
+      if (tag === 'strong' || tag === 'b') { closeTag('b'); continue }
+      if (tag === 'em' || tag === 'i') { closeTag('i'); continue }
+      if (tag === 'u') { closeTag('u'); continue }
+      if (tag === 's' || tag === 'del' || tag === 'strike') { closeTag('s'); continue }
+      if (tag === 'code' && !inPre) { closeTag('code'); continue }
+      if (tag === 'a') { closeTag('a'); continue }
+    }
+  }
+  closeInlineAll()
+  return out
+    .replace(/[ \t]+\n/g, '\n')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim()
+}
+
+export function formatNewsForTelegram(
+  post: Pick<NewsPost, 'title' | 'summary' | 'html' | 'versions'>,
+  siteUrl?: string,
+): { fullHtml: string; shortCaptionHtml: string } {
+  const headerParts = [`<b>${escapeTg(post.title.trim())}</b>`]
+  if (post.versions?.length) {
+    const vText = post.versions.map((v) => `v${v.replace(/^v/i, '')}`).join(', ')
+    headerParts.push(`<i>Версия: ${escapeTg(vText)}</i>`)
+  }
+  const header = headerParts.join('\n')
+  const body = htmlToTelegramHtml(post.html)
+  const footer = siteUrl ? `\n\n<a href="${escapeAttr(siteUrl)}">Читать на сайте →</a>` : ''
+
+  const fullHtml = `${header}${body ? `\n\n${body}` : ''}${footer}`
+
+  const rawSummary = post.summary?.trim() || ''
+  const shortBody = rawSummary ? `\n\n${escapeTg(rawSummary.slice(0, 600))}` : ''
+  const shortCaptionHtml = `${header}${shortBody}`.slice(0, 1000)
+
+  return { fullHtml, shortCaptionHtml }
+}
+
+/** Splits a long Telegram HTML text safely along newline boundaries (<= maxLen chars per chunk). */
+export function splitTelegramText(text: string, maxLen = 3900): string[] {
+  if (text.length <= maxLen) return [text]
+  const chunks: string[] = []
+  let rest = text
+  while (rest.length > maxLen) {
+    let cut = rest.lastIndexOf('\n\n', maxLen)
+    if (cut < maxLen * 0.4) cut = rest.lastIndexOf('\n', maxLen)
+    if (cut < maxLen * 0.4) cut = maxLen
+    chunks.push(rest.slice(0, cut).trim())
+    rest = rest.slice(cut).trim()
+  }
+  if (rest) chunks.push(rest)
+  return chunks
+}
+
+export function validateTelegramConfig(cfg: TelegramNewsConfig): string | null {
+  if (!cfg.botToken?.trim()) return 'Укажите токен Telegram-бота (от @BotFather).'
+  const chat = cfg.chatId?.trim() ?? ''
+  if (!chat) return 'Укажите ID супергруппы Telegram (например, -1001234567890 или @groupname).'
+  if (!/^(-\d+|@[A-Za-z][A-Za-z0-9_]{3,31})$/.test(chat)) {
+    return 'ID группы должен начинаться с «-100…» (для супергруппы) или «@username» (для публичной группы).'
+  }
+  if (typeof cfg.topicId !== 'number' || !Number.isInteger(cfg.topicId) || cfg.topicId <= 0) {
+    return 'Укажите числовой ID конкретного топика группы (message_thread_id > 0).'
+  }
+  return null
+}
+
+/** Converts any browser image Blob (including WebP) to JPEG for maximum compatibility with Telegram sendPhoto. */
+async function blobToJpeg(blob: Blob, maxSide = 1600): Promise<Blob> {
+  if (blob.type === 'image/jpeg' && blob.size <= 4_000_000) return blob
+  const bitmap = await createImageBitmap(blob)
+  try {
+    const k = Math.min(1, maxSide / Math.max(bitmap.width, bitmap.height))
+    const w = Math.max(1, Math.round(bitmap.width * k))
+    const h = Math.max(1, Math.round(bitmap.height * k))
+    const c = document.createElement('canvas')
+    c.width = w
+    c.height = h
+    const ctx = c.getContext('2d')!
+    ctx.fillStyle = '#ffffff'
+    ctx.fillRect(0, 0, w, h)
+    ctx.drawImage(bitmap, 0, 0, w, h)
+    return await new Promise<Blob>((res, rej) => c.toBlob((b) => (b ? res(b) : rej(new Error('encode failed'))), 'image/jpeg', 0.88))
+  } finally {
+    bitmap.close()
+  }
+}
+
+async function tgPost(token: string, method: string, fd: FormData): Promise<any> {
+  // No custom headers -> browser sends CORS simple POST (no OPTIONS preflight, which api.telegram.org rejects with 501).
+  const res = await fetch(`https://api.telegram.org/bot${encodeURIComponent(token.trim())}/${method}`, {
+    method: 'POST',
+    body: fd,
+  })
+  const j = await res.json().catch(() => null)
+  if (!res.ok || !j?.ok) {
+    throw new Error(j?.description ? `Telegram: ${j.description}` : `Telegram HTTP ${res.status}`)
+  }
+  return j.result
+}
+
+/** Sends a short test message strictly into the configured group + topic. */
+export async function testTelegramTopic(cfg: TelegramNewsConfig): Promise<{ messageId: number }> {
+  const err = validateTelegramConfig(cfg)
+  if (err) throw new Error(err)
+  const fd = new FormData()
+  fd.append('chat_id', cfg.chatId.trim())
+  fd.append('message_thread_id', String(cfg.topicId))
+  fd.append('parse_mode', 'HTML')
+  fd.append('text', `✅ <b>Проверка связи</b>\nПубликация новостей с сайта настроена для топика <code>#${cfg.topicId}</code>${cfg.topicLabel ? ` (${escapeTg(cfg.topicLabel)})` : ''}.`)
+  const r = await tgPost(cfg.botToken, 'sendMessage', fd)
+  return { messageId: Number(r?.message_id) || 0 }
+}
+
+/** Publishes a news post strictly into the configured Telegram group topic (`chat_id` + `message_thread_id`). */
+export async function sendNewsToTelegram(
+  cfg: TelegramNewsConfig,
+  post: Pick<NewsPost, 'title' | 'summary' | 'html' | 'versions'>,
+  opts: { siteUrl?: string; coverBlob?: Blob | null } = {},
+): Promise<{ messageId: number }> {
+  const err = validateTelegramConfig(cfg)
+  if (err) throw new Error(err)
+
+  const { fullHtml, shortCaptionHtml } = formatNewsForTelegram(post, cfg.includeSiteLink ? opts.siteUrl : undefined)
+  let firstMsgId = 0
+
+  if (opts.coverBlob) {
+    const jpeg = await blobToJpeg(opts.coverBlob).catch(() => opts.coverBlob!)
+    if (fullHtml.length <= 1000) {
+      const fd = new FormData()
+      fd.append('chat_id', cfg.chatId.trim())
+      fd.append('message_thread_id', String(cfg.topicId))
+      fd.append('photo', jpeg, 'cover.jpg')
+      fd.append('parse_mode', 'HTML')
+      fd.append('caption', fullHtml)
+      const r = await tgPost(cfg.botToken, 'sendPhoto', fd)
+      return { messageId: Number(r?.message_id) || 0 }
+    }
+    // Photo with compact header caption first, then full formatted text in the exact same topic
+    const pfd = new FormData()
+    pfd.append('chat_id', cfg.chatId.trim())
+    pfd.append('message_thread_id', String(cfg.topicId))
+    pfd.append('photo', jpeg, 'cover.jpg')
+    pfd.append('parse_mode', 'HTML')
+    pfd.append('caption', shortCaptionHtml)
+    const pr = await tgPost(cfg.botToken, 'sendPhoto', pfd)
+    firstMsgId = Number(pr?.message_id) || 0
+  }
+
+  // Send full message (split safely if > 3900 chars)
+  const chunks = splitTelegramText(fullHtml, 3900)
+  for (const chunk of chunks) {
+    const fd = new FormData()
+    fd.append('chat_id', cfg.chatId.trim())
+    fd.append('message_thread_id', String(cfg.topicId))
+    fd.append('parse_mode', 'HTML')
+    fd.append('disable_web_page_preview', 'true')
+    fd.append('text', chunk)
+    const r = await tgPost(cfg.botToken, 'sendMessage', fd)
+    if (!firstMsgId) firstMsgId = Number(r?.message_id) || 0
+  }
+
+  return { messageId: firstMsgId }
+}

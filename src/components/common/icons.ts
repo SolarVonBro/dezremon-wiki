@@ -4,6 +4,7 @@ import {
   Play, Pause, SkipForward, SkipBack, Volume2, Volume1, VolumeX, Repeat, Repeat1, ListMusic, Headphones, Radio, Disc3, Send, ShieldCheck, Ban, UserX, UserCheck, AudioLines, ListPlus, Gamepad2, CalendarClock, DoorOpen, Activity, ServerCog, ListVideo, CirclePlay, LockOpen,
   Reply, CornerDownRight, MessageSquare,
   Wrench, Calculator, Backpack, Languages, Package, BedDouble, FlaskRound, ShieldAlert, ListFilter, ArrowUpDown, RotateCw,
+  Newspaper, Megaphone,
 } from '@lucide/vue'
 
 export const ICONS: Record<string, any> = {
@@ -298,6 +299,8 @@ export const ICONS: Record<string, any> = {
   'list-filter': ListFilter,
   'arrow-up-down': ArrowUpDown,
   'rotate-cw': RotateCw,
+  'newspaper': Newspaper,
+  'megaphone': Megaphone,
 }
 
 const ALIAS: Record<string, string> = { youtube: 'square-play', 'check-circle': 'circle-check', 'alert-triangle': 'triangle-alert' }

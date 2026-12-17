@@ -2,11 +2,13 @@
 // The one top bar of the whole app — on the hub pages and inside a world alike: brand, the sections of the
 // service (worlds, campaigns, music rooms, admin) and the user's portrait. Inside a world it also carries the
 // world's breadcrumbs (slot `context`) and actions (slot `actions`).
-import { computed } from 'vue'
+import { computed, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useSession } from '@/stores/session'
 import { isServiceAdmin } from '@/data/admin'
+import { APP_VERSION } from '@/data/changelog'
 import Icon from '@/components/common/Icon.vue'
+import ChangelogModal from '@/components/common/ChangelogModal.vue'
 import UserMenu from './UserMenu.vue'
 
 const props = withDefaults(defineProps<{ inWorld?: boolean }>(), { inWorld: false })
@@ -15,6 +17,7 @@ const logo = import.meta.env.BASE_URL + 'favicon.svg'
 const route = useRoute()
 const router = useRouter()
 const session = useSession()
+const changelogOpen = ref(false)
 
 type Section = 'worlds' | 'campaigns' | 'rooms' | 'tools' | 'admin'
 const section = computed<Section | null>(() => {
@@ -38,7 +41,7 @@ const sections = computed(() => [
 <template>
   <header class="topbar app-bar" :class="{ 'in-world': inWorld }">
     <button v-if="inWorld" class="icon-btn mobile-only" title="Меню мира" @click="emit('menu')"><Icon name="menu" /></button>
-    <RouterLink :to="session.user ? { name: 'worlds' } : '/'" class="ab-brand" title="Вики сеттинга — все миры">
+    <RouterLink :to="{ name: 'home' }" class="ab-brand" title="Вики сеттинга — главная страница">
       <img :src="logo" alt="" /><span class="ab-brand-text">Вики сеттинга</span>
     </RouterLink>
     <!-- active-class off: the section is decided by `section` (a world page belongs to «Миры») -->
@@ -53,8 +56,10 @@ const sections = computed(() => [
     </template>
     <span v-else class="grow" />
     <slot name="actions" />
+    <button type="button" class="ab-ver" :title="'Версия сервиса v' + APP_VERSION + ' — история изменений'" @click="changelogOpen = true">v{{ APP_VERSION }}</button>
     <UserMenu v-if="session.user" />
     <RouterLink v-else-if="session.ready" class="btn btn-primary btn-sm" :to="{ name: 'login', query: { next: route.fullPath } }"><Icon name="log-in" :size="15" /> Войти</RouterLink>
+    <ChangelogModal v-if="changelogOpen" @close="changelogOpen = false" />
   </header>
 </template>
 
@@ -72,6 +77,12 @@ const sections = computed(() => [
 .app-nav a.on { background: var(--accent-soft); color: var(--text); }
 .app-nav a.on .icon { color: var(--accent); }
 .ab-sep { width: 1px; height: 24px; background: var(--border); flex-shrink: 0; margin: 0 6px; }
+.ab-ver {
+  flex-shrink: 0; padding: 2px 8px; border-radius: 999px; border: 1px solid var(--border);
+  background: var(--surface-2); color: var(--text-muted); font: 600 11.5px var(--font-mono);
+  cursor: pointer; white-space: nowrap; transition: border-color .12s, color .12s, background .12s;
+}
+.ab-ver:hover { border-color: var(--accent); color: var(--accent); background: var(--accent-soft); }
 
 /* a world page needs room for its breadcrumbs: the section names shrink to icons first */
 @media (max-width: 1280px) {
@@ -90,6 +101,7 @@ const sections = computed(() => [
 @media (max-width: 600px) {
   .in-world .ab-brand { display: none; }
   .in-world .ab-sep { display: none; }
+  .in-world .ab-ver { display: none; }
   .app-nav a { padding: 6px 7px; }
 }
 @media (max-width: 420px) {

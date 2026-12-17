@@ -34,6 +34,10 @@ const {
   filterNewImportItems, normalizeRoomListName, parseRoomImport,
   W2G_BOOKMARKLET_HREF, W2G_EXPORT_SCRIPT,
 } = await import('../src/data/roomImport.ts')
+const { APP_VERSION, buildNewsHtmlFromReleases, RELEASES, releaseByVersion } = await import('../src/data/changelog.ts')
+const {
+  formatNewsForTelegram, htmlToTelegramHtml, parseTelegramTopicLink, splitTelegramText, validateTelegramConfig,
+} = await import('../src/data/telegram.ts')
 
 let passed = 0
 let failed = 0
@@ -728,6 +732,75 @@ test('Safe append-only dedupe preserves existing tracks and detects playlist-lev
   )
   assert.equal(prevReimport.totalNew, 0)
   assert.equal(prevReimport.totalDuplicates, 1)
+})
+
+console.log('\n7. Versioning, Changelog & Telegram Topic Integration')
+test('RELEASES follow SemVer, stay in sync with package.json, and generate short/long news HTML', () => {
+  const pkg = JSON.parse(fs.readFileSync(path.join(process.cwd(), 'package.json'), 'utf8'))
+  assert.equal(APP_VERSION, pkg.version, 'APP_VERSION must match package.json version')
+  assert.ok(RELEASES.length >= 10)
+  const seen = new Set()
+  for (const r of RELEASES) {
+    assert.match(r.version, /^\d+\.\d+\.\d+$/, `Invalid SemVer: ${r.version}`)
+    assert.match(r.date, /^\d{4}-\d{2}-\d{2}$/, `Invalid date: ${r.date}`)
+    assert.ok(!seen.has(r.version), `Duplicate version: ${r.version}`)
+    seen.add(r.version)
+    assert.ok(r.short.length > 0 && r.long.length > 0)
+  }
+  assert.equal(releaseByVersion('v' + APP_VERSION)?.version, APP_VERSION)
+
+  const singleShort = buildNewsHtmlFromReleases([APP_VERSION], 'short')
+  assert.ok(singleShort.suggestedTitle.includes(`v${APP_VERSION}`))
+  assert.ok(singleShort.html.includes('<ul><li><p>'))
+
+  const multiLong = buildNewsHtmlFromReleases(['1.3.0', APP_VERSION], 'long')
+  assert.ok(multiLong.suggestedTitle.includes('1.3.0') && multiLong.suggestedTitle.includes(APP_VERSION))
+  assert.ok(multiLong.html.includes(`<h3>v${APP_VERSION}`))
+  assert.ok(multiLong.html.includes('<h3>v1.3.0'))
+})
+
+test('Telegram topic link parser, HTML converter, and strict topic validation', () => {
+  const priv = parseTelegramTopicLink('https://t.me/c/2145678901/42/155')
+  assert.deepEqual(priv, { chatId: '-1002145678901', topicId: 42 })
+
+  const pub = parseTelegramTopicLink('https://t.me/dezremon_group/17/88')
+  assert.deepEqual(pub, { chatId: '@dezremon_group', topicId: 17 })
+
+  assert.equal(parseTelegramTopicLink('https://example.com/foo'), null)
+
+  // Strict validation requires botToken + group chatId + positive integer topicId
+  assert.ok(validateTelegramConfig({ botToken: '', chatId: '-100123', topicId: 5, enabledByDefault: true, includeSiteLink: true }))
+  assert.ok(validateTelegramConfig({ botToken: '123:ABC', chatId: '12345', topicId: 5, enabledByDefault: true, includeSiteLink: true }))
+  assert.ok(validateTelegramConfig({ botToken: '123:ABC', chatId: '-100123', topicId: null, enabledByDefault: true, includeSiteLink: true }))
+  assert.ok(validateTelegramConfig({ botToken: '123:ABC', chatId: '-100123', topicId: 0, enabledByDefault: true, includeSiteLink: true }))
+  assert.equal(validateTelegramConfig({ botToken: '123:ABC', chatId: '-100123456', topicId: 42, enabledByDefault: true, includeSiteLink: true }), null)
+
+  const tgHtml = htmlToTelegramHtml('<h2>Обновление &amp; Фиксы</h2><p>Добавили <strong>новости</strong> и <a href="https://example.com">ссылку</a>.</p><ul><li><p>Пункт 1</p></li><li><p>Пункт &lt;2&gt;</p></li></ul><img data-image-id="svc_1" />')
+  assert.ok(tgHtml.includes('<b>Обновление &amp; Фиксы</b>'))
+  assert.ok(tgHtml.includes('<b>новости</b>'))
+  assert.ok(tgHtml.includes('<a href="https://example.com">ссылку</a>'))
+  assert.ok(tgHtml.includes('• Пункт 1'))
+  assert.ok(tgHtml.includes('• Пункт &lt;2&gt;'))
+  assert.ok(!tgHtml.includes('<img'))
+
+  const formatted = formatNewsForTelegram(
+    { title: 'Релиз 1.4', summary: 'Коротко', html: '<p>Текст новости</p>', versions: ['1.4.0'] },
+    'https://solarvonbro.github.io/dezremon-wiki/#/news/abc',
+  )
+  assert.ok(formatted.fullHtml.includes('<b>Релиз 1.4</b>'))
+  assert.ok(formatted.fullHtml.includes('v1.4.0'))
+  assert.ok(formatted.fullHtml.includes('https://solarvonbro.github.io/dezremon-wiki/#/news/abc'))
+
+  const chunks = splitTelegramText('A'.repeat(2000) + '\n\n' + 'B'.repeat(2500), 3900)
+  assert.equal(chunks.length, 2)
+})
+
+test('firestore.indexes.json JSON integrity and new service/room index exemptions', () => {
+  const idx = JSON.parse(fs.readFileSync(path.join(process.cwd(), 'firestore.indexes.json'), 'utf8'))
+  const exemptPairs = new Set((idx.fieldOverrides ?? []).filter((f) => Array.isArray(f.indexes) && f.indexes.length === 0).map((f) => `${f.collectionGroup}.${f.fieldPath}`))
+  for (const req of ['playlists.items', 'tracks.queue', 'users.avatar', 'users.avatarSource', 'profiles.photoURL', 'serviceNews.html', 'serviceImages.thumb', 'serviceImageChunks.data', 'serviceSecrets.botToken', 'pf2eCharacters.portraitSource', 'statSets.data']) {
+    assert.ok(exemptPairs.has(req), `Missing index exemption in firestore.indexes.json: ${req}`)
+  }
 })
 
 console.log(`\n${passed} passed, ${failed} failed`)

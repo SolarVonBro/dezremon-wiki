@@ -8,6 +8,8 @@ import {
   banUser, unbanUser, deleteWorldById, deleteCampaignTree, deleteRoomTree, deleteUserProfile, readServiceConfig, saveServiceConfig,
 } from '@/data/admin'
 import { readProjectUsage, formatBytes, type WorldUsageRow } from '@/data/usage'
+import { readTelegramConfig, saveTelegramConfig } from '@/data/news'
+import { parseTelegramTopicLink, testTelegramTopic, validateTelegramConfig } from '@/data/telegram'
 import { STATUS_LABELS } from '@/data/campaigns'
 import { relativeTime, formatDate, plural, errorText } from '@/data/util'
 import { firebaseConfig } from '@/firebaseConfig'
@@ -15,16 +17,17 @@ import Icon from '@/components/common/Icon.vue'
 import Dropdown from '@/components/common/Dropdown.vue'
 import Modal from '@/components/common/Modal.vue'
 import { toast } from '@/components/common/toast'
-import type { Campaign, Member, Room, ServiceBan, ServiceConfig, UserProfile, World } from '@/model/types'
+import type { Campaign, Member, Room, ServiceBan, ServiceConfig, TelegramNewsConfig, UserProfile, World } from '@/model/types'
 
 const AdminUsage = defineAsyncComponent(() => import('@/components/admin/AdminUsage.vue'))
+const AdminNews = defineAsyncComponent(() => import('@/components/admin/AdminNews.vue'))
 
 const route = useRoute()
 const router = useRouter()
 const hasRooms = router.hasRoute('room')
 const session = useSession()
 const admin = computed(() => isServiceAdmin(session.user?.uid))
-type Tab = 'users' | 'worlds' | 'campaigns' | 'rooms' | 'usage' | 'service'
+type Tab = 'users' | 'worlds' | 'campaigns' | 'rooms' | 'news' | 'usage' | 'service'
 const tab = computed<Tab>(() => (route.params.tab as Tab) || 'users')
 function setTab(t: Tab) { void router.replace({ name: 'admin', params: { tab: t === 'users' ? undefined : t } }) }
 
@@ -118,12 +121,65 @@ async function doDelete() {
   } catch (e: any) { toast.error('Не удалось удалить: ' + errorText(e)) } finally { delBusy.value = '' }
 }
 
-// ---------- service settings ----------
+// ---------- service settings (YouTube + Telegram) ----------
 const config = ref<ServiceConfig | null>(null)
-watch(tab, async (t) => { if (t === 'service' && !config.value && admin.value) config.value = await readServiceConfig() }, { immediate: true })
+const tg = ref<TelegramNewsConfig | null>(null)
+const tgLinkInput = ref('')
+const showTgToken = ref(false)
+const tgSaving = ref(false)
+const tgTesting = ref(false)
+
+watch(tab, async (t) => {
+  if (t !== 'service' || !admin.value) return
+  if (!config.value) config.value = await readServiceConfig()
+  if (!tg.value) tg.value = await readTelegramConfig()
+}, { immediate: true })
+
 async function saveConfig() {
   if (!config.value) return
   try { await saveServiceConfig({ youtubeApiKey: config.value.youtubeApiKey.trim() }); toast.success('Сохранено') } catch (e: any) { toast.error(errorText(e)) }
+}
+function applyTgLink() {
+  if (!tg.value) return
+  const parsed = parseTelegramTopicLink(tgLinkInput.value)
+  if (!parsed) {
+    toast.error('Не удалось распознать ссылку Telegram. Нужна ссылка вида https://t.me/c/1234567890/42/155')
+    return
+  }
+  tg.value.chatId = parsed.chatId
+  if (parsed.topicId) tg.value.topicId = parsed.topicId
+  toast.success(`Распознано: группа ${parsed.chatId}${parsed.topicId ? `, топик #${parsed.topicId}` : ''}`)
+  if (parsed.note) toast.info(parsed.note)
+}
+async function saveTg() {
+  if (!tg.value || tgSaving.value) return
+  tgSaving.value = true
+  try {
+    await saveTelegramConfig({
+      ...tg.value,
+      topicId: tg.value.topicId ? Number(tg.value.topicId) : null,
+    })
+    toast.success('Настройки Telegram сохранены')
+  } catch (e: any) {
+    toast.error('Не удалось сохранить: ' + errorText(e))
+  } finally {
+    tgSaving.value = false
+  }
+}
+async function testTg() {
+  if (!tg.value || tgTesting.value) return
+  const cfg: TelegramNewsConfig = { ...tg.value, topicId: tg.value.topicId ? Number(tg.value.topicId) : null }
+  const err = validateTelegramConfig(cfg)
+  if (err) { toast.error(err); return }
+  tgTesting.value = true
+  try {
+    await testTelegramTopic(cfg)
+    toast.success(`Тестовое сообщение отправлено в топик #${cfg.topicId}!`)
+  } catch (e: any) {
+    toast.error(errorText(e))
+  } finally {
+    tgTesting.value = false
+  }
 }
 const ROLE: Record<string, string> = { owner: 'владелец', master: 'мастер', player: 'игрок' }
 </script>
@@ -155,6 +211,7 @@ const ROLE: Record<string, string> = { owner: 'владелец', master: 'ма�
         <button class="tab" :class="{ on: tab === 'worlds' }" @click="setTab('worlds')"><Icon name="globe" :size="16" /> Миры</button>
         <button class="tab" :class="{ on: tab === 'campaigns' }" @click="setTab('campaigns')"><Icon name="swords" :size="16" /> Игры</button>
         <button class="tab" :class="{ on: tab === 'rooms' }" @click="setTab('rooms')"><Icon name="headphones" :size="16" /> Комнаты</button>
+        <button class="tab" :class="{ on: tab === 'news' }" @click="setTab('news')"><Icon name="newspaper" :size="16" /> Новости</button>
         <button class="tab" :class="{ on: tab === 'usage' }" @click="setTab('usage')"><Icon name="database" :size="16" /> Ресурсы</button>
         <button class="tab" :class="{ on: tab === 'service' }" @click="setTab('service')"><Icon name="server-cog" :size="16" /> Сервис</button>
       </div>
@@ -278,22 +335,84 @@ const ROLE: Record<string, string> = { owner: 'владелец', master: 'ма�
         <div v-if="!rooms.length" class="empty">Комнат нет.</div>
       </section>
 
+      <AdminNews v-else-if="tab === 'news'" @open-telegram-settings="setTab('service')" />
+
       <AdminUsage v-else-if="tab === 'usage'" :worlds="worlds" :users="userMap" />
 
       <!-- ============ service ============ -->
-      <section v-else-if="tab === 'service'" class="card card-pad stack" style="max-width: 760px">
-        <h3 class="panel-title" style="margin: 0"><Icon name="headphones" /> Поиск YouTube в музыкальных комнатах</h3>
-        <p class="muted small" style="margin: 0">
-          Добавлять музыку по ссылке можно всегда. Для поиска по YouTube прямо в комнате нужен ключ YouTube Data API v3
-          (бесплатно, 10 000 единиц в сутки — около 100 поисков). Создайте ключ в Google Cloud Console проекта
-          «{{ firebaseConfig.projectId }}», включите для него YouTube Data API v3 и ограничьте по HTTP-referrer адресом сайта.
-        </p>
-        <div v-if="!config" class="empty"><Icon name="refresh-cw" class="spin" /></div>
-        <template v-else>
-          <label class="field"><span>Ключ YouTube Data API</span><input v-model="config.youtubeApiKey" class="input" placeholder="AIza…" autocomplete="off" /></label>
-          <div><button class="btn btn-primary" @click="saveConfig"><Icon name="check" :size="15" /> Сохранить</button></div>
-        </template>
-      </section>
+      <div v-else-if="tab === 'service'" class="stack" style="max-width: 780px">
+        <section class="card card-pad stack">
+          <h3 class="panel-title" style="margin: 0"><Icon name="headphones" /> Поиск YouTube в музыкальных комнатах</h3>
+          <p class="muted small" style="margin: 0">
+            Добавлять музыку по ссылке можно всегда. Для поиска по YouTube прямо в комнате нужен ключ YouTube Data API v3
+            (бесплатно, 10 000 единиц в сутки — около 100 поисков). Создайте ключ в Google Cloud Console проекта
+            «{{ firebaseConfig.projectId }}», включите для него YouTube Data API v3 и ограничьте по HTTP-referrer адресом сайта.
+          </p>
+          <div v-if="!config" class="empty"><Icon name="refresh-cw" class="spin" /></div>
+          <template v-else>
+            <label class="field"><span>Ключ YouTube Data API</span><input v-model="config.youtubeApiKey" class="input" placeholder="AIza…" autocomplete="off" /></label>
+            <div><button class="btn btn-primary" @click="saveConfig"><Icon name="check" :size="15" /> Сохранить</button></div>
+          </template>
+        </section>
+
+        <section class="card card-pad stack">
+          <h3 class="panel-title" style="margin: 0"><Icon name="send" /> Telegram: дублирование новостей в топик группы</h3>
+          <p class="muted small" style="margin: 0">
+            Создайте бота через <b>@BotFather</b>, добавьте его в нужную супергруппу с включёнными <b>Темами (Topics)</b> и дайте права на отправку сообщений.
+            Токен хранится в закрытом документе Firestore (<code>serviceSecrets/telegram</code>) и доступен на чтение <b>только администратору сервиса</b>.
+            Отправка всегда идёт строго в указанный топик (<code>message_thread_id</code>).
+          </p>
+          <div v-if="!tg" class="empty"><Icon name="refresh-cw" class="spin" /></div>
+          <template v-else>
+            <div class="tg-parse-box stack-sm">
+              <span class="field-label">Быстрое заполнение по ссылке из Telegram</span>
+              <div class="row gap-sm wrap">
+                <input v-model="tgLinkInput" class="input grow" placeholder="https://t.me/c/1234567890/42/155 (ссылка на сообщение в нужном топике)" />
+                <button type="button" class="btn btn-sm" :disabled="!tgLinkInput.trim()" @click="applyTgLink">Разобрать ссылку</button>
+              </div>
+              <span class="faint small">ПКМ по любому сообщению внутри нужного топика в Telegram → «Копировать ссылку на сообщение» → вставьте сюда.</span>
+            </div>
+
+            <label class="field">
+              <span>Токен бота (от @BotFather)</span>
+              <div class="row gap-sm">
+                <input v-model="tg.botToken" :type="showTgToken ? 'text' : 'password'" class="input grow" placeholder="123456789:AAH…" autocomplete="off" />
+                <button type="button" class="icon-btn" :title="showTgToken ? 'Скрыть' : 'Показать'" @click="showTgToken = !showTgToken">
+                  <Icon :name="showTgToken ? 'eye-off' : 'eye'" :size="16" />
+                </button>
+              </div>
+            </label>
+
+            <div class="row gap wrap">
+              <label class="field grow" style="min-width: 220px">
+                <span>ID супергруппы (chat_id)</span>
+                <input v-model="tg.chatId" class="input" placeholder="-1001234567890 или @groupname" autocomplete="off" />
+              </label>
+              <label class="field" style="width: 210px">
+                <span>ID топика (message_thread_id)</span>
+                <input v-model.number="tg.topicId" type="number" min="1" step="1" class="input" placeholder="Например: 42" />
+              </label>
+            </div>
+
+            <label class="field">
+              <span>Подпись топика (необязательно, отображается только в админке)</span>
+              <input v-model="tg.topicLabel" class="input" maxlength="80" placeholder="Например: Новости и обновления вики" />
+            </label>
+
+            <label class="check"><input v-model="tg.enabledByDefault" type="checkbox" /> Включать дублирование в Telegram по умолчанию при создании новости</label>
+            <label class="check"><input v-model="tg.includeSiteLink" type="checkbox" /> Добавлять в пост ссылку «Читать на сайте»</label>
+
+            <div class="row gap-sm wrap">
+              <button type="button" class="btn btn-primary" :disabled="tgSaving" @click="saveTg">
+                <Icon :name="tgSaving ? 'refresh-cw' : 'check'" :size="15" :class="{ spin: tgSaving }" /> Сохранить
+              </button>
+              <button type="button" class="btn" :disabled="tgTesting" @click="testTg">
+                <Icon :name="tgTesting ? 'refresh-cw' : 'send'" :size="14" :class="{ spin: tgTesting }" /> Отправить тест в топик
+              </button>
+            </div>
+          </template>
+        </section>
+      </div>
     </template>
 
     <Modal v-if="deleting" :title="'Удалить: ' + deleting.name" width="480px" @close="deleting = null">
@@ -318,6 +437,7 @@ const ROLE: Record<string, string> = { owner: 'владелец', master: 'ма�
 .urow.banned { border-color: color-mix(in srgb, var(--danger) 45%, var(--border)); background: color-mix(in srgb, var(--danger) 5%, var(--surface)); }
 .udetail { display: flex; flex-direction: column; gap: 4px; padding: 8px 2px 2px 46px; }
 .chip-link { display: inline-block; margin: 0 8px 0 4px; }
+.tg-parse-box { padding: 10px 12px; border: 1px dashed var(--border-strong); border-radius: 8px; background: var(--surface-2); }
 @media (max-width: 720px) {
   .page { padding: 16px 14px 50px; }
   .udetail { padding-left: 2px; }
