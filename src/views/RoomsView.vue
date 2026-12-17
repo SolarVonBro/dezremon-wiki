@@ -3,10 +3,12 @@ import { onBeforeUnmount, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useSession } from '@/stores/session'
 import { createRoom, watchMyRooms } from '@/data/rooms'
+import { readServiceConfig } from '@/data/admin'
 import { watchMyCampaigns } from '@/data/campaigns'
 import { relativeTime, plural, errorText } from '@/data/util'
 import Icon from '@/components/common/Icon.vue'
 import Modal from '@/components/common/Modal.vue'
+import RoomImportModal from '@/components/rooms/RoomImportModal.vue'
 import { toast } from '@/components/common/toast'
 import type { Campaign, Room, RoomAccess } from '@/model/types'
 
@@ -27,11 +29,21 @@ watch(() => [session.ready, session.user?.uid] as const, ([ready, u]) => {
 onBeforeUnmount(() => stops.forEach((s) => s()))
 
 const creating = ref(false)
+const importing = ref(false)
+const apiKey = ref('')
 const form = ref({ name: '', campaignId: '', access: 'link' as RoomAccess, controlMode: 'hosts' as 'hosts' | 'everyone' })
 const busy = ref(false)
 function openCreate(campaignId = '') {
   form.value = { name: '', campaignId, access: campaignId ? 'campaign' : 'link', controlMode: 'hosts' }
   creating.value = true
+}
+function openImport() {
+  importing.value = true
+  if (!apiKey.value) void readServiceConfig().then((c) => { apiKey.value = c.youtubeApiKey }).catch(() => {})
+}
+function onImportedRoom(rid: string) {
+  importing.value = false
+  void router.push({ name: 'room', params: { rid } })
 }
 watch(() => [route.query.new, session.user?.uid], () => {
   if (route.query.new && session.user) { openCreate(String(route.query.campaign ?? '')); void router.replace({ query: {} }) }
@@ -52,6 +64,7 @@ async function create() {
   <div class="page">
     <div class="row gap wrap" style="margin-bottom: 14px">
       <h1 class="grow" style="margin: 0">Музыкальные комнаты</h1>
+      <button class="btn" @click="openImport()"><Icon name="upload" :size="15" /> Импорт из W2G</button>
       <button class="btn btn-primary" @click="openCreate()"><Icon name="plus" :size="16" /> Новая комната</button>
     </div>
     <p class="muted" style="margin: 0 0 18px; max-width: 760px">Слушайте музыку с YouTube вместе: у всех в комнате играет одно и то же в одну и ту же секунду. Есть очередь, повтор, чат и дополнительные дорожки — фон вроде дождя или шума таверны поверх музыки. Комнату можно привязать к игре.</p>
@@ -60,7 +73,10 @@ async function create() {
     <div v-else-if="!rooms.length" class="card empty">
       <Icon name="headphones" :size="34" />
       <p>Вы ещё не заходили ни в одну комнату. Создайте свою или откройте ссылку, которую прислал друг.</p>
-      <button class="btn btn-primary" @click="openCreate()"><Icon name="plus" :size="15" /> Создать комнату</button>
+      <div class="row gap-sm wrap" style="justify-content: center">
+        <button class="btn btn-primary" @click="openCreate()"><Icon name="plus" :size="15" /> Создать комнату</button>
+        <button class="btn" @click="openImport()"><Icon name="upload" :size="15" /> Импорт из W2G</button>
+      </div>
     </div>
     <div v-else class="room-grid">
       <RouterLink v-for="r in rooms" :key="r.id" class="room-card" :to="{ name: 'room', params: { rid: r.id } }">
@@ -95,6 +111,9 @@ async function create() {
         <div><button class="btn btn-primary" :disabled="busy || !form.name.trim()"><Icon name="plus" :size="15" /> Создать</button></div>
       </form>
     </Modal>
+
+    <RoomImportModal v-if="importing" mode="create" :campaigns="campaigns" :api-key="apiKey"
+      @created="onImportedRoom" @close="importing = false" />
   </div>
 </template>
 

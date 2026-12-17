@@ -2,7 +2,9 @@
 // A music room: the main track (video + playlists), extra layers playing on top of it, listeners,
 // per-user IP country availability checks (with admin visibility) and chat.
 // Everybody hears the same thing at the same moment (see the sync model in src/data/rooms.ts).
-import { errorText, plural } from '@/data/util'
+import { downloadBlob, errorText, plural, slugify } from '@/data/util'
+import { buildRoomExport } from '@/data/roomImport'
+import type { RoomImportResult } from '@/data/roomTransfer'
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { arrayRemove, arrayUnion } from 'firebase/firestore'
@@ -18,6 +20,7 @@ import RoomPlaylists from '@/components/rooms/RoomPlaylists.vue'
 import RoomLayer, { type AffectedListener } from '@/components/rooms/RoomLayer.vue'
 import RoomChat from '@/components/rooms/RoomChat.vue'
 import RoomSettings from '@/components/rooms/RoomSettings.vue'
+import RoomImportModal from '@/components/rooms/RoomImportModal.vue'
 import AddMedia from '@/components/rooms/AddMedia.vue'
 import { fetchVideoAvailability, formatTime, watchUrl } from '@/components/rooms/youtube'
 import { expectedTime, itemEnd, itemStart, trackLoopsLocally } from '@/components/rooms/timing'
@@ -493,6 +496,18 @@ async function newLayer() {
 }
 function copyLink() { void navigator.clipboard.writeText(roomUrl(rid)).then(() => toast.success('Ссылка на комнату скопирована')) }
 const settingsOpen = ref(false)
+const importOpen = ref(false)
+function exportRoom() {
+  if (!room.value) return
+  const data = buildRoomExport(room.value.name, playlists.value, tracks.value)
+  const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' })
+  downloadBlob(blob, `${slugify(room.value.name)}-room.json`)
+  toast.success('Комната экспортирована в JSON')
+}
+function onImported(res: RoomImportResult) {
+  importOpen.value = false
+  if (res.firstPlaylistId) selectPlaylist(res.firstPlaylistId)
+}
 </script>
 
 <template>
@@ -515,6 +530,7 @@ const settingsOpen = ref(false)
             <span v-if="!canControl" class="badge">вы слушатель</span>
           </div>
         </div>
+        <button v-if="canControl" class="btn btn-sm" title="Импорт плейлистов из Watch2Gether или файла" @click="importOpen = true"><Icon name="upload" :size="14" /><span class="hide-sm"> Импорт W2G</span></button>
         <button class="btn btn-sm" @click="copyLink"><Icon name="link" :size="14" /><span class="hide-sm"> Пригласить</span></button>
         <button v-if="isHost" class="btn btn-sm btn-ghost" title="Настройки комнаты" @click="settingsOpen = true"><Icon name="settings" :size="15" /></button>
       </header>
@@ -698,12 +714,15 @@ const settingsOpen = ref(false)
             <RoomPlaylists :rid="rid" :playlists="playlists" :open="openPlaylist" :tracks="tracks"
               :can-control="canControl" :is-host="isHost" :durations="durations"
               :main-now-time="currentMainPosition" :my-unavail-of="myUnavailOf" :admin-unavail-of="adminUnavailOf"
-              @select="selectPlaylist" />
+              @select="selectPlaylist" @import="importOpen = true" @export-room="exportRoom" />
           </section>
         </aside>
       </div>
 
       <RoomSettings v-if="settingsOpen" :room="room" :is-owner="isOwner" :main-track="main" :main-rel="currentMainRel" @close="settingsOpen = false" />
+      <RoomImportModal v-if="importOpen && canControl" mode="room" :rid="rid"
+        :existing-playlists="playlists" :existing-tracks="tracks" :api-key="apiKey"
+        @imported="onImported" @close="importOpen = false" />
     </template>
   </div>
 </template>

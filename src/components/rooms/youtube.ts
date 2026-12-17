@@ -208,6 +208,31 @@ export async function fetchVideoAvailability(ids: string[], key: string): Promis
   return out
 }
 
+/** Batch-fetches title + duration for any number of YouTube video IDs via YouTube Data API v3 (1 unit per 50 videos). */
+export async function fetchVideoInfoBatch(
+  ids: string[],
+  key: string,
+  onProgress?: (done: number, total: number) => void,
+): Promise<Map<string, { title: string; duration: number }>> {
+  const out = new Map<string, { title: string; duration: number }>()
+  if (!key || !ids.length) return out
+  const unique = [...new Set(ids.filter((id) => ID_RE.test(id)))]
+  for (let i = 0; i < unique.length; i += 50) {
+    const chunk = unique.slice(i, i + 50)
+    const j = await api(`videos?part=snippet,contentDetails&id=${chunk.join(',')}`, key)
+    for (const v of j.items ?? []) {
+      const id = String(v.id ?? '')
+      if (!id) continue
+      out.set(id, {
+        title: decode(v.snippet?.title ?? ''),
+        duration: isoDuration(v.contentDetails?.duration ?? ''),
+      })
+    }
+    onProgress?.(Math.min(i + chunk.length, unique.length), unique.length)
+  }
+  return out
+}
+
 /** Fetches title + duration for a single video (uses Data API when key is configured, falls back to oEmbed). */
 export async function fetchSingleVideoInfo(videoId: string, key: string): Promise<{ title: string; duration: number }> {
   if (key) {

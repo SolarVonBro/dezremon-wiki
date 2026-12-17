@@ -9,7 +9,8 @@ import {
   createPlaylist, deletePlaylist, editPlaylistItem, movePlaylistItemTo, playFromPlaylist,
   removeFromPlaylist, renamePlaylist, type ItemPatch,
 } from '@/data/rooms'
-import { errorText, plural } from '@/data/util'
+import { downloadBlob, errorText, plural, slugify } from '@/data/util'
+import { buildRoomExport } from '@/data/roomImport'
 import { formatTime, thumbUrl, watchUrl } from './youtube'
 import { timingLabel } from './timing'
 import { unavailShort, type UnavailInfo } from './availability'
@@ -38,7 +39,7 @@ const props = withDefaults(defineProps<{
   adminUnavailOf?: (videoId: string) => AffectedListener[]
 }>(), { isHost: false, durations: () => ({}), myUnavailOf: () => null, adminUnavailOf: () => [] })
 
-const emit = defineEmits<{ select: [pid: string] }>()
+const emit = defineEmits<{ select: [pid: string]; import: []; 'export-room': [] }>()
 const session = useSession()
 const uid = () => session.user!.uid
 const run = async (p: Promise<unknown>, ok?: string) => {
@@ -101,6 +102,13 @@ function saveItem(patch: ItemPatch) {
   void run(editPlaylistItem(props.rid, p.id, uid(), it.id, patch, playersOf(p.id).map((t) => t.id), reanchor))
 }
 
+function exportCurrent(p: RoomPlaylist) {
+  const data = buildRoomExport(p.name, [p], [])
+  const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' })
+  downloadBlob(blob, `${slugify(p.name)}.json`)
+  toast.success(`Плейлист «${p.name}» сохранён`)
+}
+
 function adminTooltip(list: AffectedListener[]): string {
   return list.map((u) => `${u.name}${u.country ? ` (${u.country})` : ''}: ${unavailShort(u.info)}`).join('\n')
 }
@@ -125,19 +133,27 @@ function adminTooltip(list: AffectedListener[]): string {
           <template v-if="canControl">
             <div class="menu-sep" />
             <button class="menu-item" @click="create"><Icon name="plus" :size="15" /> Новый плейлист</button>
+            <button class="menu-item" @click="emit('import')"><Icon name="upload" :size="15" /> Импорт из W2G / файла</button>
           </template>
         </div>
       </Dropdown>
       <span class="grow" />
-      <template v-if="canControl && open">
-        <button class="icon-btn" title="Играть плейлист с начала" :disabled="!open.items.length" @click="playFrom(open, null)"><Icon name="play" :size="18" /></button>
+      <template v-if="open">
+        <button v-if="canControl" class="icon-btn" title="Импорт плейлистов (W2G / JSON)" @click="emit('import')"><Icon name="upload" :size="17" /></button>
+        <button v-if="canControl" class="icon-btn" title="Играть плейлист с начала" :disabled="!open.items.length" @click="playFrom(open, null)"><Icon name="play" :size="18" /></button>
         <Dropdown placement="bottom-end">
           <template #trigger><button class="icon-btn" title="Ещё"><Icon name="more-horizontal" :size="17" /></button></template>
           <div class="menu">
-            <button v-for="t in layers" :key="t.id" class="menu-item" :disabled="!open.items.length" @click="playFrom(open, null, t)"><Icon name="audio-lines" :size="15" /> Играть на «{{ t.name }}»</button>
-            <div class="menu-sep" />
-            <button class="menu-item" @click="rename(open)"><Icon name="pencil" :size="15" /> Переименовать</button>
-            <button class="menu-item danger" :disabled="playlists.length < 2" @click="remove(open)"><Icon name="trash2" :size="15" /> Удалить плейлист</button>
+            <template v-if="canControl">
+              <button v-for="t in layers" :key="t.id" class="menu-item" :disabled="!open.items.length" @click="playFrom(open, null, t)"><Icon name="audio-lines" :size="15" /> Играть на «{{ t.name }}»</button>
+              <div v-if="layers.length" class="menu-sep" />
+              <button class="menu-item" @click="emit('import')"><Icon name="upload" :size="15" /> Импорт из W2G / файла</button>
+              <button class="menu-item" @click="rename(open)"><Icon name="pencil" :size="15" /> Переименовать</button>
+              <button class="menu-item danger" :disabled="playlists.length < 2" @click="remove(open)"><Icon name="trash2" :size="15" /> Удалить плейлист</button>
+              <div class="menu-sep" />
+            </template>
+            <button class="menu-item" @click="exportCurrent(open)"><Icon name="download" :size="15" /> Экспорт плейлиста (JSON)</button>
+            <button class="menu-item" @click="emit('export-room')"><Icon name="file-down" :size="15" /> Экспорт всей комнаты (JSON)</button>
           </div>
         </Dropdown>
       </template>

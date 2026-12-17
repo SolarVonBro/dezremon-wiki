@@ -29,6 +29,10 @@ const {
 const { computeCharacterBulk, formatLight, formatPriceCp } = await import('../src/data/pf2eBulk.ts')
 const { autoRank, computeSpellStats, PF2E_CLASS_PRESETS, proficiencyBonus } = await import('../src/data/pf2eSpellcasting.ts')
 const { compilePf2eFormula, computeHeightenedSpell, evalPf2eMath, executePf2eRoll } = await import('../src/data/pf2eRoll.ts')
+const {
+  buildRoomExport, chunkItemsForFirestore, extractYouTubeVideoId, parseRoomImport,
+  W2G_BOOKMARKLET_HREF, W2G_EXPORT_SCRIPT,
+} = await import('../src/data/roomImport.ts')
 
 let passed = 0
 let failed = 0
@@ -505,6 +509,142 @@ test('Heightened spell calculator scales interval damage, fixed tiers, area, and
   const ewBase = computeHeightenedSpell(ew, ew.baseRank)
   const ewPlus2 = computeHeightenedSpell(ew, ew.baseRank + 2)
   assert.equal(ewPlus2.areaVal, (ewBase.areaVal ?? 0) + 5)
+})
+
+console.log('\n6. Music Room Import/Export & Watch2Gether Exporter')
+test('Parses W2G export JSON (multiple playlists, start timestamps, URL-only titles, skipped non-YT, thumb fallback)', () => {
+  const sample = JSON.stringify({
+    format: 'dezremon-room-export',
+    version: 1,
+    source: 'w2g',
+    exportedAt: '2026-12-18T00:00:00.000Z',
+    roomName: 'Царица Ахонская',
+    playlists: [
+      {
+        name: 'Боевка (эпик)',
+        items: [
+          { url: 'https://www.youtube.com/watch?v=dQw4w9WgXcQ', title: 'Great One Nightmare', start: 42 },
+          { url: 'https://youtu.be/WBkT-cTqOFI?si=abc123', title: 'https://youtu.be/WBkT-cTqOFI?si=abc123' },
+          { url: '', title: 'From Thumb Only', thumb: 'https://i.ytimg.com/vi/jNQXAC9IVRw/mqdefault.jpg' },
+          { url: 'https://soundcloud.com/artist/track', title: 'SC Track' },
+        ],
+      },
+      {
+        name: 'Таверна [>>]',
+        items: [
+          { url: 'https://music.youtube.com/watch?v=9bZkp7q19f0', title: 'Tavern Theme', start: '1:15' },
+        ],
+      },
+    ],
+  })
+
+  const res = parseRoomImport(sample)
+  assert.equal(res.source, 'Watch2Gether')
+  assert.equal(res.roomName, 'Царица Ахонская')
+  assert.equal(res.playlists.length, 2)
+  assert.equal(res.playlists[0].name, 'Боевка (эпик)')
+  assert.equal(res.playlists[0].items.length, 3)
+  assert.equal(res.playlists[0].items[0].videoId, 'dQw4w9WgXcQ')
+  assert.equal(res.playlists[0].items[0].start, 42)
+  // URL-like title should be cleared so YouTube metadata can fill the real title
+  assert.equal(res.playlists[0].items[1].videoId, 'WBkT-cTqOFI')
+  assert.equal(res.playlists[0].items[1].title, '')
+  // Thumbnail fallback recovers videoId
+  assert.equal(res.playlists[0].items[2].videoId, 'jNQXAC9IVRw')
+  assert.equal(res.playlists[0].items[2].title, 'From Thumb Only')
+  // Non-YouTube tracked in skipped
+  assert.equal(res.playlists[0].skipped.length, 1)
+  assert.equal(res.playlists[0].skipped[0].url, 'https://soundcloud.com/artist/track')
+  // W2G queue marker stripped, MM:SS start parsed
+  assert.equal(res.playlists[1].name, 'Таверна')
+  assert.equal(res.playlists[1].items[0].start, 75)
+  assert.equal(res.totalItems, 4)
+  assert.equal(res.totalSkipped, 1)
+})
+
+test('Parses Watch2Gether Helper map JSON, raw playlist_items array, M3U, HTML, and multi-section text', () => {
+  // 1. Dictionary JSON (Watch2Gether Helper style)
+  const dictRes = parseRoomImport(JSON.stringify({
+    'Город': [{ url: 'https://www.youtube.com/watch?v=dQw4w9WgXcQ', title: 'City' }],
+    'Лес': ['https://youtu.be/jNQXAC9IVRw'],
+  }))
+  assert.equal(dictRes.playlists.length, 2)
+  assert.equal(dictRes.playlists[0].name, 'Город')
+  assert.equal(dictRes.playlists[1].items[0].videoId, 'jNQXAC9IVRw')
+
+  // 2. Raw W2G /playlist_items array (with numeric internal id, NOT videoId)
+  const rawArr = parseRoomImport(JSON.stringify([
+    { id: 987654, url: 'https://www.youtube.com/watch?v=dQw4w9WgXcQ', title: 'Boss', start: 0 },
+  ]), 'Боссы')
+  assert.equal(rawArr.playlists.length, 1)
+  assert.equal(rawArr.playlists[0].name, 'Боссы')
+  assert.equal(rawArr.playlists[0].items[0].videoId, 'dQw4w9WgXcQ')
+  assert.equal(rawArr.playlists[0].items[0].start, undefined)
+
+  // 3. M3U
+  const m3u = '#EXTM3U\n#PLAYLIST:Подземелье\n#EXTINF:245,Dungeon Ambience\nhttps://www.youtube.com/watch?v=dQw4w9WgXcQ\n#EXTINF:120,Vimeo Clip\nhttps://vimeo.com/123456\n'
+  const m3uRes = parseRoomImport(m3u)
+  assert.equal(m3uRes.source, 'M3U')
+  assert.equal(m3uRes.playlists[0].name, 'Подземелье')
+  assert.equal(m3uRes.playlists[0].items[0].duration, 245)
+  assert.equal(m3uRes.playlists[0].items[0].title, 'Dungeon Ambience')
+  assert.equal(m3uRes.totalSkipped, 1)
+
+  // 4. HTML
+  const html = '<html><head><title>W2G Backup</title></head><body><h2>Бой</h2><a href="https://youtu.be/dQw4w9WgXcQ">Fight &amp; Glory</a><h2>Мир</h2><a href="https://www.youtube.com/watch?v=jNQXAC9IVRw">Peace</a></body></html>'
+  const htmlRes = parseRoomImport(html)
+  assert.equal(htmlRes.source, 'HTML')
+  assert.equal(htmlRes.playlists.length, 2)
+  assert.equal(htmlRes.playlists[0].items[0].title, 'Fight & Glory')
+
+  // 5. Plain text with section headings
+  const txt = '## Таверна\nСпокойная музыка | https://youtu.be/dQw4w9WgXcQ\n## Бой\nhttps://www.youtube.com/watch?v=jNQXAC9IVRw\n'
+  const txtRes = parseRoomImport(txt)
+  assert.equal(txtRes.playlists.length, 2)
+  assert.equal(txtRes.playlists[0].name, 'Таверна')
+  assert.equal(txtRes.playlists[0].items[0].title, 'Спокойная музыка')
+  assert.equal(txtRes.playlists[1].name, 'Бой')
+  assert.equal(extractYouTubeVideoId('https://www.youtube.com/shorts/dQw4w9WgXcQ'), 'dQw4w9WgXcQ')
+})
+
+test('buildRoomExport round-trips playlists, timing, and layers; chunkItemsForFirestore splits oversized arrays', () => {
+  const exported = buildRoomExport(
+    'Тестовая комната',
+    [{
+      id: 'main', name: 'Основной', order: 0, createdBy: 'u1', createdByName: 'DM', createdAt: 0, updatedAt: 0,
+      items: [{ id: 'i1', videoId: 'dQw4w9WgXcQ', title: 'Track 1', duration: 210, addedBy: 'u1', addedByName: 'DM', start: 10, end: 180, rate: 1.25 }],
+    }],
+    [
+      { id: 'main', name: 'Музыка', kind: 'main', order: 0, queue: [], current: null, playing: false, position: 0, at: 0, volume: 100, loop: 'all', shuffle: false, rev: 0, updatedAt: 0, updatedBy: 'u1' },
+      { id: 'l1', name: 'Дождь', kind: 'layer', order: 1, queue: [{ id: 'i2', videoId: 'jNQXAC9IVRw', title: 'Rain', duration: 3600, addedBy: 'u1', addedByName: 'DM' }], current: 'i2', playing: true, position: 0, at: 0, volume: 45, loop: 'one', shuffle: false, rev: 0, updatedAt: 0, updatedBy: 'u1' },
+    ],
+  )
+  const roundTripped = parseRoomImport(JSON.stringify(exported))
+  assert.equal(roundTripped.source, 'Dezremon Wiki')
+  assert.equal(roundTripped.roomName, 'Тестовая комната')
+  assert.equal(roundTripped.playlists[0].items[0].start, 10)
+  assert.equal(roundTripped.playlists[0].items[0].end, 180)
+  assert.equal(roundTripped.playlists[0].items[0].rate, 1.25)
+  assert.equal(roundTripped.layers.length, 1)
+  assert.equal(roundTripped.layers[0].name, 'Дождь')
+  assert.equal(roundTripped.layers[0].volume, 45)
+  assert.equal(roundTripped.layers[0].items[0].videoId, 'jNQXAC9IVRw')
+
+  const big = Array.from({ length: 50 }, (_, i) => ({ id: String(i), payload: 'x'.repeat(100) }))
+  const chunks = chunkItemsForFirestore(big, 1200)
+  assert.ok(chunks.length >= 4)
+  assert.equal(chunks.reduce((s, c) => s + c.length, 0), 50)
+})
+
+test('W2G_EXPORT_SCRIPT and W2G_BOOKMARKLET_HREF parse cleanly as valid JavaScript', () => {
+  // Syntax-check both the multi-line console script and the flattened bookmarklet URI
+  assert.doesNotThrow(() => new Function(W2G_EXPORT_SCRIPT))
+  assert.ok(W2G_BOOKMARKLET_HREF.startsWith('javascript:'))
+  const decoded = decodeURIComponent(W2G_BOOKMARKLET_HREF.slice('javascript:'.length))
+  assert.doesNotThrow(() => new Function(decoded))
+  assert.ok(decoded.includes('w2g-api.w2g.tv'))
+  assert.ok(decoded.includes('/playlist_items'))
+  assert.ok(!decoded.includes('\n'))
 })
 
 console.log(`\n${passed} passed, ${failed} failed`)
