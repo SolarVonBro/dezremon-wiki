@@ -30,7 +30,8 @@ const { computeCharacterBulk, formatLight, formatPriceCp } = await import('../sr
 const { autoRank, computeSpellStats, PF2E_CLASS_PRESETS, proficiencyBonus } = await import('../src/data/pf2eSpellcasting.ts')
 const { compilePf2eFormula, computeHeightenedSpell, evalPf2eMath, executePf2eRoll } = await import('../src/data/pf2eRoll.ts')
 const {
-  buildRoomExport, chunkItemsForFirestore, extractYouTubeVideoId, parseRoomImport,
+  buildRoomExport, chunkItemsForFirestore, computeImportPreview, extractYouTubeVideoId,
+  filterNewImportItems, normalizeRoomListName, parseRoomImport,
   W2G_BOOKMARKLET_HREF, W2G_EXPORT_SCRIPT,
 } = await import('../src/data/roomImport.ts')
 
@@ -645,6 +646,88 @@ test('W2G_EXPORT_SCRIPT and W2G_BOOKMARKLET_HREF parse cleanly as valid JavaScri
   assert.ok(decoded.includes('w2g-api.w2g.tv'))
   assert.ok(decoded.includes('/playlist_items'))
   assert.ok(!decoded.includes('\n'))
+})
+
+test('Safe append-only dedupe preserves existing tracks and detects playlist-level & room-wide duplicates', () => {
+  const existing = [
+    {
+      id: 'main',
+      name: 'Основной',
+      items: [
+        { id: 'e1', videoId: 'dQw4w9WgXcQ', title: 'Custom Existing Title', duration: 212, addedBy: 'u1', addedByName: 'DM', start: 15 },
+      ],
+    },
+    {
+      id: 'p2',
+      name: 'Боевка (эпик)',
+      items: [
+        { id: 'e2', videoId: 'jNQXAC9IVRw', title: 'Battle 1', duration: 180, addedBy: 'u1', addedByName: 'DM' },
+      ],
+    },
+  ]
+
+  // Incoming W2G playlists:
+  // 1) "боевка (эпик)" (different case/spaces) contains existing jNQXAC9IVRw + duplicate within import + new track + track already in Основной
+  // 2) "Таверна" contains track already in Основной + brand-new track
+  const incoming = [
+    {
+      name: '  боевка   (эпик) ',
+      items: [
+        { videoId: 'jNQXAC9IVRw', title: 'Overwritten?', duration: 0 },
+        { videoId: 'WBkT-cTqOFI', title: 'New Battle 2', duration: 0 },
+        { videoId: 'WBkT-cTqOFI', title: 'Duplicate In Import', duration: 0 },
+        { videoId: 'dQw4w9WgXcQ', title: 'Shared From Main', duration: 0 },
+      ],
+      skipped: [],
+    },
+    {
+      name: 'Таверна',
+      items: [
+        { videoId: 'dQw4w9WgXcQ', title: 'Already In Main', duration: 0 },
+        { videoId: '9bZkp7q19f0', title: 'Brand New Tavern', duration: 0 },
+      ],
+      skipped: [],
+    },
+  ]
+
+  // Case-insensitive whitespace-normalized matching
+  assert.equal(normalizeRoomListName(incoming[0].name), normalizeRoomListName(existing[1].name))
+
+  // 1. Direct filterNewImportItems never mutates or includes existing videoIds
+  const f = filterNewImportItems(incoming[0].items, new Set(['jNQXAC9IVRw']), true)
+  assert.deepEqual(f.toAdd.map((x) => x.videoId), ['WBkT-cTqOFI', 'dQw4w9WgXcQ'])
+  assert.equal(f.skippedDupes, 2)
+
+  // 2. Preview in 'playlist' scope: merges into "Боевка (эпик)", skips jNQXAC9IVRw & intra-playlist dup WBkT-cTqOFI,
+  // and flags dQw4w9WgXcQ as a cross-playlist duplicate (already in Основной)
+  const prevPl = computeImportPreview(incoming, existing, { mergeByName: true, dedupeScope: 'playlist' })
+  assert.equal(prevPl.rows[0].existsInRoom, true)
+  assert.equal(prevPl.rows[0].willMerge, true)
+  assert.equal(prevPl.rows[0].newCount, 2)
+  assert.equal(prevPl.rows[0].duplicateCount, 2)
+  assert.equal(prevPl.rows[0].otherPlaylistDupes, 1)
+  assert.equal(prevPl.rows[1].existsInRoom, false)
+  assert.equal(prevPl.rows[1].newCount, 2)
+  assert.equal(prevPl.rows[1].otherPlaylistDupes, 1)
+  assert.equal(prevPl.crossPlaylistDuplicates, 2)
+
+  // 3. Preview in 'room' scope: skips dQw4w9WgXcQ across EVERY playlist too -> only WBkT-cTqOFI & 9bZkp7q19f0 are new
+  const prevRoom = computeImportPreview(incoming, existing, { mergeByName: true, dedupeScope: 'room' })
+  assert.equal(prevRoom.rows[0].newCount, 1)
+  assert.equal(prevRoom.rows[0].duplicateCount, 3)
+  assert.equal(prevRoom.rows[1].newCount, 1)
+  assert.equal(prevRoom.rows[1].duplicateCount, 1)
+  assert.equal(prevRoom.totalNew, 2)
+  assert.equal(prevRoom.totalDuplicates, 4)
+
+  // 4. Re-importing the exact same playlist into an existing room produces 0 new tracks
+  const prevReimport = computeImportPreview(
+    [{ name: 'Основной', items: [{ videoId: 'dQw4w9WgXcQ', title: 'Again', duration: 0 }], skipped: [] }],
+    existing,
+    { mergeByName: true, dedupeScope: 'playlist' },
+  )
+  assert.equal(prevReimport.totalNew, 0)
+  assert.equal(prevReimport.totalDuplicates, 1)
 })
 
 console.log(`\n${passed} passed, ${failed} failed`)

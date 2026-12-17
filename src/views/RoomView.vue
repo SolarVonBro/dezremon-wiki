@@ -530,7 +530,7 @@ function onImported(res: RoomImportResult) {
             <span v-if="!canControl" class="badge">вы слушатель</span>
           </div>
         </div>
-        <button v-if="canControl" class="btn btn-sm" title="Импорт плейлистов из Watch2Gether или файла" @click="importOpen = true"><Icon name="upload" :size="14" /><span class="hide-sm"> Импорт W2G</span></button>
+        <button v-if="canControl" class="btn btn-sm" :disabled="!playlistsLoaded" title="Импорт плейлистов из Watch2Gether или файла" @click="importOpen = true"><Icon name="upload" :size="14" /><span class="hide-sm"> Импорт W2G</span></button>
         <button class="btn btn-sm" @click="copyLink"><Icon name="link" :size="14" /><span class="hide-sm"> Пригласить</span></button>
         <button v-if="isHost" class="btn btn-sm btn-ghost" title="Настройки комнаты" @click="settingsOpen = true"><Icon name="settings" :size="15" /></button>
       </header>

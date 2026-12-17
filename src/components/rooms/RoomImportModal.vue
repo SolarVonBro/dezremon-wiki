@@ -5,8 +5,8 @@ import { computed, ref, watch } from 'vue'
 import { useSession } from '@/stores/session'
 import { createRoom, DEFAULT_PLAYLIST_ID } from '@/data/rooms'
 import {
-  parseRoomImport, W2G_BOOKMARKLET_HREF, W2G_EXPORT_SCRIPT,
-  type ParsedRoomImport,
+  computeImportPreview, normalizeRoomListName, parseRoomImport, W2G_BOOKMARKLET_HREF, W2G_EXPORT_SCRIPT,
+  type DedupeScope, type ParsedRoomImport,
 } from '@/data/roomImport'
 import { importIntoRoom, type RoomImportResult } from '@/data/roomTransfer'
 import { errorText, plural } from '@/data/util'
@@ -62,7 +62,7 @@ const nameTouched = ref(false)
 const selectedPlIdx = ref<Record<number, boolean>>({})
 const selectedLayerIdx = ref<Record<number, boolean>>({})
 const mergeByName = ref(true)
-const dedupe = ref(true)
+const dedupeScope = ref<DedupeScope>('playlist')
 const fetchMeta = ref(true)
 
 const fallbackPlaylistName = computed(() => {
@@ -102,14 +102,16 @@ watch(parsed, (p) => {
   }
 })
 
-const normName = (s: string) => s.trim().toLocaleLowerCase('ru')
+const existingTracksTotal = computed(() =>
+  props.existingPlaylists.reduce((s, p) => s + p.items.length, 0),
+)
 const existingNameSet = computed(() => {
   const onlyEmptyDefault =
     props.existingPlaylists.length === 1
     && props.existingPlaylists[0].id === DEFAULT_PLAYLIST_ID
     && props.existingPlaylists[0].items.length === 0
   if (onlyEmptyDefault) return new Set<string>()
-  return new Set(props.existingPlaylists.map((p) => normName(p.name)))
+  return new Set(props.existingPlaylists.map((p) => normalizeRoomListName(p.name)))
 })
 
 const chosenPlaylists = computed(() =>
@@ -118,16 +120,41 @@ const chosenPlaylists = computed(() =>
 const chosenLayers = computed(() =>
   (parsed.value?.layers ?? []).filter((_, i) => selectedLayerIdx.value[i]),
 )
-const chosenTracksCount = computed(() =>
-  chosenPlaylists.value.reduce((s, p) => s + p.items.length, 0)
-  + chosenLayers.value.reduce((s, l) => s + l.items.length, 0),
+const previewChosen = computed(() =>
+  computeImportPreview(chosenPlaylists.value, props.mode === 'room' ? props.existingPlaylists : [], {
+    mergeByName: props.mode === 'room' ? mergeByName.value : false,
+    dedupeScope: dedupeScope.value,
+    defaultPlaylistId: DEFAULT_PLAYLIST_ID,
+  }),
+)
+const previewRowByIdx = computed(() => {
+  const all = parsed.value?.playlists ?? []
+  const out: Array<ReturnType<typeof computeImportPreview>['rows'][number] | undefined> = new Array(all.length)
+  let chosenCursor = 0
+  const existing = props.mode === 'room' ? props.existingPlaylists : []
+  const opts = {
+    mergeByName: props.mode === 'room' ? mergeByName.value : false,
+    dedupeScope: dedupeScope.value,
+    defaultPlaylistId: DEFAULT_PLAYLIST_ID,
+  }
+  all.forEach((pl, i) => {
+    if (selectedPlIdx.value[i]) {
+      out[i] = previewChosen.value.rows[chosenCursor++]
+    } else {
+      out[i] = computeImportPreview([pl], existing, opts).rows[0]
+    }
+  })
+  return out
+})
+const chosenNewTracksCount = computed(() =>
+  previewChosen.value.totalNew + chosenLayers.value.reduce((s, l) => s + l.items.length, 0),
 )
 const allSkipped = computed(() => [
   ...(parsed.value?.playlists.flatMap((p) => p.skipped) ?? []),
   ...(parsed.value?.layers.flatMap((l) => l.skipped) ?? []),
 ])
 const hasMatchingNames = computed(() =>
-  props.mode === 'room' && chosenPlaylists.value.some((p) => existingNameSet.value.has(normName(p.name))),
+  props.mode === 'room' && chosenPlaylists.value.some((p) => existingNameSet.value.has(normalizeRoomListName(p.name))),
 )
 const allPlChecked = computed(() => {
   const n = parsed.value?.playlists.length ?? 0
@@ -230,7 +257,7 @@ async function submit() {
         existingPlaylists: [emptyDefault],
         existingTracks: [],
         mergeByName: false,
-        dedupe: dedupe.value,
+        dedupeScope: dedupeScope.value,
         fetchMeta: fetchMeta.value,
         replaceEmptyDefault: true,
         apiKey: props.apiKey,
@@ -244,7 +271,7 @@ async function submit() {
         existingPlaylists: props.existingPlaylists,
         existingTracks: props.existingTracks,
         mergeByName: mergeByName.value,
-        dedupe: dedupe.value,
+        dedupeScope: dedupeScope.value,
         fetchMeta: fetchMeta.value,
         replaceEmptyDefault: true,
         apiKey: props.apiKey,
@@ -266,9 +293,12 @@ function formatSummary(r: RoomImportResult): string {
   if (r.createdPlaylists) parts.push(`${r.createdPlaylists} ${plural(r.createdPlaylists, 'новый плейлист', 'новых плейлиста', 'новых плейлистов')}`)
   if (r.mergedPlaylists) parts.push(`дополнено ${r.mergedPlaylists}`)
   if (r.createdLayers) parts.push(`${r.createdLayers} ${plural(r.createdLayers, 'дорожка', 'дорожки', 'дорожек')}`)
-  parts.push(`${r.addedTracks} ${plural(r.addedTracks, 'трек', 'трека', 'треков')}`)
+  if (r.mergedLayers) parts.push(`дополнено дорожек: ${r.mergedLayers}`)
+  parts.push(`добавлено ${r.addedTracks} ${plural(r.addedTracks, 'трек', 'трека', 'треков')}`)
   if (r.skippedDuplicates) parts.push(`пропущено дублей: ${r.skippedDuplicates}`)
-  return 'Импортировано: ' + parts.join(', ')
+  return r.addedTracks === 0 && r.createdPlaylists === 0
+    ? `Все треки уже есть в комнате (пропущено дублей: ${r.skippedDuplicates})`
+    : 'Импортировано: ' + parts.join(', ')
 }
 </script>
 
@@ -392,9 +422,18 @@ function formatSummary(r: RoomImportResult): string {
               <input v-model="selectedPlIdx[idx]" type="checkbox" :disabled="!!busy" />
               <Icon name="list-music" :size="15" class="muted" />
               <span class="grow ellipsis">{{ pl.name }}</span>
-              <span v-if="mode === 'room' && existingNameSet.has(normName(pl.name))" class="badge">уже есть</span>
+              <span v-if="mode === 'room' && previewRowByIdx[idx]?.existsInRoom" class="badge">
+                {{ mergeByName ? 'дополнится' : 'копия' }}
+              </span>
               <span class="faint small nowrap">
-                {{ pl.items.length }} {{ plural(pl.items.length, 'трек', 'трека', 'треков') }}
+                <template v-if="previewRowByIdx[idx]?.duplicateCount">
+                  <b v-if="previewRowByIdx[idx]!.newCount">+{{ previewRowByIdx[idx]!.newCount }}</b>
+                  <span v-else>уже есть</span>
+                  · дублей: {{ previewRowByIdx[idx]!.duplicateCount }}
+                </template>
+                <template v-else>
+                  {{ pl.items.length }} {{ plural(pl.items.length, 'трек', 'трека', 'треков') }}
+                </template>
                 <template v-if="pl.skipped.length"> · −{{ pl.skipped.length }}</template>
               </span>
             </label>
@@ -416,15 +455,32 @@ function formatSummary(r: RoomImportResult): string {
 
         <!-- Import options -->
         <div class="stack-sm opts-box">
+          <div v-if="mode === 'room' && existingTracksTotal > 0" class="safe-note small">
+            <Icon name="shield-check" :size="15" class="safe-ico" />
+            <span>Существующие треки в комнате не затираются — новые добавляются в конец плейлистов.</span>
+          </div>
           <div v-if="hasMatchingNames" class="field">
             <span class="small"><b>Совпадающие по названию плейлисты</b></span>
             <div class="row gap wrap" style="margin-top: 2px">
-              <label class="check"><input v-model="mergeByName" type="radio" :value="true" :disabled="!!busy" /> Объединить (добавить треки в существующий)</label>
+              <label class="check"><input v-model="mergeByName" type="radio" :value="true" :disabled="!!busy" /> Объединить (дополнить существующий)</label>
               <label class="check"><input v-model="mergeByName" type="radio" :value="false" :disabled="!!busy" /> Создать отдельными копиями</label>
             </div>
           </div>
-          <label class="check">
-            <input v-model="dedupe" type="checkbox" :disabled="!!busy" />
+          <div v-if="mode === 'room' && existingTracksTotal > 0" class="field">
+            <span class="small"><b>Защита от дубликатов треков</b></span>
+            <div class="row gap wrap" style="margin-top: 2px">
+              <label class="check"><input v-model="dedupeScope" type="radio" value="playlist" :disabled="!!busy" /> В том же плейлисте</label>
+              <label class="check"><input v-model="dedupeScope" type="radio" value="room" :disabled="!!busy" /> По всей комнате</label>
+              <label class="check"><input v-model="dedupeScope" type="radio" value="none" :disabled="!!busy" /> Не проверять</label>
+            </div>
+            <div v-if="dedupeScope === 'playlist' && previewChosen.crossPlaylistDuplicates > 0" class="faint small" style="margin-top: 3px">
+              {{ previewChosen.crossPlaylistDuplicates }} {{ plural(previewChosen.crossPlaylistDuplicates, 'трек уже есть', 'трека уже есть', 'треков уже есть') }} в других плейлистах этой комнаты —
+              <button type="button" class="link-btn" @click="dedupeScope = 'room'">пропускать по всей комнате</button>
+            </div>
+          </div>
+          <label v-else class="check">
+            <input type="checkbox" :checked="dedupeScope !== 'none'" :disabled="!!busy"
+              @change="dedupeScope = ($event.target as HTMLInputElement).checked ? 'playlist' : 'none'" />
             Пропускать дубликаты треков внутри одного плейлиста
           </label>
           <label class="check">
@@ -469,10 +525,10 @@ function formatSummary(r: RoomImportResult): string {
       <button type="button" class="btn btn-primary" :disabled="!canSubmit" @click="submit">
         <Icon :name="busy ? 'refresh-cw' : 'upload'" :size="15" :class="{ spin: !!busy }" />
         <template v-if="mode === 'create'">
-          Создать комнату ({{ chosenTracksCount }} {{ plural(chosenTracksCount, 'трек', 'трека', 'треков') }})
+          Создать комнату ({{ chosenNewTracksCount }} {{ plural(chosenNewTracksCount, 'трек', 'трека', 'треков') }})
         </template>
         <template v-else>
-          Импортировать ({{ chosenTracksCount }} {{ plural(chosenTracksCount, 'трек', 'трека', 'треков') }})
+          Импортировать (+{{ chosenNewTracksCount }} {{ plural(chosenNewTracksCount, 'новый', 'новых', 'новых') }})
         </template>
       </button>
     </template>
@@ -520,6 +576,12 @@ code { padding: 1px 5px; border-radius: 4px; background: var(--code-bg); font-fa
 .pl-row:hover { background: var(--surface-2); }
 
 .opts-box { padding: 8px 10px; border-radius: 8px; background: var(--surface-2); border: 1px solid var(--border); }
+.safe-note {
+  display: flex; align-items: center; gap: 6px; padding: 5px 8px; border-radius: 6px;
+  background: color-mix(in srgb, var(--success) 13%, transparent); color: var(--text);
+}
+.safe-ico { color: var(--success); }
+.link-btn { border: 0; background: transparent; padding: 0; color: var(--link); cursor: pointer; text-decoration: underline; font: inherit; }
 
 .skipped-box {
   border: 1px solid color-mix(in srgb, var(--warning) 45%, transparent);

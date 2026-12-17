@@ -1,8 +1,12 @@
-// Executes a parsed room/playlist import into Firestore (with optional YouTube metadata enrichment).
-import { doc, serverTimestamp, setDoc } from 'firebase/firestore'
+// Executes a parsed room/playlist import into Firestore with live reads, transactional append-only merges,
+// server-side deduplication, and optional YouTube metadata enrichment.
+import { collection, doc, getDocs, runTransaction, serverTimestamp, setDoc } from 'firebase/firestore'
 import { db } from '@/firebase'
-import { addToPlaylist, createPlaylist, DEFAULT_PLAYLIST_ID, makeItem } from '@/data/rooms'
-import { chunkItemsForFirestore, type ParsedImportItem, type ParsedImportLayer, type ParsedImportPlaylist } from '@/data/roomImport'
+import { createPlaylist, DEFAULT_PLAYLIST_ID, makeItem } from '@/data/rooms'
+import {
+  chunkItemsForFirestore, filterNewImportItems, normalizeRoomListName,
+  type DedupeScope, type ParsedImportItem, type ParsedImportLayer, type ParsedImportPlaylist,
+} from '@/data/roomImport'
 import { now, randomId } from '@/data/util'
 import { fetchTitles, fetchVideoInfoBatch } from '@/components/rooms/youtube'
 import type { QueueItem, RoomPlaylist, RoomTrack } from '@/model/types'
@@ -15,17 +19,22 @@ export interface TransferUser {
 }
 
 export interface RoomImportOptions {
-  /** Existing playlists in the room (used for name matching, ordering, and empty-default detection). */
+  /** Snapshot of existing playlists (live Firestore playlists are always re-fetched before writing). */
   existingPlaylists: RoomPlaylist[]
-  /** Existing tracks in the room (used for live playlist updates and layer ordering). */
+  /** Snapshot of existing tracks (live Firestore tracks are always re-fetched before writing). */
   existingTracks: RoomTrack[]
-  /** Merge into an existing playlist when names match (case-insensitive); false = always create a new playlist. */
+  /** Merge into an existing playlist/layer when names match (case-insensitive); false = create new copies. */
   mergeByName: boolean
-  /** Skip items whose videoId already exists in the destination playlist (or earlier in the same import batch). */
-  dedupe: boolean
+  /**
+   * Duplicate-skipping scope:
+   * - 'playlist': skip tracks already in the target playlist (and duplicates within the same imported playlist)
+   * - 'room': skip tracks already present in ANY playlist of the room
+   * - 'none': keep all tracks
+   */
+  dedupeScope: DedupeScope
   /** Fetch missing titles and durations from YouTube (Data API when apiKey is set, oEmbed fallback for titles). */
   fetchMeta: boolean
-  /** Replace the sole empty default «Основной» playlist with the first imported playlist instead of leaving it empty. */
+  /** Replace the sole empty default «Основной» playlist with the first imported playlist (verified transactionally). */
   replaceEmptyDefault?: boolean
   apiKey?: string
   onProgress?: (label: string) => void
@@ -37,11 +46,12 @@ export interface RoomImportResult {
   addedTracks: number
   skippedDuplicates: number
   createdLayers: number
+  mergedLayers: number
   firstPlaylistId: string | null
   warnings: string[]
 }
 
-const normName = (s: string) => s.trim().toLocaleLowerCase('ru')
+const SAFE_DOC_BYTES = 820_000
 
 function toQueueItem(src: ParsedImportItem, user: TransferUser, meta?: { title?: string; duration?: number }): QueueItem {
   const title = src.title || meta?.title || ''
@@ -53,22 +63,158 @@ function toQueueItem(src: ParsedImportItem, user: TransferUser, meta?: { title?:
   return item
 }
 
-function dedupeItems(items: ParsedImportItem[], existingIds: Set<string>): { kept: ParsedImportItem[]; dupes: number } {
-  const seen = new Set(existingIds)
-  const kept: ParsedImportItem[] = []
-  let dupes = 0
-  for (const it of items) {
-    if (seen.has(it.videoId)) {
-      dupes++
-      continue
+function fitAppendedItems(before: QueueItem[], incoming: QueueItem[], maxBytes = SAFE_DOC_BYTES): { fits: QueueItem[]; overflow: QueueItem[] } {
+  if (!incoming.length) return { fits: [], overflow: [] }
+  const enc = new TextEncoder()
+  const baseBytes = enc.encode(JSON.stringify(before)).length
+  const fullBytes = enc.encode(JSON.stringify([...before, ...incoming])).length
+  if (fullBytes <= maxBytes) return { fits: incoming, overflow: [] }
+
+  const fits: QueueItem[] = []
+  const overflow: QueueItem[] = []
+  let curBytes = baseBytes
+  for (const it of incoming) {
+    const b = enc.encode(JSON.stringify(it)).length + 1
+    if (!overflow.length && curBytes + b <= maxBytes) {
+      fits.push(it)
+      curBytes += b
+    } else {
+      overflow.push(it)
     }
-    seen.add(it.videoId)
-    kept.push(it)
   }
-  return { kept, dupes }
+  return { fits, overflow }
 }
 
-/** Imports selected playlists (and optional extra layers) into a music room. */
+/**
+ * Transactionally appends only new items to an existing playlist on the server.
+ * Existing items are NEVER modified, reordered, or deleted; deduplication runs against the live server items.
+ */
+async function appendToPlaylistSafe(
+  rid: string,
+  pid: string,
+  incoming: QueueItem[],
+  dedupe: boolean,
+  extraBlockedIds: ReadonlySet<string>,
+): Promise<{ added: number; skippedDupes: number; overflow: QueueItem[]; addedVideoIds: string[] }> {
+  const ref = doc(db, 'rooms', rid, 'playlists', pid)
+  return runTransaction(db, async (tx) => {
+    const snap = await tx.get(ref)
+    if (!snap.exists()) throw new Error('Плейлист удалён')
+    const before = Array.isArray(snap.data().items) ? (snap.data().items as QueueItem[]) : []
+
+    const blocked = new Set<string>(extraBlockedIds)
+    if (dedupe) {
+      for (const x of before) blocked.add(x.videoId)
+    }
+    const { toAdd, skippedDupes } = filterNewImportItems(incoming, blocked, dedupe)
+    if (!toAdd.length) {
+      return { added: 0, skippedDupes, overflow: [], addedVideoIds: [] }
+    }
+
+    const { fits, overflow } = fitAppendedItems(before, toAdd)
+    if (fits.length) {
+      tx.update(ref, { items: [...before, ...fits], updatedAt: now() })
+    }
+    return {
+      added: fits.length,
+      skippedDupes,
+      overflow,
+      addedVideoIds: fits.map((x) => x.videoId),
+    }
+  })
+}
+
+/**
+ * Transactionally reuses `playlists/main` ONLY if it is still empty (or missing) on the server.
+ * If another user/tab added even 1 track to it, refuses to overwrite and returns false.
+ */
+async function tryReuseEmptyDefaultPlaylist(
+  rid: string,
+  user: TransferUser,
+  name: string,
+  items: QueueItem[],
+): Promise<boolean> {
+  const ref = doc(db, 'rooms', rid, 'playlists', DEFAULT_PLAYLIST_ID)
+  const userName = user.displayName || user.email || 'Слушатель'
+  return runTransaction(db, async (tx) => {
+    const snap = await tx.get(ref)
+    if (snap.exists()) {
+      const existingItems = Array.isArray(snap.data().items) ? snap.data().items : []
+      if (existingItems.length > 0) return false
+    }
+    const t = now()
+    tx.set(ref, {
+      name,
+      items,
+      order: 0,
+      createdBy: user.uid,
+      createdByName: userName,
+      createdAt: t,
+      updatedAt: t,
+    })
+    return true
+  })
+}
+
+/**
+ * Transactionally appends only new items to an existing layer track's queue without touching existing tracks or playback.
+ */
+async function appendToLayerSafe(
+  rid: string,
+  tid: string,
+  uid: string,
+  incoming: QueueItem[],
+  dedupe: boolean,
+): Promise<{ added: number; skippedDupes: number }> {
+  const ref = doc(db, 'rooms', rid, 'tracks', tid)
+  return runTransaction(db, async (tx) => {
+    const snap = await tx.get(ref)
+    if (!snap.exists()) throw new Error('Дорожка удалена')
+    const before = Array.isArray(snap.data().queue) ? (snap.data().queue as QueueItem[]) : []
+    const existingIds = new Set(before.map((x) => x.videoId))
+    const { toAdd, skippedDupes } = filterNewImportItems(incoming, existingIds, dedupe)
+    if (!toAdd.length) return { added: 0, skippedDupes }
+    const { fits } = fitAppendedItems(before, toAdd)
+    if (!fits.length) return { added: 0, skippedDupes }
+    tx.update(ref, {
+      queue: [...before, ...fits],
+      updatedAt: now(),
+      updatedBy: uid,
+    })
+    return { added: fits.length, skippedDupes }
+  })
+}
+
+async function fetchLiveRoomState(
+  rid: string,
+  fallbackPlaylists: RoomPlaylist[],
+  fallbackTracks: RoomTrack[],
+): Promise<{ playlists: RoomPlaylist[]; tracks: RoomTrack[] }> {
+  try {
+    const [plSnap, trSnap] = await Promise.all([
+      getDocs(collection(db, 'rooms', rid, 'playlists')),
+      getDocs(collection(db, 'rooms', rid, 'tracks')),
+    ])
+    const playlists = plSnap.docs
+      .map((d) => ({
+        name: '', items: [], order: 0, createdBy: '', createdByName: '', createdAt: 0, updatedAt: 0,
+        ...d.data(),
+        id: d.id,
+      }) as RoomPlaylist)
+      .sort((a, b) => a.order - b.order || a.createdAt - b.createdAt)
+    const tracks = trSnap.docs.map((d) => ({
+      name: '', kind: 'layer', order: 0, queue: [], current: null, playing: false, position: 0, at: 0,
+      volume: 100, loop: 'all', shuffle: false, rev: 0, updatedAt: 0, updatedBy: '',
+      ...d.data(),
+      id: d.id,
+    }) as RoomTrack)
+    return { playlists, tracks }
+  } catch {
+    return { playlists: fallbackPlaylists, tracks: fallbackTracks }
+  }
+}
+
+/** Imports selected playlists (and optional extra layers) into a music room without overwriting or duplicating existing tracks. */
 export async function importIntoRoom(
   rid: string,
   user: TransferUser,
@@ -78,6 +224,10 @@ export async function importIntoRoom(
 ): Promise<RoomImportResult> {
   const warnings: string[] = []
   const metaMap = new Map<string, { title?: string; duration?: number }>()
+  const dedupeOn = opts.dedupeScope !== 'none'
+
+  opts.onProgress?.('Проверяю существующие плейлисты комнаты…')
+  const live = await fetchLiveRoomState(rid, opts.existingPlaylists, opts.existingTracks)
 
   if (opts.fetchMeta) {
     const allItems = [
@@ -110,23 +260,25 @@ export async function importIntoRoom(
     }
   }
 
+  // Re-index live playlists and all existing videoIds across the room
   const existingByName = new Map<string, RoomPlaylist>()
-  const itemsByPid = new Map<string, QueueItem[]>()
-  for (const p of opts.existingPlaylists) {
-    const key = normName(p.name)
+  const roomVideoIds = new Set<string>()
+  for (const p of live.playlists) {
+    const key = normalizeRoomListName(p.name)
     if (!existingByName.has(key)) existingByName.set(key, p)
-    itemsByPid.set(p.id, [...p.items])
+    for (const it of p.items) roomVideoIds.add(it.videoId)
   }
 
   // Can we repurpose the room's sole empty default «Основной» playlist for the first imported playlist?
+  // (Double-checked transactionally on the server before writing, so a non-empty playlist can NEVER be overwritten.)
   let canReuseDefault =
     opts.replaceEmptyDefault !== false
     && selectedPlaylists.length > 0
-    && opts.existingPlaylists.length === 1
-    && opts.existingPlaylists[0].id === DEFAULT_PLAYLIST_ID
-    && opts.existingPlaylists[0].items.length === 0
+    && live.playlists.length === 1
+    && live.playlists[0].id === DEFAULT_PLAYLIST_ID
+    && live.playlists[0].items.length === 0
 
-  let nextOrder = opts.existingPlaylists.reduce((m, p) => Math.max(m, p.order + 1), opts.existingPlaylists.length)
+  let nextOrder = live.playlists.reduce((m, p) => Math.max(m, p.order + 1), live.playlists.length)
   if (canReuseDefault) nextOrder = 1
 
   let createdPlaylists = 0
@@ -134,52 +286,53 @@ export async function importIntoRoom(
   let addedTracks = 0
   let skippedDuplicates = 0
   let createdLayers = 0
+  let mergedLayers = 0
   let firstPlaylistId: string | null = null
-  const userName = user.displayName || user.email || 'Слушатель'
 
   for (let i = 0; i < selectedPlaylists.length; i++) {
     const src = selectedPlaylists[i]
     opts.onProgress?.(`Импортирую плейлист ${i + 1} / ${selectedPlaylists.length}: «${src.name}»…`)
 
-    const match = opts.mergeByName ? existingByName.get(normName(src.name)) : undefined
+    const normKey = normalizeRoomListName(src.name)
+    const match = opts.mergeByName ? existingByName.get(normKey) : undefined
     // Don't treat the empty default «Основной» as a merge target if we're going to reuse it directly.
     const existingTarget = match && !(canReuseDefault && match.id === DEFAULT_PLAYLIST_ID) ? match : undefined
-    const curTargetItems = existingTarget ? (itemsByPid.get(existingTarget.id) ?? existingTarget.items) : []
 
-    const existingIds = opts.dedupe && existingTarget
-      ? new Set(curTargetItems.map((x) => x.videoId))
-      : new Set<string>()
-    const { kept, dupes } = opts.dedupe ? dedupeItems(src.items, existingIds) : { kept: src.items, dupes: 0 }
-    skippedDuplicates += dupes
-
-    const queueItems = kept.map((it) => toQueueItem(it, user, metaMap.get(it.videoId)))
+    const allQueueItems = src.items.map((it) => toQueueItem(it, user, metaMap.get(it.videoId)))
 
     if (existingTarget) {
-      if (queueItems.length) {
-        const combined = [...curTargetItems, ...queueItems]
-        const chunks = chunkItemsForFirestore(combined)
-        if (chunks.length === 1) {
-          const playingTracks = opts.existingTracks.filter((t) => t.playlistId === existingTarget.id).map((t) => t.id)
-          await addToPlaylist(rid, existingTarget.id, user.uid, queueItems, playingTracks)
-          itemsByPid.set(existingTarget.id, combined)
-        } else {
-          // Existing playlist would exceed Firestore 1 MiB limit: create overflow part(s)
-          const overflowChunks = chunkItemsForFirestore(queueItems)
-          for (let c = 0; c < overflowChunks.length; c++) {
-            const partName = `${src.name} (часть ${c + 2})`
-            await createPlaylist(rid, user, partName, overflowChunks[c], nextOrder++)
-            createdPlaylists++
-          }
-          warnings.push(`Плейлист «${src.name}» превысил лимит размера Firestore — новые треки вынесены в отдельный плейлист.`)
+      const extraBlocked = opts.dedupeScope === 'room' ? roomVideoIds : new Set<string>()
+      const res = await appendToPlaylistSafe(rid, existingTarget.id, allQueueItems, dedupeOn, extraBlocked)
+      skippedDuplicates += res.skippedDupes
+      addedTracks += res.added
+      for (const vid of res.addedVideoIds) roomVideoIds.add(vid)
+
+      if (res.overflow.length) {
+        const overflowChunks = chunkItemsForFirestore(res.overflow)
+        for (let c = 0; c < overflowChunks.length; c++) {
+          const partName = `${src.name} (часть ${c + 2})`
+          await createPlaylist(rid, user, partName, overflowChunks[c], nextOrder++)
+          for (const it of overflowChunks[c]) roomVideoIds.add(it.videoId)
+          createdPlaylists++
+          addedTracks += overflowChunks[c].length
         }
-        addedTracks += queueItems.length
+        warnings.push(`Плейлист «${src.name}» достиг лимита размера Firestore — дополнительные треки вынесены в отдельный плейлист.`)
       }
-      mergedPlaylists++
+
+      if (res.added > 0 || res.overflow.length > 0) mergedPlaylists++
       if (!firstPlaylistId) firstPlaylistId = existingTarget.id
       continue
     }
 
-    const chunks = chunkItemsForFirestore(queueItems)
+    // Creating a new playlist: apply dedupe (within this playlist, or across the whole room if dedupeScope === 'room')
+    const baseBlocked = opts.dedupeScope === 'room' ? roomVideoIds : new Set<string>()
+    const { toAdd, skippedDupes } = filterNewImportItems(allQueueItems, baseBlocked, dedupeOn)
+    skippedDuplicates += skippedDupes
+
+    // If every single track in a non-empty source playlist was skipped as a room duplicate, don't create an empty shell.
+    if (src.items.length > 0 && toAdd.length === 0) continue
+
+    const chunks = chunkItemsForFirestore(toAdd)
     if (chunks.length > 1) {
       warnings.push(`Плейлист «${src.name}» разбит на ${chunks.length} частей из-за ограничения размера документа Firestore.`)
     }
@@ -187,43 +340,69 @@ export async function importIntoRoom(
     for (let c = 0; c < chunks.length; c++) {
       const partName = chunks.length > 1 ? `${src.name} (часть ${c + 1})` : src.name
       const partItems = chunks[c]
+      let createdPid: string | null = null
 
       if (canReuseDefault) {
         canReuseDefault = false
-        const t = now()
-        await setDoc(doc(db, 'rooms', rid, 'playlists', DEFAULT_PLAYLIST_ID), {
+        const reused = await tryReuseEmptyDefaultPlaylist(rid, user, partName, partItems)
+        if (reused) createdPid = DEFAULT_PLAYLIST_ID
+      }
+
+      if (!createdPid) {
+        createdPid = await createPlaylist(rid, user, partName, partItems, nextOrder++)
+      }
+
+      for (const it of partItems) roomVideoIds.add(it.videoId)
+      if (!firstPlaylistId) firstPlaylistId = createdPid
+      createdPlaylists++
+      addedTracks += partItems.length
+
+      // Register newly created playlist so a second playlist with the exact same name in the same file merges cleanly
+      if (opts.mergeByName && c === 0 && !existingByName.has(normKey)) {
+        existingByName.set(normKey, {
+          id: createdPid,
           name: partName,
           items: partItems,
           order: 0,
           createdBy: user.uid,
-          createdByName: userName,
-          createdAt: t,
-          updatedAt: t,
+          createdByName: user.displayName || user.email || 'Слушатель',
+          createdAt: now(),
+          updatedAt: now(),
         })
-        if (!firstPlaylistId) firstPlaylistId = DEFAULT_PLAYLIST_ID
-        createdPlaylists++
-        addedTracks += partItems.length
-      } else {
-        const pid = await createPlaylist(rid, user, partName, partItems, nextOrder++)
-        if (!firstPlaylistId) firstPlaylistId = pid
-        createdPlaylists++
-        addedTracks += partItems.length
       }
     }
   }
 
-  // Import optional extra layers (e.g. from Dezremon Wiki room export)
-  let nextLayerOrder = opts.existingTracks
+  // Import optional extra layers (e.g. from Dezremon Wiki room export), merging by name without overwriting existing queues
+  const existingLayersByName = new Map<string, RoomTrack>()
+  for (const t of live.tracks) {
+    if (t.kind === 'main') continue
+    const k = normalizeRoomListName(t.name)
+    if (!existingLayersByName.has(k)) existingLayersByName.set(k, t)
+  }
+
+  let nextLayerOrder = live.tracks
     .filter((t) => t.kind !== 'main')
     .reduce((m, t) => Math.max(m, t.order + 1), 1)
 
   for (let i = 0; i < selectedLayers.length; i++) {
     const layer = selectedLayers[i]
     opts.onProgress?.(`Импортирую дорожку ${i + 1} / ${selectedLayers.length}: «${layer.name}»…`)
-    const { kept, dupes } = opts.dedupe ? dedupeItems(layer.items, new Set()) : { kept: layer.items, dupes: 0 }
-    skippedDuplicates += dupes
-    const queue = kept.map((it) => toQueueItem(it, user, metaMap.get(it.videoId)))
-    const safeQueue = chunkItemsForFirestore(queue)[0] ?? []
+    const queueItems = layer.items.map((it) => toQueueItem(it, user, metaMap.get(it.videoId)))
+    const normKey = normalizeRoomListName(layer.name)
+    const existingLayer = opts.mergeByName ? existingLayersByName.get(normKey) : undefined
+
+    if (existingLayer) {
+      const res = await appendToLayerSafe(rid, existingLayer.id, user.uid, queueItems, dedupeOn)
+      skippedDuplicates += res.skippedDupes
+      addedTracks += res.added
+      if (res.added > 0) mergedLayers++
+      continue
+    }
+
+    const { toAdd, skippedDupes } = filterNewImportItems(queueItems, new Set<string>(), dedupeOn)
+    skippedDuplicates += skippedDupes
+    const safeQueue = chunkItemsForFirestore(toAdd)[0] ?? []
     const tid = randomId(10)
     await setDoc(doc(db, 'rooms', rid, 'tracks', tid), {
       name: layer.name,
@@ -245,6 +424,13 @@ export async function importIntoRoom(
     })
     createdLayers++
     addedTracks += safeQueue.length
+    if (opts.mergeByName && !existingLayersByName.has(normKey)) {
+      existingLayersByName.set(normKey, {
+        id: tid, name: layer.name, kind: 'layer', order: nextLayerOrder - 1,
+        queue: safeQueue, current: safeQueue[0]?.id ?? null, playing: false, position: 0, at: 0,
+        volume: layer.volume, loop: layer.loop, shuffle: layer.shuffle, rev: 0, updatedAt: now(), updatedBy: user.uid,
+      })
+    }
   }
 
   return {
@@ -253,6 +439,7 @@ export async function importIntoRoom(
     addedTracks,
     skippedDuplicates,
     createdLayers,
+    mergedLayers,
     firstPlaylistId,
     warnings,
   }

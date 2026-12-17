@@ -569,6 +569,138 @@ export function chunkItemsForFirestore<T>(items: T[], maxBytes = 820_000): T[][]
   return chunks
 }
 
+export type DedupeScope = 'playlist' | 'room' | 'none'
+
+/** Case-insensitive normalized playlist/layer name for safe merge matching. */
+export function normalizeRoomListName(name: string): string {
+  return name.trim().replace(/\s+/g, ' ').toLocaleLowerCase('ru')
+}
+
+/**
+ * Pure append-only merge filter: returns only incoming items that should be appended to `existingItems`.
+ * Never modifies, reorders, or removes any existing item.
+ */
+export function filterNewImportItems<T extends { videoId: string }>(
+  incoming: T[],
+  existingVideoIds: ReadonlySet<string>,
+  dedupe: boolean,
+): { toAdd: T[]; skippedDupes: number } {
+  if (!dedupe) return { toAdd: [...incoming], skippedDupes: 0 }
+  const seen = new Set(existingVideoIds)
+  const toAdd: T[] = []
+  let skippedDupes = 0
+  for (const it of incoming) {
+    if (seen.has(it.videoId)) {
+      skippedDupes++
+      continue
+    }
+    seen.add(it.videoId)
+    toAdd.push(it)
+  }
+  return { toAdd, skippedDupes }
+}
+
+export interface PlaylistPreviewStats {
+  name: string
+  existsInRoom: boolean
+  willMerge: boolean
+  totalIncoming: number
+  newCount: number
+  duplicateCount: number
+  otherPlaylistDupes: number
+}
+
+/** Computes exact per-playlist preview counts (new vs duplicates) before touching Firestore. */
+export function computeImportPreview(
+  incomingPlaylists: ParsedImportPlaylist[],
+  existingPlaylists: Array<Pick<RoomPlaylist, 'id' | 'name' | 'items'>>,
+  opts: { mergeByName: boolean; dedupeScope: DedupeScope; defaultPlaylistId?: string },
+): {
+  rows: PlaylistPreviewStats[]
+  totalNew: number
+  totalDuplicates: number
+  crossPlaylistDuplicates: number
+} {
+  const defaultId = opts.defaultPlaylistId ?? 'main'
+  const onlyEmptyDefault =
+    existingPlaylists.length === 1
+    && existingPlaylists[0].id === defaultId
+    && existingPlaylists[0].items.length === 0
+
+  const existingByName = new Map<string, Set<string>>()
+  const roomVideoIds = new Set<string>()
+  if (!onlyEmptyDefault) {
+    for (const p of existingPlaylists) {
+      const k = normalizeRoomListName(p.name)
+      let set = existingByName.get(k)
+      if (!set) { set = new Set<string>(); existingByName.set(k, set) }
+      for (const it of p.items) {
+        set.add(it.videoId)
+        roomVideoIds.add(it.videoId)
+      }
+    }
+  }
+
+  // Track videoIds added by earlier playlists in the same import batch (for room-wide or same-name merges)
+  const batchRoomIds = new Set(roomVideoIds)
+  const batchByName = new Map<string, Set<string>>()
+  for (const [k, s] of existingByName) batchByName.set(k, new Set(s))
+
+  const rows: PlaylistPreviewStats[] = []
+  let totalNew = 0
+  let totalDuplicates = 0
+  let crossPlaylistDuplicates = 0
+
+  for (const pl of incomingPlaylists) {
+    const k = normalizeRoomListName(pl.name)
+    const existsInRoom = existingByName.has(k)
+    const willMerge = opts.mergeByName && existsInRoom
+    const targetExistingIds = opts.mergeByName ? (batchByName.get(k) ?? new Set<string>()) : new Set<string>()
+
+    let baseSet: Set<string>
+    if (opts.dedupeScope === 'room') baseSet = batchRoomIds
+    else if (opts.dedupeScope === 'playlist') baseSet = targetExistingIds
+    else baseSet = new Set<string>()
+
+    const { toAdd, skippedDupes } = filterNewImportItems(pl.items, baseSet, opts.dedupeScope !== 'none')
+
+    // Count how many of the kept items already exist in OTHER playlists of the room (useful hint in UI)
+    let otherPlaylistDupes = 0
+    if (opts.dedupeScope === 'playlist' && roomVideoIds.size) {
+      const seenOther = new Set<string>()
+      for (const it of toAdd) {
+        if (roomVideoIds.has(it.videoId) && !targetExistingIds.has(it.videoId) && !seenOther.has(it.videoId)) {
+          seenOther.add(it.videoId)
+          otherPlaylistDupes++
+        }
+      }
+    }
+
+    // Update running batch sets for subsequent playlists
+    let nameSet = batchByName.get(k)
+    if (!nameSet) { nameSet = new Set<string>(); batchByName.set(k, nameSet) }
+    for (const it of toAdd) {
+      batchRoomIds.add(it.videoId)
+      if (opts.mergeByName) nameSet.add(it.videoId)
+    }
+
+    rows.push({
+      name: pl.name,
+      existsInRoom,
+      willMerge,
+      totalIncoming: pl.items.length,
+      newCount: toAdd.length,
+      duplicateCount: skippedDupes,
+      otherPlaylistDupes,
+    })
+    totalNew += toAdd.length
+    totalDuplicates += skippedDupes
+    crossPlaylistDuplicates += otherPlaylistDupes
+  }
+
+  return { rows, totalNew, totalDuplicates, crossPlaylistDuplicates }
+}
+
 /**
  * Self-contained browser script to run on an open Watch2Gether (w2g.tv) room tab.
  * Uses the user's existing W2G browser session (credentials: 'include') to read:
