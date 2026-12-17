@@ -9,7 +9,10 @@ import {
 } from '@/data/admin'
 import { readProjectUsage, formatBytes, type WorldUsageRow } from '@/data/usage'
 import { readTelegramConfig, saveTelegramConfig } from '@/data/news'
-import { parseTelegramTopicLink, testTelegramTopic, validateTelegramConfig } from '@/data/telegram'
+import {
+  discoverTelegramTopics, parseTelegramTopicLink, testTelegramTopic, validateTelegramConfig,
+  type DiscoveredTelegramTopic,
+} from '@/data/telegram'
 import { STATUS_LABELS } from '@/data/campaigns'
 import { relativeTime, formatDate, plural, errorText } from '@/data/util'
 import { firebaseConfig } from '@/firebaseConfig'
@@ -128,6 +131,9 @@ const tgLinkInput = ref('')
 const showTgToken = ref(false)
 const tgSaving = ref(false)
 const tgTesting = ref(false)
+const tgDiscovering = ref(false)
+const tgBotInfo = ref<{ username: string; name: string } | null>(null)
+const tgFound = ref<DiscoveredTelegramTopic[] | null>(null)
 
 watch(tab, async (t) => {
   if (t !== 'service' || !admin.value) return
@@ -180,6 +186,32 @@ async function testTg() {
   } finally {
     tgTesting.value = false
   }
+}
+async function discoverTg() {
+  if (!tg.value || tgDiscovering.value) return
+  if (!tg.value.botToken.trim()) { toast.error('Сначала вставьте токен бота от @BotFather'); return }
+  tgDiscovering.value = true
+  try {
+    const res = await discoverTelegramTopics(tg.value.botToken)
+    tgBotInfo.value = { username: res.botUsername, name: res.botName }
+    tgFound.value = res.topics
+    if (!res.topics.length) {
+      toast.info(`Бот @${res.botUsername} найден, но свежих сообщений в группах нет. Добавьте @${res.botUsername} в группу, напишите /ping прямо в нужный топик и нажмите «Найти» ещё раз.`)
+    } else {
+      toast.success(`Найдено чатов/топиков: ${res.topics.length}`)
+    }
+  } catch (e: any) {
+    toast.error(errorText(e))
+  } finally {
+    tgDiscovering.value = false
+  }
+}
+function pickDiscoveredTopic(item: DiscoveredTelegramTopic) {
+  if (!tg.value) return
+  tg.value.chatId = item.chatId
+  if (item.topicId) tg.value.topicId = item.topicId
+  if (item.topicName && !tg.value.topicLabel) tg.value.topicLabel = item.topicName
+  toast.success(`Выбрано: ${item.chatTitle} (${item.chatId})${item.topicId ? ` · топик #${item.topicId}` : ''}`)
 }
 const ROLE: Record<string, string> = { owner: 'владелец', master: 'мастер', player: 'игрок' }
 </script>
@@ -364,24 +396,54 @@ const ROLE: Record<string, string> = { owner: 'владелец', master: 'ма�
           </p>
           <div v-if="!tg" class="empty"><Icon name="refresh-cw" class="spin" /></div>
           <template v-else>
+            <label class="field">
+              <span>Токен бота (от @BotFather)</span>
+              <div class="row gap-sm wrap">
+                <input v-model="tg.botToken" :type="showTgToken ? 'text' : 'password'" class="input grow" placeholder="123456789:AAH…" autocomplete="off" />
+                <button type="button" class="icon-btn" :title="showTgToken ? 'Скрыть' : 'Показать'" @click="showTgToken = !showTgToken">
+                  <Icon :name="showTgToken ? 'eye-off' : 'eye'" :size="16" />
+                </button>
+                <button type="button" class="btn btn-sm" :disabled="tgDiscovering || !tg.botToken.trim()" @click="discoverTg">
+                  <Icon :name="tgDiscovering ? 'refresh-cw' : 'search'" :size="14" :class="{ spin: tgDiscovering }" /> Найти группу и топик
+                </button>
+              </div>
+              <span class="faint small">
+                Чтобы бот нашёл топик сам: добавьте бота в нужную группу, отправьте любое сообщение вроде <code>/ping</code> прямо в целевой топик и нажмите «Найти группу и топик».
+              </span>
+            </label>
+
+            <div v-if="tgBotInfo" class="tg-found stack-sm">
+              <div class="small">
+                <Icon name="circle-check" :size="14" style="color: var(--success)" />
+                Бот: <b>{{ tgBotInfo.name }}</b> (<code>@{{ tgBotInfo.username }}</code>)
+              </div>
+              <div v-if="tgFound?.length" class="stack-sm">
+                <button v-for="(item, idx) in tgFound" :key="idx" type="button" class="tg-pick-row" @click="pickDiscoveredTopic(item)">
+                  <div class="grow" style="min-width: 0">
+                    <div class="row gap-sm wrap">
+                      <b>{{ item.chatTitle }}</b>
+                      <code class="small">{{ item.chatId }}</code>
+                      <span v-if="item.topicId" class="badge badge-public">топик #{{ item.topicId }}<template v-if="item.topicName"> · {{ item.topicName }}</template></span>
+                      <span v-else class="badge">без топика — напишите /ping в нужный топик</span>
+                    </div>
+                    <div v-if="item.sampleText" class="faint small ellipsis" style="margin-top: 2px">«{{ item.sampleText }}»</div>
+                  </div>
+                  <span class="small" style="color: var(--accent); font-weight: 600">Выбрать</span>
+                </button>
+              </div>
+              <div v-else class="faint small">
+                Бот пока не видел сообщений в группах. Добавьте <code>@{{ tgBotInfo.username }}</code> в нужную группу (дайте права админа), напишите <code>/ping</code> в нужный топик и нажмите «Найти группу и топик» снова.
+              </div>
+            </div>
+
             <div class="tg-parse-box stack-sm">
-              <span class="field-label">Быстрое заполнение по ссылке из Telegram</span>
+              <span class="field-label">Или быстрое заполнение по ссылке из Telegram</span>
               <div class="row gap-sm wrap">
                 <input v-model="tgLinkInput" class="input grow" placeholder="https://t.me/c/1234567890/42/155 (ссылка на сообщение в нужном топике)" />
                 <button type="button" class="btn btn-sm" :disabled="!tgLinkInput.trim()" @click="applyTgLink">Разобрать ссылку</button>
               </div>
               <span class="faint small">ПКМ по любому сообщению внутри нужного топика в Telegram → «Копировать ссылку на сообщение» → вставьте сюда.</span>
             </div>
-
-            <label class="field">
-              <span>Токен бота (от @BotFather)</span>
-              <div class="row gap-sm">
-                <input v-model="tg.botToken" :type="showTgToken ? 'text' : 'password'" class="input grow" placeholder="123456789:AAH…" autocomplete="off" />
-                <button type="button" class="icon-btn" :title="showTgToken ? 'Скрыть' : 'Показать'" @click="showTgToken = !showTgToken">
-                  <Icon :name="showTgToken ? 'eye-off' : 'eye'" :size="16" />
-                </button>
-              </div>
-            </label>
 
             <div class="row gap wrap">
               <label class="field grow" style="min-width: 220px">
@@ -438,6 +500,12 @@ const ROLE: Record<string, string> = { owner: 'владелец', master: 'ма�
 .udetail { display: flex; flex-direction: column; gap: 4px; padding: 8px 2px 2px 46px; }
 .chip-link { display: inline-block; margin: 0 8px 0 4px; }
 .tg-parse-box { padding: 10px 12px; border: 1px dashed var(--border-strong); border-radius: 8px; background: var(--surface-2); }
+.tg-found { padding: 10px 12px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface-2); }
+.tg-pick-row {
+  display: flex; align-items: center; gap: 10px; padding: 8px 10px; border: 1px solid var(--border);
+  border-radius: 8px; background: var(--surface); cursor: pointer; text-align: left; width: 100%;
+}
+.tg-pick-row:hover { border-color: var(--accent); background: var(--accent-soft); }
 @media (max-width: 720px) {
   .page { padding: 16px 14px 50px; }
   .udetail { padding-left: 2px; }

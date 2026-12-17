@@ -36,7 +36,8 @@ const {
 } = await import('../src/data/roomImport.ts')
 const { APP_VERSION, buildNewsHtmlFromReleases, RELEASES, releaseByVersion } = await import('../src/data/changelog.ts')
 const {
-  formatNewsForTelegram, htmlToTelegramHtml, parseTelegramTopicLink, splitTelegramText, validateTelegramConfig,
+  extractTelegramTopicsFromUpdates, formatNewsForTelegram, htmlToTelegramHtml, parseTelegramTopicLink,
+  splitTelegramText, validateTelegramConfig,
 } = await import('../src/data/telegram.ts')
 
 let passed = 0
@@ -765,6 +766,29 @@ test('Telegram topic link parser, HTML converter, and strict topic validation', 
 
   const pub = parseTelegramTopicLink('https://t.me/dezremon_group/17/88')
   assert.deepEqual(pub, { chatId: '@dezremon_group', topicId: 17 })
+
+  const qThread = parseTelegramTopicLink('https://t.me/c/2145678901/155?thread=42')
+  assert.deepEqual(qThread, { chatId: '-1002145678901', topicId: 42 })
+
+  const webLink = parseTelegramTopicLink('https://web.telegram.org/a/#-1002145678901_42')
+  assert.deepEqual(webLink, { chatId: '-1002145678901', topicId: 42 })
+
+  const discovered = extractTelegramTopicsFromUpdates([
+    {
+      message: {
+        date: 1700000100,
+        text: '/ping',
+        is_topic_message: true,
+        message_thread_id: 42,
+        chat: { id: -1002145678901, title: 'Дезремон', type: 'supergroup', is_forum: true },
+        reply_to_message: { forum_topic_created: { name: 'Новости вики' } },
+      },
+    },
+  ])
+  assert.equal(discovered.length, 1)
+  assert.equal(discovered[0].chatId, '-1002145678901')
+  assert.equal(discovered[0].topicId, 42)
+  assert.equal(discovered[0].topicName, 'Новости вики')
 
   assert.equal(parseTelegramTopicLink('https://example.com/foo'), null)
 

@@ -4,8 +4,10 @@ import type { NewsPost, TelegramNewsConfig } from '../model/types'
 
 /**
  * Parses a Telegram message/topic URL into `{ chatId, topicId }`:
- * - Private supergroup: `https://t.me/c/1234567890/42/155` or `https://t.me/c/1234567890/42` -> `{ chatId: '-1001234567890', topicId: 42 }`
- * - Public supergroup: `https://t.me/mygroup/42/155` or `https://t.me/mygroup/42` -> `{ chatId: '@mygroup', topicId: 42 }`
+ * - Private supergroup: `https://t.me/c/1234567890/42/155`, `https://t.me/c/1234567890/42`,
+ *   or `https://t.me/c/1234567890/155?thread=42` -> `{ chatId: '-1001234567890', topicId: 42 }`
+ * - Public supergroup: `https://t.me/mygroup/42/155`, `https://t.me/mygroup/42`,
+ *   or `https://t.me/mygroup/155?thread=42` -> `{ chatId: '@mygroup', topicId: 42 }`
  */
 export function parseTelegramTopicLink(input: string): { chatId: string; topicId: number | null; note?: string } | null {
   const s = input.trim()
@@ -17,12 +19,26 @@ export function parseTelegramTopicLink(input: string): { chatId: string; topicId
     return null
   }
   const host = u.hostname.replace(/^www\./, '').toLowerCase()
+  const qThread = Number(u.searchParams.get('thread') || u.searchParams.get('topic') || 0)
+  const queryTopic = Number.isInteger(qThread) && qThread > 0 ? qThread : null
+
+  if (host === 'web.telegram.org') {
+    // Web A/K hash like #-1001234567890 or #-1001234567890_42
+    const hm = u.hash.match(/#(-100\d+)(?:_(\d+))?/)
+    if (hm) {
+      const tid = hm[2] ? Number(hm[2]) : queryTopic
+      return { chatId: hm[1], topicId: tid && tid > 0 ? tid : null }
+    }
+    return null
+  }
+
   if (host !== 't.me' && host !== 'telegram.me' && host !== 'telegram.dog') return null
   const parts = u.pathname.split('/').filter(Boolean)
   if (!parts.length) return null
 
   if (parts[0] === 'c' && parts.length >= 2 && /^\d+$/.test(parts[1])) {
     const chatId = `-100${parts[1]}`
+    if (queryTopic) return { chatId, topicId: queryTopic }
     if (parts.length >= 4 && /^\d+$/.test(parts[2])) {
       return { chatId, topicId: Number(parts[2]) }
     }
@@ -39,6 +55,7 @@ export function parseTelegramTopicLink(input: string): { chatId: string; topicId
   // Public group: t.me/<username>/<topicId>/<msgId>
   if (/^[A-Za-z][A-Za-z0-9_]{3,31}$/.test(parts[0]) && !['s', 'joinchat', 'addstickers', 'proxy'].includes(parts[0].toLowerCase())) {
     const chatId = `@${parts[0]}`
+    if (queryTopic) return { chatId, topicId: queryTopic }
     if (parts.length >= 3 && /^\d+$/.test(parts[1])) {
       return { chatId, topicId: Number(parts[1]) }
     }
@@ -268,6 +285,35 @@ async function blobToJpeg(blob: Blob, maxSide = 1600): Promise<Blob> {
   }
 }
 
+function humanizeTelegramError(description: string): string {
+  const d = description.trim()
+  if (/chat not found/i.test(d)) {
+    return 'Telegram: чат не найден (chat not found). Проверьте, что: 1) именно этот бот добавлен в нужную группу, 2) ID группы указан верно (для приватной супергруппы начинается с -100…), 3) используйте кнопку «Найти группу и топик» в настройках Telegram.'
+  }
+  if (/message thread not found/i.test(d)) {
+    return 'Telegram: топик не найден (message thread not found). Проверьте ID топика (message_thread_id) и что в группе включены «Темы».'
+  }
+  if (/not enough rights|have no rights|need administrator|can't send/i.test(d)) {
+    return `Telegram: у бота нет прав писать в этот топик (${d}). Выдайте боту права администратора (или право отправки сообщений) в группе.`
+  }
+  if (/bot was kicked|bot is not a member/i.test(d)) {
+    return `Telegram: бот не состоит в этой группе (${d}). Добавьте бота в группу заново.`
+  }
+  if (/unauthorized/i.test(d)) {
+    return 'Telegram: неверный токен бота (Unauthorized). Проверьте токен от @BotFather.'
+  }
+  if (/webhook is active/i.test(d)) {
+    return 'Telegram: у этого бота активен webhook, поэтому getUpdates заблокирован. Используйте нового бота или сбросьте webhook (deleteWebhook).'
+  }
+  return `Telegram: ${d}`
+}
+
+function appendTopicId(fd: FormData, topicId: number | null) {
+  // Telegram Bot API routes messages to the General topic (id=1) ONLY when message_thread_id is omitted;
+  // passing message_thread_id=1 explicitly returns "Bad Request: message thread not found".
+  if (topicId && topicId > 1) fd.append('message_thread_id', String(topicId))
+}
+
 async function tgPost(token: string, method: string, fd: FormData): Promise<any> {
   // No custom headers -> browser sends CORS simple POST (no OPTIONS preflight, which api.telegram.org rejects with 501).
   const res = await fetch(`https://api.telegram.org/bot${encodeURIComponent(token.trim())}/${method}`, {
@@ -276,9 +322,81 @@ async function tgPost(token: string, method: string, fd: FormData): Promise<any>
   })
   const j = await res.json().catch(() => null)
   if (!res.ok || !j?.ok) {
-    throw new Error(j?.description ? `Telegram: ${j.description}` : `Telegram HTTP ${res.status}`)
+    throw new Error(j?.description ? humanizeTelegramError(String(j.description)) : `Telegram HTTP ${res.status}`)
   }
   return j.result
+}
+
+export interface DiscoveredTelegramTopic {
+  chatId: string
+  chatTitle: string
+  chatType: string
+  isForum: boolean
+  topicId: number | null
+  topicName: string
+  sampleText: string
+  at: number
+}
+
+/** Extracts unique group + topic targets from raw Telegram `getUpdates` results (newest first). */
+export function extractTelegramTopicsFromUpdates(updates: any[]): DiscoveredTelegramTopic[] {
+  const byKey = new Map<string, DiscoveredTelegramTopic>()
+  for (const u of updates ?? []) {
+    const msg = u?.message ?? u?.edited_message ?? u?.channel_post
+    const chat = msg?.chat ?? u?.my_chat_member?.chat
+    if (!chat || (chat.type !== 'supergroup' && chat.type !== 'group')) continue
+
+    const chatId = String(chat.id)
+    const chatTitle = String(chat.title || chat.username || chatId)
+    const isForum = Boolean(chat.is_forum || msg?.is_topic_message || typeof msg?.message_thread_id === 'number')
+    const rawTid = typeof msg?.message_thread_id === 'number' && msg.message_thread_id > 0
+      ? msg.message_thread_id
+      : (isForum && msg ? 1 : null)
+    const topicName = String(
+      msg?.forum_topic_created?.name
+      ?? msg?.reply_to_message?.forum_topic_created?.name
+      ?? (rawTid === 1 ? 'General' : ''),
+    ).trim()
+    const sampleText = String(msg?.text ?? msg?.caption ?? '').replace(/\s+/g, ' ').trim().slice(0, 80)
+    const at = Number(msg?.date ?? u?.my_chat_member?.date ?? 0) * 1000
+
+    const key = `${chatId}:${rawTid ?? 'none'}`
+    const prev = byKey.get(key)
+    if (!prev || at >= prev.at) {
+      byKey.set(key, {
+        chatId,
+        chatTitle,
+        chatType: String(chat.type),
+        isForum: isForum || Boolean(prev?.isForum),
+        topicId: rawTid,
+        topicName: topicName || prev?.topicName || '',
+        sampleText: sampleText || prev?.sampleText || '',
+        at: Math.max(at, prev?.at ?? 0),
+      })
+    } else if (topicName && !prev.topicName) {
+      prev.topicName = topicName
+    }
+  }
+  return [...byKey.values()].sort((a, b) => Number(b.topicId !== null) - Number(a.topicId !== null) || b.at - a.at)
+}
+
+/** Calls Telegram `getMe` + `getUpdates` so the admin can verify the bot and pick a group & topic in 1 click. */
+export async function discoverTelegramTopics(botToken: string): Promise<{
+  botUsername: string
+  botName: string
+  topics: DiscoveredTelegramTopic[]
+}> {
+  if (!botToken?.trim()) throw new Error('Сначала вставьте токен бота от @BotFather.')
+  const me = await tgPost(botToken, 'getMe', new FormData())
+  const fd = new FormData()
+  fd.append('limit', '100')
+  fd.append('allowed_updates', JSON.stringify(['message', 'edited_message', 'my_chat_member']))
+  const updates = await tgPost(botToken, 'getUpdates', fd)
+  return {
+    botUsername: String(me?.username ?? ''),
+    botName: String(me?.first_name ?? ''),
+    topics: extractTelegramTopicsFromUpdates(Array.isArray(updates) ? updates : []),
+  }
 }
 
 /** Sends a short test message strictly into the configured group + topic. */
@@ -287,7 +405,7 @@ export async function testTelegramTopic(cfg: TelegramNewsConfig): Promise<{ mess
   if (err) throw new Error(err)
   const fd = new FormData()
   fd.append('chat_id', cfg.chatId.trim())
-  fd.append('message_thread_id', String(cfg.topicId))
+  appendTopicId(fd, cfg.topicId)
   fd.append('parse_mode', 'HTML')
   fd.append('text', `✅ <b>Проверка связи</b>\nПубликация новостей с сайта настроена для топика <code>#${cfg.topicId}</code>${cfg.topicLabel ? ` (${escapeTg(cfg.topicLabel)})` : ''}.`)
   const r = await tgPost(cfg.botToken, 'sendMessage', fd)
@@ -311,7 +429,7 @@ export async function sendNewsToTelegram(
     if (fullHtml.length <= 1000) {
       const fd = new FormData()
       fd.append('chat_id', cfg.chatId.trim())
-      fd.append('message_thread_id', String(cfg.topicId))
+      appendTopicId(fd, cfg.topicId)
       fd.append('photo', jpeg, 'cover.jpg')
       fd.append('parse_mode', 'HTML')
       fd.append('caption', fullHtml)
@@ -321,7 +439,7 @@ export async function sendNewsToTelegram(
     // Photo with compact header caption first, then full formatted text in the exact same topic
     const pfd = new FormData()
     pfd.append('chat_id', cfg.chatId.trim())
-    pfd.append('message_thread_id', String(cfg.topicId))
+    appendTopicId(pfd, cfg.topicId)
     pfd.append('photo', jpeg, 'cover.jpg')
     pfd.append('parse_mode', 'HTML')
     pfd.append('caption', shortCaptionHtml)
@@ -334,7 +452,7 @@ export async function sendNewsToTelegram(
   for (const chunk of chunks) {
     const fd = new FormData()
     fd.append('chat_id', cfg.chatId.trim())
-    fd.append('message_thread_id', String(cfg.topicId))
+    appendTopicId(fd, cfg.topicId)
     fd.append('parse_mode', 'HTML')
     fd.append('disable_web_page_preview', 'true')
     fd.append('text', chunk)

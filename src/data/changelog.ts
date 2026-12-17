@@ -17,6 +17,23 @@ export interface ReleaseNote {
 
 export const RELEASES: readonly ReleaseNote[] = [
   {
+    version: '1.4.1',
+    date: '2026-12-18',
+    kind: 'patch',
+    title: 'Автопоиск группы и топика Telegram, понятные ошибки отправки',
+    short: [
+      'Кнопка «Найти группу и топик» в настройках Telegram: проверка бота (getMe) и автоподбор chat_id / message_thread_id из последних сообщений (getUpdates)',
+      'Поддержка ссылок Telegram с параметрами ?thread= / ?topic= и ссылок web.telegram.org',
+      'Исправлена отправка в топик General (ID = 1) и добавлены понятные подсказки при ошибках Telegram (chat not found, message thread not found, нехватка прав)',
+    ],
+    long: [
+      'В разделе «Админка → Сервис → Telegram» добавлена кнопка «Найти группу и топик»: она проверяет токен через getMe (показывает @username бота) и считывает доступные супергруппы и топики через getUpdates, позволяя выбрать нужный топик в один клик без ручного поиска ID.',
+      'Расширен разбор ссылок Telegram: теперь распознаются ссылки с query-параметрами ?thread= / ?topic=, а также ссылки из Telegram Web.',
+      'Исправлена особенность Telegram Bot API для топика General (topicId = 1): параметр message_thread_id теперь не передаётся явно для General, чтобы избежать ошибки message thread not found.',
+      'Ошибки Telegram Bot API (chat not found, message thread not found, not enough rights, Unauthorized, активный webhook) переводятся в понятные подсказки с конкретными шагами исправления.',
+    ],
+  },
+  {
     version: '1.4.0',
     date: '2026-12-18',
     kind: 'minor',
