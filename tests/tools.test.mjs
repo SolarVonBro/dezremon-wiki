@@ -36,7 +36,7 @@ const {
 } = await import('../src/data/roomImport.ts')
 const { APP_VERSION, buildNewsHtmlFromReleases, RELEASES, releaseByVersion } = await import('../src/data/changelog.ts')
 const {
-  extractTelegramTopicsFromUpdates, formatNewsForTelegram, htmlToTelegramHtml, parseTelegramTopicLink,
+  cleanBotToken, extractTelegramTopicsFromUpdates, formatNewsForTelegram, htmlToTelegramHtml, parseTelegramTopicLink,
   splitTelegramText, validateTelegramConfig,
 } = await import('../src/data/telegram.ts')
 
@@ -791,6 +791,9 @@ test('Telegram topic link parser, HTML converter, and strict topic validation', 
   assert.equal(discovered[0].topicName, 'Новости вики')
 
   assert.equal(parseTelegramTopicLink('https://example.com/foo'), null)
+
+  assert.equal(cleanBotToken(' 123456:AAH_abc '), '123456:AAH_abc')
+  assert.equal(cleanBotToken('bot123456:AAH_abc'), '123456:AAH_abc')
 
   // Strict validation requires botToken + group chatId + positive integer topicId
   assert.ok(validateTelegramConfig({ botToken: '', chatId: '-100123', topicId: 5, enabledByDefault: true, includeSiteLink: true }))

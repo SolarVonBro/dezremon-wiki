@@ -17,6 +17,20 @@ export interface ReleaseNote {
 
 export const RELEASES: readonly ReleaseNote[] = [
   {
+    version: '1.4.2',
+    date: '2026-12-18',
+    kind: 'patch',
+    title: 'Исправлена ошибка HTTP 400 при автопоиске группы и топика Telegram',
+    short: [
+      'Исправлен запрос getMe в кнопке «Найти группу и топик» (Telegram отклонял пустой multipart/form-data с ошибкой HTTP 400)',
+      'Автоочистка случайного префикса «bot» в токене бота',
+    ],
+    long: [
+      'Исправлена ошибка «Telegram HTTP 400» при нажатии «Найти группу и топик»: запрос getMe теперь отправляется без пустого multipart-тела, а getUpdates — через application/x-www-form-urlencoded (CORS-совместимый POST без preflight).',
+      'Добавлена защита от отправки пустой FormData и автоматическое удаление случайного префикса «bot» в начале токена.',
+    ],
+  },
+  {
     version: '1.4.1',
     date: '2026-12-18',
     kind: 'patch',

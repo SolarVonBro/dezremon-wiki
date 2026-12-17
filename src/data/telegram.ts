@@ -314,12 +314,17 @@ function appendTopicId(fd: FormData, topicId: number | null) {
   if (topicId && topicId > 1) fd.append('message_thread_id', String(topicId))
 }
 
-async function tgPost(token: string, method: string, fd: FormData): Promise<any> {
+export function cleanBotToken(token: string): string {
+  return token.trim().replace(/^bot(?=\d+:)/i, '')
+}
+
+async function tgPost(token: string, method: string, body?: FormData | URLSearchParams): Promise<any> {
+  const clean = cleanBotToken(token)
   // No custom headers -> browser sends CORS simple POST (no OPTIONS preflight, which api.telegram.org rejects with 501).
-  const res = await fetch(`https://api.telegram.org/bot${encodeURIComponent(token.trim())}/${method}`, {
-    method: 'POST',
-    body: fd,
-  })
+  // Never send an empty FormData: Telegram rejects 0-part multipart/form-data with a bare HTTP 400.
+  const hasBody = body instanceof FormData ? ![...body.keys()].length ? false : true : Boolean(body)
+  const url = `https://api.telegram.org/bot${encodeURIComponent(clean).replace(/%3A/gi, ':')}/${method}`
+  const res = await fetch(url, hasBody ? { method: 'POST', body } : { method: 'POST' })
   const j = await res.json().catch(() => null)
   if (!res.ok || !j?.ok) {
     throw new Error(j?.description ? humanizeTelegramError(String(j.description)) : `Telegram HTTP ${res.status}`)
@@ -386,12 +391,13 @@ export async function discoverTelegramTopics(botToken: string): Promise<{
   botName: string
   topics: DiscoveredTelegramTopic[]
 }> {
-  if (!botToken?.trim()) throw new Error('Сначала вставьте токен бота от @BotFather.')
-  const me = await tgPost(botToken, 'getMe', new FormData())
-  const fd = new FormData()
-  fd.append('limit', '100')
-  fd.append('allowed_updates', JSON.stringify(['message', 'edited_message', 'my_chat_member']))
-  const updates = await tgPost(botToken, 'getUpdates', fd)
+  if (!cleanBotToken(botToken)) throw new Error('Сначала вставьте токен бота от @BotFather.')
+  const me = await tgPost(botToken, 'getMe')
+  const params = new URLSearchParams({
+    limit: '100',
+    allowed_updates: JSON.stringify(['message', 'edited_message', 'my_chat_member']),
+  })
+  const updates = await tgPost(botToken, 'getUpdates', params)
   return {
     botUsername: String(me?.username ?? ''),
     botName: String(me?.first_name ?? ''),
