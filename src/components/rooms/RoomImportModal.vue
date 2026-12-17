@@ -298,7 +298,7 @@ function formatSummary(r: RoomImportResult): string {
   if (r.skippedDuplicates) parts.push(`пропущено дублей: ${r.skippedDuplicates}`)
   return r.addedTracks === 0 && r.createdPlaylists === 0
     ? `Все треки уже есть в комнате (пропущено дублей: ${r.skippedDuplicates})`
-    : 'Импортировано: ' + parts.join(', ')
+    : `Импортировано: ${parts.join(', ')}. Перезагрузите страницу (F5).`
 }
 </script>
 
@@ -317,15 +317,15 @@ function formatSummary(r: RoomImportResult): string {
           <div class="guide-method">
             <div class="guide-step-title">Способ 1 — закладка в 1 клик (удобно, если комнат несколько)</div>
             <p class="muted small" style="margin: 2px 0 8px">
-              Перетащите эту кнопку на панель закладок браузера. Затем откройте любую комнату на <b>w2g.tv</b> и нажмите на созданную закладку — скачается <code>.json</code> со всеми плейлистами комнаты (и скопируется в буфер обмена).
+              Перетащите эту кнопку на панель закладок браузера — она находится сразу под адресной строкой (если панель скрыта, нажмите <code>Ctrl + Shift + B</code>). Затем откройте любую комнату на <b>w2g.tv</b> и нажмите на созданную закладку — скачается <code>.json</code> со всеми плейлистами комнаты (и скопируется в буфер обмена).
             </p>
             <div class="row gap-sm wrap">
               <a class="btn btn-sm btn-primary bookmarklet" :href="W2G_BOOKMARKLET_HREF"
-                title="Перетащите эту кнопку на панель закладок браузера"
-                @click.prevent="toast.info('Перетащите кнопку «Выгрузить W2G» на панель закладок, а затем нажмите её на вкладке w2g.tv')">
+                title="Перетащите эту кнопку на панель закладок браузера (Ctrl + Shift + B)"
+                @click.prevent="toast.info('Перетащите кнопку «Выгрузить W2G» на панель закладок под адресной строкой (показать её: Ctrl + Shift + B), а затем нажмите на вкладке w2g.tv')">
                 <Icon name="bookmark" :size="14" /> Выгрузить W2G
               </a>
-              <span class="faint small">← перетащите на панель закладок</span>
+              <span class="faint small">← перетащите на панель закладок (показать: <code>Ctrl + Shift + B</code>)</span>
             </div>
           </div>
 
@@ -340,7 +340,7 @@ function formatSummary(r: RoomImportResult): string {
           </div>
 
           <p class="faint small" style="margin: 0">
-            Скрипт работает локально в вашей вкладке, использует вашу текущую сессию W2G и выгружает все плейлисты комнаты (названия, порядок треков и стартовые таймкоды). Также сюда можно загрузить файлы экспорта других комнат этого сайта, M3U/HTML или просто список ссылок YouTube.
+            Скрипт работает локально в вашей вкладке, использует вашу текущую сессию W2G и выгружает все плейлисты комнаты (названия, порядок треков и стартовые таймкоды). Также сюда можно загрузить файлы экспорта других комнат этого сайта, M3U/HTML или просто список ссылок YouTube. После завершения импорта перезагрузите страницу (<code>F5</code>).
           </p>
         </div>
       </section>
@@ -489,6 +489,10 @@ function formatSummary(r: RoomImportResult): string {
               Подтянуть {{ apiKey ? 'длительности и недостающие названия' : 'недостающие названия' }} с YouTube
             </span>
           </label>
+          <div class="faint small row gap-sm" style="margin-top: 2px">
+            <Icon name="refresh-cw" :size="13" />
+            <span>После завершения импорта перезагрузите страницу (<code>F5</code>), чтобы все плейлисты и треки обновились.</span>
+          </div>
         </div>
 
         <!-- Skipped non-YouTube items -->
