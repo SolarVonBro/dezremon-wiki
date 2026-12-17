@@ -213,26 +213,53 @@ export function htmlToTelegramHtml(html: string): string {
     .trim()
 }
 
+function plainTextFromHtml(html: string): string {
+  if (!html) return ''
+  return decodeBasicEntities(
+    html
+      .replace(/<(script|style|iframe)[^>]*>[\s\S]*?<\/\1>/gi, '')
+      .replace(/<!--[\s\S]*?-->/g, '')
+      .replace(/<\/?(?:p|div|li|h[1-6]|br|blockquote|section|article|tr|td|th)[^>]*>/gi, ' ')
+      .replace(/<[^>]+>/g, ''),
+  ).replace(/\s+/g, ' ').trim()
+}
+
+/**
+ * Returns true when `summary` is a custom lead/intro written by the author rather than an
+ * automatic excerpt generated from the start of `html` (avoids duplicating the first paragraph).
+ */
+export function isDistinctNewsSummary(summary: string | null | undefined, html: string | null | undefined): boolean {
+  const sum = (summary ?? '').replace(/\s+/g, ' ').trim()
+  if (!sum) return false
+  const plain = plainTextFromHtml(html ?? '')
+  if (!plain) return true
+  const core = sum.replace(/…$/, '').trim()
+  if (!core) return false
+  return !plain.toLowerCase().startsWith(core.toLowerCase())
+}
+
 export function formatNewsForTelegram(
   post: Pick<NewsPost, 'title' | 'summary' | 'html' | 'versions'>,
   siteUrl?: string,
-): { fullHtml: string; shortCaptionHtml: string } {
+): { fullHtml: string; shortCaptionHtml: string; continuationHtml: string } {
   const headerParts = [`<b>${escapeTg(post.title.trim())}</b>`]
   if (post.versions?.length) {
     const vText = post.versions.map((v) => `v${v.replace(/^v/i, '')}`).join(', ')
     headerParts.push(`<i>Версия: ${escapeTg(vText)}</i>`)
   }
   const header = headerParts.join('\n')
+  const rawSummary = (post.summary ?? '').trim()
+  const lead = isDistinctNewsSummary(rawSummary, post.html) ? escapeTg(rawSummary) : ''
   const body = htmlToTelegramHtml(post.html)
-  const footer = siteUrl ? `\n\n<a href="${escapeAttr(siteUrl)}">Читать на сайте →</a>` : ''
+  const footer = siteUrl ? `<a href="${escapeAttr(siteUrl)}">Читать на сайте →</a>` : ''
 
-  const fullHtml = `${header}${body ? `\n\n${body}` : ''}${footer}`
+  const fullHtml = [header, lead, body, footer].filter(Boolean).join('\n\n')
+  const continuationHtml = [body, footer].filter(Boolean).join('\n\n')
 
-  const rawSummary = post.summary?.trim() || ''
   const shortBody = rawSummary ? `\n\n${escapeTg(rawSummary.slice(0, 600))}` : ''
   const shortCaptionHtml = `${header}${shortBody}`.slice(0, 1000)
 
-  return { fullHtml, shortCaptionHtml }
+  return { fullHtml, shortCaptionHtml, continuationHtml }
 }
 
 /** Splits a long Telegram HTML text safely along newline boundaries (<= maxLen chars per chunk). */
@@ -427,8 +454,9 @@ export async function sendNewsToTelegram(
   const err = validateTelegramConfig(cfg)
   if (err) throw new Error(err)
 
-  const { fullHtml, shortCaptionHtml } = formatNewsForTelegram(post, cfg.includeSiteLink ? opts.siteUrl : undefined)
+  const { fullHtml, shortCaptionHtml, continuationHtml } = formatNewsForTelegram(post, cfg.includeSiteLink ? opts.siteUrl : undefined)
   let firstMsgId = 0
+  let textToSend = fullHtml
 
   if (opts.coverBlob) {
     const jpeg = await blobToJpeg(opts.coverBlob).catch(() => opts.coverBlob!)
@@ -442,7 +470,7 @@ export async function sendNewsToTelegram(
       const r = await tgPost(cfg.botToken, 'sendPhoto', fd)
       return { messageId: Number(r?.message_id) || 0 }
     }
-    // Photo with compact header caption first, then full formatted text in the exact same topic
+    // Photo with header + summary caption first, then remaining body + link in the exact same topic
     const pfd = new FormData()
     pfd.append('chat_id', cfg.chatId.trim())
     appendTopicId(pfd, cfg.topicId)
@@ -451,10 +479,12 @@ export async function sendNewsToTelegram(
     pfd.append('caption', shortCaptionHtml)
     const pr = await tgPost(cfg.botToken, 'sendPhoto', pfd)
     firstMsgId = Number(pr?.message_id) || 0
+    textToSend = continuationHtml
   }
 
-  // Send full message (split safely if > 3900 chars)
-  const chunks = splitTelegramText(fullHtml, 3900)
+  // Send full/continuation message (split safely if > 3900 chars)
+  if (!textToSend) return { messageId: firstMsgId }
+  const chunks = splitTelegramText(textToSend, 3900)
   for (const chunk of chunks) {
     const fd = new FormData()
     fd.append('chat_id', cfg.chatId.trim())

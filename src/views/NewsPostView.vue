@@ -5,6 +5,7 @@ import { useRoute } from 'vue-router'
 import { useSession } from '@/stores/session'
 import { isServiceAdmin } from '@/data/admin'
 import { getNewsPost } from '@/data/news'
+import { isDistinctNewsSummary } from '@/data/telegram'
 import { imageUrl } from '@/data/images'
 import { openLightbox } from '@/components/viewer/lightbox'
 import Icon from '@/components/common/Icon.vue'
@@ -19,6 +20,7 @@ const admin = computed(() => isServiceAdmin(session.user?.uid))
 
 const post = ref<NewsPost | null | undefined>(undefined)
 const changelogVer = ref<string | null>(null)
+const showLead = computed(() => !!post.value && isDistinctNewsSummary(post.value.summary, post.value.html))
 
 onMounted(async () => {
   const id = String(route.params.id ?? '')
@@ -81,6 +83,7 @@ async function openCoverLightbox() {
             <span v-if="post.authorName" class="faint small">· {{ post.authorName }}</span>
           </div>
           <h1>{{ post.title }}</h1>
+          <p v-if="showLead" class="na-lead">{{ post.summary }}</p>
         </header>
 
         <RichView :html="post.html" />
@@ -105,6 +108,7 @@ async function openCoverLightbox() {
 .na-content { padding: 26px 32px 34px; }
 .na-head { margin-bottom: 20px; padding-bottom: 16px; border-bottom: 1px solid var(--border); display: flex; flex-direction: column; gap: 10px; }
 .na-head h1 { margin: 0; font-size: clamp(26px, 3.6vw, 38px); line-height: 1.15; }
+.na-lead { margin: 2px 0 0; font-size: 16.5px; line-height: 1.55; color: var(--text-muted); white-space: pre-line; }
 .badge-pin { background: color-mix(in srgb, var(--accent) 18%, transparent); color: var(--accent); }
 .ver-chip {
   display: inline-flex; align-items: center; padding: 1px 8px; border-radius: 999px;

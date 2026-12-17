@@ -9,7 +9,7 @@ import {
   deleteNewsPost, listAllNews, newsUrl, readTelegramConfig, saveNewsPost,
 } from '@/data/news'
 import { imageBlob, imageIdsInHtml, isServiceImageId, uploadServiceImage } from '@/data/images'
-import { sendNewsToTelegram, validateTelegramConfig } from '@/data/telegram'
+import { isDistinctNewsSummary, sendNewsToTelegram, validateTelegramConfig } from '@/data/telegram'
 import { errorText, formatDate, relativeTime } from '@/data/util'
 import Icon from '@/components/common/Icon.vue'
 import ServiceImage from '@/components/common/ServiceImage.vue'
@@ -37,6 +37,7 @@ const editorRef = ref<InstanceType<typeof RichEditor> | null>(null)
 const coverModal = ref(false)
 const coverBusy = ref(false)
 const saving = ref('')
+const sendingId = ref<string | null>(null)
 
 const form = ref({
   title: '',
@@ -100,14 +101,14 @@ function startEdit(p: NewsPost) {
   editingPost.value = p
   form.value = {
     title: p.title,
-    summary: p.summary,
+    summary: isDistinctNewsSummary(p.summary, p.html) ? p.summary : '',
     initialHtml: p.html,
     coverImageId: p.coverImageId,
     coverCrop: p.coverCrop ? { ...p.coverCrop } : null,
     versions: [...p.versions],
     published: p.published,
     pinned: p.pinned,
-    sendToTelegram: false,
+    sendToTelegram: !p.telegramSentAt && p.published && Boolean(tgReady.value && tgConfig.value?.enabledByDefault),
   }
   editorKey.value++
   mode.value = 'edit'
@@ -253,6 +254,32 @@ async function togglePin(p: NewsPost) {
   }
 }
 
+async function sendExistingToTelegram(p: NewsPost) {
+  if (!tgConfig.value || !tgReady.value || sendingId.value) return
+  if (p.telegramSentAt && !confirm(`Новость «${p.title}» уже отправлялась в Telegram (${formatDate(p.telegramSentAt)}). Отправить повторно?`)) return
+  sendingId.value = p.id
+  try {
+    let coverBlob: Blob | null = null
+    const imgId = p.coverImageId ?? imageIdsInHtml(p.html).find(isServiceImageId) ?? null
+    if (imgId) coverBlob = await imageBlob(null, imgId).catch(() => null)
+    const tgRes = await sendNewsToTelegram(tgConfig.value, p, {
+      siteUrl: newsUrl(p.id),
+      coverBlob,
+    })
+    await saveNewsPost({
+      ...p,
+      telegramSentAt: Date.now(),
+      telegramMessageId: tgRes.messageId || null,
+    }, p)
+    await load()
+    toast.success('Новость отправлена в Telegram-топик')
+  } catch (e) {
+    toast.error('Не удалось отправить в Telegram: ' + errorText(e))
+  } finally {
+    sendingId.value = null
+  }
+}
+
 async function removePost(p: NewsPost) {
   if (!confirm(`Удалить новость «${p.title}» вместе с её загруженными изображениями?`)) return
   try {
@@ -311,6 +338,16 @@ async function removePost(p: NewsPost) {
           </div>
         </div>
         <div class="row gap-sm nowrap">
+          <button
+            v-if="p.published && tgReady"
+            type="button"
+            class="icon-btn"
+            :disabled="sendingId === p.id"
+            :title="p.telegramSentAt ? 'Отправить в Telegram повторно' : 'Отправить в Telegram-топик'"
+            @click="sendExistingToTelegram(p)"
+          >
+            <Icon :name="sendingId === p.id ? 'refresh-cw' : 'send'" :size="15" :class="{ spin: sendingId === p.id }" />
+          </button>
           <RouterLink class="icon-btn" title="Открыть страницу новости" :to="{ name: 'newsPost', params: { id: p.id } }"><Icon name="external-link" :size="15" /></RouterLink>
           <button type="button" class="icon-btn" :class="{ on: p.pinned }" :title="p.pinned ? 'Открепить' : 'Закрепить наверху'" @click="togglePin(p)"><Icon name="pin" :size="15" /></button>
           <button type="button" class="icon-btn" title="Редактировать" @click="startEdit(p)"><Icon name="pencil" :size="15" /></button>
@@ -341,8 +378,8 @@ async function removePost(p: NewsPost) {
           <input v-model="form.title" class="input" maxlength="160" placeholder="Например: Обновление v1.4.0 — новости и импорт из W2G" :disabled="!!saving" />
         </label>
         <label class="field">
-          <span>Краткий анонс для карточки (необязательно — если пусто, возьмётся из начала текста)</span>
-          <textarea v-model="form.summary" class="input" rows="2" maxlength="320" placeholder="Пара предложений о главном…" :disabled="!!saving" />
+          <span>Краткий анонс / вводный текст (показывается на карточке, в начале полной новости и в Telegram; если пусто — возьмётся начало текста)</span>
+          <textarea v-model="form.summary" class="input" rows="2" maxlength="600" placeholder="Пара предложений о главном…" :disabled="!!saving" />
         </label>
       </div>
 

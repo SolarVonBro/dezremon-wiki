@@ -36,8 +36,8 @@ const {
 } = await import('../src/data/roomImport.ts')
 const { APP_VERSION, buildNewsHtmlFromReleases, RELEASES, releaseByVersion } = await import('../src/data/changelog.ts')
 const {
-  cleanBotToken, extractTelegramTopicsFromUpdates, formatNewsForTelegram, htmlToTelegramHtml, parseTelegramTopicLink,
-  splitTelegramText, validateTelegramConfig,
+  cleanBotToken, extractTelegramTopicsFromUpdates, formatNewsForTelegram, htmlToTelegramHtml,
+  isDistinctNewsSummary, parseTelegramTopicLink, splitTelegramText, validateTelegramConfig,
 } = await import('../src/data/telegram.ts')
 
 let passed = 0
@@ -811,12 +811,24 @@ test('Telegram topic link parser, HTML converter, and strict topic validation', 
   assert.ok(!tgHtml.includes('<img'))
 
   const formatted = formatNewsForTelegram(
-    { title: 'Релиз 1.4', summary: 'Коротко', html: '<p>Текст новости</p>', versions: ['1.4.0'] },
+    { title: 'Релиз 1.4', summary: 'Свой вводный текст от автора', html: '<p>Текст новости</p>', versions: ['1.4.0'] },
     'https://solarvonbro.github.io/dezremon-wiki/#/news/abc',
   )
   assert.ok(formatted.fullHtml.includes('<b>Релиз 1.4</b>'))
   assert.ok(formatted.fullHtml.includes('v1.4.0'))
+  assert.ok(formatted.fullHtml.includes('Свой вводный текст от автора'))
+  assert.ok(formatted.fullHtml.includes('Текст новости'))
   assert.ok(formatted.fullHtml.includes('https://solarvonbro.github.io/dezremon-wiki/#/news/abc'))
+  assert.ok(!formatted.continuationHtml.includes('Свой вводный текст от автора'))
+  assert.ok(formatted.continuationHtml.includes('Текст новости'))
+
+  // Auto-generated excerpt matching start of body must NOT be duplicated
+  assert.equal(isDistinctNewsSummary('Текст новости', '<p>Текст новости и продолжение</p>'), false)
+  assert.equal(isDistinctNewsSummary('Текст новости…', '<p>Текст новости и продолжение</p>'), false)
+  assert.equal(isDistinctNewsSummary('Свой анонс', '<p>Текст новости</p>'), true)
+  assert.equal(isDistinctNewsSummary('Только анонс без тела', ''), true)
+  const autoFormatted = formatNewsForTelegram({ title: 'Тест', summary: 'Начало текста…', html: '<p>Начало текста и подробности</p>', versions: [] })
+  assert.equal(autoFormatted.fullHtml.split('Начало текста').length - 1, 1)
 
   const chunks = splitTelegramText('A'.repeat(2000) + '\n\n' + 'B'.repeat(2500), 3900)
   assert.equal(chunks.length, 2)
