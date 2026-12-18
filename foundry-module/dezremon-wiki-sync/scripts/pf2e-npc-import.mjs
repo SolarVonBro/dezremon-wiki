@@ -188,9 +188,7 @@ function buildStrikeItem(st, sort) {
     _id: makeFoundryId(`st-${st.id || st.name}-${sort}`),
     name: String(st.name || 'Удар').trim(),
     type: 'melee',
-    img: st.type === 'ranged'
-      ? 'systems/pf2e/icons/default-icons/bow.svg'
-      : 'systems/pf2e/icons/default-icons/melee.svg',
+    img: 'systems/pf2e/icons/default-icons/melee.svg',
     sort,
     system: {
       attack: { value: '' },

@@ -1266,6 +1266,15 @@ await testAsync('Stage 3: Foundry PF2e 6.12.4 Actor compiler (UUID resolution, A
         damageRolls: [{ damage: '2d8+6', damageType: 'slashing', category: '' }],
         attackEffects: ['knockdown'],
       },
+      {
+        id: 'st2',
+        name: 'Длинный лук',
+        type: 'ranged',
+        bonus: 13,
+        traits: ['range-increment-100'],
+        damageRolls: [{ damage: '2d8+2', damageType: 'piercing', category: '' }],
+        attackEffects: [],
+      },
     ],
     abilities: [
       {
@@ -1367,10 +1376,13 @@ await testAsync('Stage 3: Foundry PF2e 6.12.4 Actor compiler (UUID resolution, A
   assert.equal(actorData.flags['dezremon-wiki-sync'].npcId, 'npc_knight')
   assert.equal(actorData.flags['dezremon-wiki-sync'].entityId, 'ent_knight')
 
-  // Every embedded item has a valid 16-char _id
+  // Every embedded item has a valid 16-char _id and ranged strikes use real pf2e melee.svg (not nonexistent bow.svg)
   for (const it of actorData.items) {
     assert.ok(typeof it._id === 'string' && it._id.length === 16, `Missing valid _id on item ${it.name}`)
+    assert.ok(!String(it.img || '').endsWith('bow.svg'), `Nonexistent bow.svg icon on item ${it.name}`)
   }
+  const rangedStrike = actorData.items.find((i) => i.name === 'Длинный лук')
+  assert.equal(rangedStrike?.img, 'systems/pf2e/icons/default-icons/melee.svg')
 
   // Resolved Shield Block preserved its native Rule Element
   const sb = actorData.items.find((i) => i.name === 'Блок щитом')
