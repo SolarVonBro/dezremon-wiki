@@ -302,6 +302,8 @@ function actionGlyph(type: string, actions: number | null | undefined): string {
   box-shadow: 0 24px 60px rgba(0, 0, 0, 0.55);
   display: flex; flex-direction: column; overflow: hidden;
 }
+.br-modal :deep(.gap-xs) { gap: 6px; }
+.br-controls select.input { flex: 0 0 auto; }
 .br-head {
   display: flex; align-items: center; justify-content: space-between; gap: 10px;
   padding: 10px 14px; border-bottom: 1px solid var(--border);

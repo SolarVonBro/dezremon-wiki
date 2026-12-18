@@ -173,6 +173,63 @@ export function formatAgentApiError(status: number, rawBody: string, provider: A
   return `Ошибка API (${status}): ${String(msg).slice(0, 320)}`
 }
 
+async function sleepWithSignal(ms: number, signal?: AbortSignal): Promise<void> {
+  if (signal?.aborted) throw new DOMException('Aborted', 'AbortError')
+  await new Promise<void>((resolve, reject) => {
+    const t = setTimeout(() => {
+      signal?.removeEventListener('abort', onAbort)
+      resolve()
+    }, ms)
+    const onAbort = () => {
+      clearTimeout(t)
+      reject(new DOMException('Aborted', 'AbortError'))
+    }
+    signal?.addEventListener('abort', onAbort, { once: true })
+  })
+}
+
+function isRetryableApiError(status: number, rawBody: string): { retryable: boolean; delayHintMs?: number } {
+  if ([500, 502, 503, 504].includes(status)) return { retryable: true }
+  if (status === 429) {
+    const low = rawBody.toLowerCase()
+    // Never retry permanent Free Tier limit: 0
+    if (low.includes('limit: 0') || low.includes('per day') || low.includes('credit')) return { retryable: false }
+    // Parse Google's "Please retry in 12.4s" if short enough
+    const m = rawBody.match(/retry in\s+(\d+(?:\.\d+)?)s/i)
+    const secs = m ? Number(m[1]) : 0
+    if (secs > 0 && secs <= 25) return { retryable: true, delayHintMs: Math.ceil(secs * 1000) + 500 }
+    if (!m) return { retryable: true, delayHintMs: 5000 }
+  }
+  return { retryable: false }
+}
+
+async function fetchJsonWithRetry(opts: {
+  url: string
+  init: RequestInit
+  timeoutMs: number
+  provider: AgentProvider
+  signal?: AbortSignal
+  pushStep?: (kind: AgentStepLog['kind'], title: string, detail?: string) => void
+}): Promise<{ ok: boolean; status: number; text: string }> {
+  const delays = [3000, 7000, 14000]
+  for (let attempt = 0; attempt <= delays.length; attempt++) {
+    const res = await fetchWithTimeout(opts.url, opts.init, opts.timeoutMs, opts.signal)
+    const text = await res.text()
+    if (res.ok) return { ok: true, status: res.status, text }
+    const check = isRetryableApiError(res.status, text)
+    if (!check.retryable || attempt === delays.length) {
+      return { ok: false, status: res.status, text }
+    }
+    const waitMs = check.delayHintMs ?? delays[attempt]
+    opts.pushStep?.(
+      'warn',
+      `Временная перегрузка API (${res.status}) — повтор ${attempt + 1}/${delays.length} через ${Math.round(waitMs / 1000)} с…`,
+    )
+    await sleepWithSignal(waitMs, opts.signal)
+  }
+  return { ok: false, status: 503, text: 'Service Unavailable' }
+}
+
 async function fetchWithTimeout(url: string, init: RequestInit, timeoutMs: number, externalSignal?: AbortSignal): Promise<Response> {
   const ctrl = new AbortController()
   const onExternalAbort = () => ctrl.abort()
@@ -459,12 +516,19 @@ async function runGeminiLoop(ctx: {
     if (includeTools) {
       body.tools = [{ functionDeclarations: PF2E_AGENT_TOOL_DEFS }]
     }
-    const res = await fetchWithTimeout(url, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'x-goog-api-key': cfg.apiKey.trim() },
-      body: JSON.stringify(body),
-    }, 120000, signal)
-    const txt = await res.text()
+    const res = await fetchJsonWithRetry({
+      url,
+      init: {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'x-goog-api-key': cfg.apiKey.trim() },
+        body: JSON.stringify(body),
+      },
+      timeoutMs: 120000,
+      provider: 'gemini',
+      signal,
+      pushStep,
+    })
+    const txt = res.text
     if (!res.ok) {
       if (res.status === 400 && allowThinkingConfig && /thinking/i.test(txt)) {
         allowThinkingConfig = false
@@ -595,8 +659,15 @@ async function runOpenAiLoop(ctx: {
       body.reasoning = { effort: cfg.thinkingLevel }
     }
 
-    const res = await fetchWithTimeout(url, { method: 'POST', headers, body: JSON.stringify(body) }, 120000, signal)
-    const txt = await res.text()
+    const res = await fetchJsonWithRetry({
+      url,
+      init: { method: 'POST', headers, body: JSON.stringify(body) },
+      timeoutMs: 120000,
+      provider: cfg.provider,
+      signal,
+      pushStep,
+    })
+    const txt = res.text
     if (!res.ok) throw new Error(formatAgentApiError(res.status, txt, cfg.provider))
     const resp = JSON.parse(txt)
 

@@ -9,6 +9,7 @@ import {
   rateNumericStat,
   type TableKey,
 } from '@/data/pf2eNpcTables'
+import { escapeHtml } from '@/data/util'
 import Pf2eNpcWorldImg from './Pf2eNpcWorldImg.vue'
 import Icon from '@/components/common/Icon.vue'
 
@@ -83,6 +84,38 @@ function actionGlyph(type: string, actions: number | null): string {
 
 const TRADITION_RU: Record<string, string> = { arcane: 'Аркана', divine: 'Сакральная', occult: 'Оккультная', primal: 'Первобытная' }
 const CAST_TYPE_RU: Record<string, string> = { prepared: 'подгот.', spontaneous: 'спонт.', innate: 'врожд.', focus: 'фокус', ritual: 'ритуал' }
+const SAVE_RU: Record<string, string> = { fortitude: 'Стойкость', reflex: 'Реакция', will: 'Воля' }
+
+/** Renders Foundry PF2e inline enrichers (@UUID, @Check, @Damage, @Template, @Trait) as crisp inline pills. */
+function formatAbilityDesc(text: string): string {
+  const esc = escapeHtml(text || '')
+  return esc
+    .replace(/@UUID\[[^\]]+\]\{([^}]+)\}/g, '<span class="pf-pill pf-uuid">$1</span>')
+    .replace(/@UUID\[([^\]]+)\]/g, (_, u) => {
+      const last = String(u).split('.').pop() || 'Ссылка'
+      return `<span class="pf-pill pf-uuid">${last}</span>`
+    })
+    .replace(/@Trait\[[^\]]+\]\{([^}]+)\}/g, '<span class="pf-pill">$1</span>')
+    .replace(/@Check\[([^\]]+)\](?:\{([^}]+)\})?/g, (_, inner, lbl) => {
+      if (lbl) return `<span class="pf-pill pf-check">${lbl}</span>`
+      const parts = String(inner).split('|')
+      const save = SAVE_RU[parts[0]?.toLowerCase()] || parts[0] || 'Проверка'
+      const dcPart = parts.find((p) => p.startsWith('dc:'))
+      const dc = dcPart ? ` КС ${dcPart.slice(3)}` : ''
+      const basic = parts.includes('basic') ? ' баз.' : ''
+      return `<span class="pf-pill pf-check">${save}${basic}${dc}</span>`
+    })
+    .replace(/@Damage\[([^\]]+)\](?:\{([^}]+)\})?/g, (_, inner, lbl) => {
+      const label = lbl || String(inner).replace(/\[([^\]]+)\]/g, ' $1')
+      return `<span class="pf-pill pf-dmg">${label}</span>`
+    })
+    .replace(/@Template\[([^\]]+)\](?:\{([^}]+)\})?/g, (_, inner, lbl) => {
+      if (lbl) return `<span class="pf-pill">${lbl}</span>`
+      const parts = String(inner).split('|')
+      const dist = parts.find((p) => p.startsWith('distance:'))?.slice(9)
+      return `<span class="pf-pill">${parts[0] || 'область'}${dist ? ` ${dist} фт` : ''}</span>`
+    })
+}
 </script>
 
 <template>
@@ -182,7 +215,7 @@ const CAST_TYPE_RU: Record<string, string> = { prepared: 'подгот.', sponta
           <b>{{ ab.name }}</b>
           <span v-if="actionGlyph(ab.actionType, ab.actions)" class="act-sym"> {{ actionGlyph(ab.actionType, ab.actions) }}</span>
           <span v-if="ab.traits.length" class="muted"> ({{ ab.traits.map((t) => traitLabel(meta, t)).join(', ') }})</span>
-          {{ ab.description }}
+          <span class="ab-desc" v-html="' ' + formatAbilityDesc(ab.description)" />
         </div>
       </div>
 
@@ -212,7 +245,7 @@ const CAST_TYPE_RU: Record<string, string> = { prepared: 'подгот.', sponta
           <span v-if="actionGlyph(ab.actionType, ab.actions)" class="act-sym"> {{ actionGlyph(ab.actionType, ab.actions) }}</span>
           <span v-if="ab.aura" class="badge-inline">Аура {{ ab.aura.radius }} фт</span>
           <span v-if="ab.traits.length" class="muted"> ({{ ab.traits.map((t) => traitLabel(meta, t)).join(', ') }})</span>
-          {{ ab.description }}
+          <span class="ab-desc" v-html="' ' + formatAbilityDesc(ab.description)" />
           <span v-if="ab.compendiumUuid" class="uuid-dot" title="Привязано к официальному компендиуму Foundry PF2e">UUID</span>
         </div>
       </div>
@@ -263,7 +296,7 @@ const CAST_TYPE_RU: Record<string, string> = { prepared: 'подгот.', sponta
           <span v-if="actionGlyph(ab.actionType, ab.actions)" class="act-sym"> {{ actionGlyph(ab.actionType, ab.actions) }}</span>
           <span v-if="ab.aura" class="badge-inline">Аура {{ ab.aura.radius }} фт</span>
           <span v-if="ab.traits.length" class="muted"> ({{ ab.traits.map((t) => traitLabel(meta, t)).join(', ') }})</span>
-          {{ ab.description }}
+          <span class="ab-desc" v-html="' ' + formatAbilityDesc(ab.description)" />
           <span v-if="ab.compendiumUuid" class="uuid-dot" title="Привязано к официальному компендиуму Foundry PF2e">UUID</span>
         </div>
       </div>
@@ -281,19 +314,19 @@ const CAST_TYPE_RU: Record<string, string> = { prepared: 'подгот.', sponta
   color: var(--text); cursor: pointer;
 }
 .bal-chip:hover { border-color: var(--accent); }
-.bal-k { color: var(--muted); }
+.bal-k { color: var(--text-muted); }
 .bal-t { font-size: 10.5px; font-weight: 700; padding: 1px 5px; border-radius: 4px; }
 .tone-extreme .bal-t { background: rgba(196, 86, 224, 0.22); color: #d685f0; }
 .tone-high .bal-t { background: rgba(56, 189, 126, 0.2); color: #47d18f; }
 .tone-moderate .bal-t { background: rgba(96, 165, 250, 0.2); color: #74b4fc; }
 .tone-low .bal-t { background: rgba(245, 158, 11, 0.2); color: #f5b942; }
-.tone-terrible .bal-t, .tone-muted .bal-t { background: rgba(148, 163, 184, 0.18); color: var(--muted); }
+.tone-terrible .bal-t, .tone-muted .bal-t { background: rgba(148, 163, 184, 0.18); color: var(--text-muted); }
 .tone-danger .bal-t { background: rgba(239, 68, 68, 0.24); color: #f87171; }
 
 .budget-note {
   display: flex; align-items: flex-start; gap: 7px;
-  padding: 7px 10px; border-radius: 8px; font-size: 12px; line-height: 1.4;
-  background: var(--surface-2); border: 1px solid var(--border); color: var(--muted);
+  padding: 6px 9px; border-radius: 8px; font-size: 11.5px; line-height: 1.38;
+  background: var(--surface-2); border: 1px solid var(--border); color: var(--text-muted);
 }
 .budget-note.warn {
   border-color: rgba(245, 158, 11, 0.55);
@@ -306,17 +339,17 @@ const CAST_TYPE_RU: Record<string, string> = { prepared: 'подгот.', sponta
   border: 1px solid var(--border);
   border-top: 4px solid #8b2e2e;
   border-radius: 10px;
-  padding: 14px 16px;
-  font-size: 13.5px;
-  line-height: 1.48;
+  padding: 12px 14px;
+  font-size: 13px;
+  line-height: 1.46;
   box-shadow: var(--shadow);
 }
-.sb-header { display: flex; gap: 12px; justify-content: space-between; align-items: flex-start; padding-bottom: 10px; border-bottom: 2px solid #8b2e2e; }
+.sb-header { display: flex; gap: 10px; justify-content: space-between; align-items: flex-start; padding-bottom: 8px; border-bottom: 2px solid #8b2e2e; }
 .sb-title-col { min-width: 0; flex: 1; }
-.sb-name-row { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
-.sb-name { margin: 0; font-size: 20px; text-transform: uppercase; letter-spacing: .02em; }
-.sb-level { font-weight: 800; font-size: 14px; color: var(--accent); white-space: nowrap; }
-.sb-blurb { font-size: 12.5px; color: var(--muted); margin-top: 2px; }
+.sb-name-row { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+.sb-name { margin: 0; font-size: 18px; text-transform: uppercase; letter-spacing: .02em; }
+.sb-level { font-weight: 800; font-size: 13px; color: var(--accent); white-space: nowrap; }
+.sb-blurb { font-size: 12px; color: var(--text-muted); margin-top: 2px; }
 .sb-traits { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 7px; }
 .trait-tag {
   font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: .03em;
@@ -354,4 +387,11 @@ const CAST_TYPE_RU: Record<string, string> = { prepared: 'подгот.', sponta
   font-size: 10px; font-weight: 700;
   background: rgba(56, 189, 126, 0.16); color: #36c97d;
 }
+.ab-desc :deep(.pf-pill) {
+  display: inline-block; padding: 0 5px; border-radius: 4px; font-size: 11.5px; font-weight: 600;
+  background: var(--surface-2); border: 1px solid var(--border); color: var(--text);
+}
+.ab-desc :deep(.pf-uuid) { border-color: color-mix(in srgb, var(--accent) 45%, var(--border)); color: var(--accent); }
+.ab-desc :deep(.pf-check) { border-color: rgba(96, 165, 250, 0.45); color: #74b4fc; }
+.ab-desc :deep(.pf-dmg) { border-color: rgba(239, 68, 68, 0.45); color: #fca5a5; }
 </style>

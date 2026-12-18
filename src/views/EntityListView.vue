@@ -2,6 +2,8 @@
 import { computed, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useWorld } from '@/stores/world'
+import { useSession } from '@/stores/session'
+import { isServiceAdmin } from '@/data/admin'
 import { typeDef, type FieldDef } from '@/model/entityTypes'
 import { relativeTime } from '@/data/util'
 import { VISIBILITY_SHORT } from '@/data/access'
@@ -25,6 +27,8 @@ import type { CampaignStatus, Entity, Visibility } from '@/model/types'
 const route = useRoute()
 const router = useRouter()
 const world = useWorld()
+const session = useSession()
+const isAdmin = computed(() => isServiceAdmin(session.user?.uid))
 const type = computed(() => route.params.type as string)
 const def = computed(() => typeDef(type.value))
 
@@ -229,6 +233,14 @@ async function runBulk(kind: 'visibility' | 'addTag' | 'removeTag' | 'trash') {
     <div class="page-head">
       <Icon :name="def.icon" :size="30" :style="{ color: def.color }" />
       <h1 class="grow">{{ def.plural }} <span class="faint" style="font-size: 20px">{{ all.length }}</span></h1>
+      <RouterLink
+        v-if="isAdmin && type === 'character' && world.wid"
+        class="btn"
+        :to="{ name: 'toolPf2eNpc', params: { wid: world.wid } }"
+        title="Открыть конструктор NPC Pathfinder 2e для этого мира (только админ)"
+      >
+        <Icon name="swords" :size="15" /> Конструктор NPC
+      </RouterLink>
       <button v-if="world.canCreate(type)" class="btn btn-primary" @click="createRequest = { type }"><Icon name="plus" :size="16" /> Создать {{ def.acc }}</button>
     </div>
 

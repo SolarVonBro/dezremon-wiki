@@ -7,6 +7,7 @@ import {
   createPf2eNpcWithCharacter,
   deletePf2eNpc,
   listWorldCharacters,
+  readCharacterWikiData,
   savePf2eNpc,
   syncNpcToLinkedCharacter,
   watchWorldPf2eNpcs,
@@ -235,13 +236,34 @@ async function onSyncCharacter(syncNotes: boolean) {
   }
 }
 
+async function onPullFromCharacter() {
+  if (!draft.value?.entityId || !selectedWid.value) return
+  try {
+    const snap = await readCharacterWikiData(selectedWid.value, draft.value.entityId, linkedChar.value ?? undefined)
+    const next = JSON.parse(JSON.stringify(draft.value)) as Pf2eNpc
+    if (snap.portraitImageId) next.portraitImageId = snap.portraitImageId
+    if (snap.blurb) next.blurb = snap.blurb
+    if (snap.publicNotes) next.publicNotes = snap.publicNotes
+    if (snap.privateNotes) next.privateNotes = snap.privateNotes
+    onDraftUpdate(next)
+    toast.success('Подтянуты портрет и описание из карточки персонажа (не забудьте сохранить)')
+  } catch (e: any) {
+    toast.error('Не удалось прочитать карточку Вики: ' + (e?.message ?? e))
+  }
+}
+
 async function onLinkCharacter(entityId: string | null) {
   if (!draft.value) return
   const next = JSON.parse(JSON.stringify(draft.value)) as Pf2eNpc
   next.entityId = entityId
-  if (entityId && !next.portraitImageId) {
-    const ch = worldChars.value.find((c) => c.id === entityId)
-    if (ch?.imageId) next.portraitImageId = ch.imageId
+  if (entityId && selectedWid.value) {
+    const snap = await readCharacterWikiData(selectedWid.value, entityId).catch(() => null)
+    if (snap) {
+      if (!next.portraitImageId && snap.portraitImageId) next.portraitImageId = snap.portraitImageId
+      if (!next.blurb && snap.blurb) next.blurb = snap.blurb
+      if (!next.publicNotes && snap.publicNotes) next.publicNotes = snap.publicNotes
+      if (!next.privateNotes && snap.privateNotes) next.privateNotes = snap.privateNotes
+    }
   }
   draft.value = next
   dirty.value = true
@@ -462,30 +484,34 @@ function onUndoAgent() {
 
 <template>
   <div v-if="isAdmin" class="npc-page">
-    <!-- Top header -->
+    <!-- Top header (single compact bar, no duplicate buttons) -->
     <div class="npc-header">
-      <div class="row gap-sm wrap grow">
-        <RouterLink class="btn btn-sm" :to="{ name: 'tools' }"><Icon name="arrow-left" :size="14" /> Инструменты</RouterLink>
-        <h1 style="margin: 0; font-size: 22px">Конструктор NPC (PF2e Remaster)</h1>
-        <span class="badge badge-admin"><Icon name="lock" :size="11" /> Только админ</span>
-        <span class="badge">PF2e 6.12.4</span>
+      <div class="hdr-left">
+        <RouterLink class="btn btn-sm btn-ghost" :to="{ name: 'tools' }" title="Назад к инструментам">
+          <Icon name="arrow-left" :size="15" /> Инструменты
+        </RouterLink>
+        <h1 class="hdr-title">Конструктор NPC</h1>
+        <span class="badge" title="Доступно только администратору сервиса">
+          <Icon name="lock" :size="11" /> PF2e 6.12.4
+        </span>
       </div>
 
-      <div class="row gap-xs wrap">
+      <div class="hdr-right">
         <select
-          class="input input-sm"
-          style="min-width: 210px"
+          class="input input-sm hdr-world"
           :disabled="loadingWorlds"
           :value="selectedWid"
           @change="selectWorld(($event.target as HTMLSelectElement).value)"
         >
           <option v-for="w in worlds" :key="w.id" :value="w.id">Мир: {{ w.name }}</option>
         </select>
-        <button type="button" class="btn btn-sm" @click="showPreview = !showPreview">
-          <Icon :name="showPreview ? 'eye-off' : 'eye'" :size="14" /> {{ showPreview ? 'Скрыть статблок' : 'Показать статблок' }}
-        </button>
-        <button v-if="draft" type="button" class="btn btn-sm btn-agent-top" @click="agentOpen = true">
-          <Icon name="sparkles" :size="14" /> ИИ-агент
+        <button
+          type="button"
+          class="btn btn-sm"
+          :title="showPreview ? 'Скрыть панель статблока' : 'Показать панель статблока'"
+          @click="showPreview = !showPreview"
+        >
+          <Icon :name="showPreview ? 'eye-off' : 'eye'" :size="14" /> Статблок
         </button>
         <button type="button" class="btn btn-primary btn-sm" :disabled="!selectedWid" @click="createOpen = true">
           <Icon name="plus" :size="14" /> Новый NPC
@@ -555,6 +581,7 @@ function onUndoAgent() {
           @save="onSave"
           @delete="onDeleteNpc"
           @sync-character="onSyncCharacter"
+          @pull-character="onPullFromCharacter"
           @link-character="onLinkCharacter"
           @create-character="onCreateMissingCharacter"
           @open-tables="openTables"
@@ -641,42 +668,36 @@ function onUndoAgent() {
 </template>
 
 <style scoped>
-.npc-page { max-width: 1680px; margin: 0 auto; padding: 16px 18px 40px; display: flex; flex-direction: column; gap: 14px; }
+.npc-page { max-width: 1640px; margin: 0 auto; padding: 12px 16px 32px; display: flex; flex-direction: column; gap: 12px; }
 .npc-header {
   display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;
   padding-bottom: 10px; border-bottom: 1px solid var(--border);
 }
-.badge-admin {
-  display: inline-flex; align-items: center; gap: 4px;
-  background: rgba(239, 68, 68, 0.16); color: #f87171; border-color: rgba(239, 68, 68, 0.4);
-}
-.btn-agent-top {
-  background: linear-gradient(135deg, color-mix(in srgb, var(--accent) 82%, #7c3aed), color-mix(in srgb, var(--info) 75%, #2563eb));
-  color: #fff; border-color: transparent; font-weight: 700;
-}
-.btn-agent-top:hover { filter: brightness(1.08); }
+.hdr-left, .hdr-right { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.hdr-title { margin: 0; font-size: 20px; line-height: 1.1; }
+.hdr-world { width: 195px; flex: 0 0 auto; }
 .npc-workspace {
   display: grid;
-  grid-template-columns: 260px minmax(0, 1fr) 430px;
-  gap: 14px;
+  grid-template-columns: 224px minmax(0, 1fr) 390px;
+  gap: 12px;
   align-items: start;
 }
 .npc-workspace.no-preview {
-  grid-template-columns: 260px minmax(0, 1fr);
+  grid-template-columns: 224px minmax(0, 1fr);
 }
 .npc-sidebar {
-  background: var(--surface); border: 1px solid var(--border); border-radius: 12px;
+  background: var(--surface); border: 1px solid var(--border); border-radius: 10px;
   overflow: hidden; display: flex; flex-direction: column;
-  max-height: calc(100vh - 150px); position: sticky; top: 72px;
+  max-height: calc(100vh - 134px); position: sticky; top: 68px;
 }
 .sb-search {
-  display: flex; align-items: center; gap: 6px; padding: 8px 10px;
+  display: flex; align-items: center; gap: 6px; padding: 7px 9px;
   border-bottom: 1px solid var(--border); background: var(--surface-2);
 }
-.sb-search .input { border: none; background: transparent; padding: 3px 0; }
-.npc-list { overflow-y: auto; padding: 6px; display: flex; flex-direction: column; gap: 4px; }
+.sb-search .input { border: none; background: transparent; padding: 2px 0; font-size: 13px; }
+.npc-list { overflow-y: auto; padding: 5px; display: flex; flex-direction: column; gap: 3px; }
 .npc-item {
-  display: flex; align-items: center; gap: 9px; padding: 7px 8px; border-radius: 8px;
+  display: flex; align-items: center; gap: 8px; padding: 6px 7px; border-radius: 7px;
   border: 1px solid transparent; background: transparent; color: var(--text);
   text-align: left; cursor: pointer; width: 100%;
 }
@@ -686,22 +707,22 @@ function onUndoAgent() {
   border-color: var(--accent);
 }
 .npc-av {
-  width: 36px; height: 36px; border-radius: 8px; overflow: hidden; flex-shrink: 0;
+  width: 32px; height: 32px; border-radius: 7px; overflow: hidden; flex-shrink: 0;
   background: var(--surface-2); border: 1px solid var(--border);
   display: flex; align-items: center; justify-content: center;
 }
 .npc-av img { width: 100%; height: 100%; object-fit: cover; }
 .npc-item-body { min-width: 0; flex: 1; }
-.npc-item-top { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+.npc-item-top { display: flex; align-items: center; justify-content: space-between; gap: 6px; font-size: 13.5px; }
 .lvl-pill {
-  font-size: 11px; font-weight: 800; padding: 1px 6px; border-radius: 99px;
+  font-size: 11px; font-weight: 800; padding: 0 6px; border-radius: 99px;
   background: var(--surface-2); color: var(--accent); border: 1px solid var(--border);
 }
-.npc-preview { position: sticky; top: 72px; max-height: calc(100vh - 150px); overflow-y: auto; }
+.npc-preview { position: sticky; top: 68px; max-height: calc(100vh - 134px); overflow-y: auto; }
 .empty-hero {
-  background: var(--surface); border: 1px dashed var(--border); border-radius: 12px;
-  padding: 46px 24px; text-align: center;
-  display: flex; flex-direction: column; align-items: center; gap: 12px;
+  background: var(--surface); border: 1px dashed var(--border); border-radius: 10px;
+  padding: 40px 22px; text-align: center;
+  display: flex; flex-direction: column; align-items: center; gap: 10px;
 }
 .modal-bg {
   position: fixed; inset: 0; z-index: 900; background: rgba(8, 10, 14, 0.72);
@@ -709,18 +730,17 @@ function onUndoAgent() {
 }
 .modal-card {
   width: min(460px, 100%); background: var(--surface); border: 1px solid var(--border);
-  border-radius: 14px; padding: 18px 20px; box-shadow: 0 20px 50px rgba(0, 0, 0, 0.55);
+  border-radius: 12px; padding: 16px 18px; box-shadow: 0 20px 50px rgba(0, 0, 0, 0.55);
 }
 .field { display: flex; flex-direction: column; gap: 4px; }
-.lbl { font-size: 12px; font-weight: 600; color: var(--muted); }
-.input-sm { padding: 5px 8px; font-size: 12.5px; }
+.lbl { font-size: 12px; font-weight: 600; color: var(--text-muted); }
 .truncate { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-@media (max-width: 1280px) {
-  .npc-workspace { grid-template-columns: 230px minmax(0, 1fr); }
+@media (max-width: 1240px) {
+  .npc-workspace { grid-template-columns: 210px minmax(0, 1fr); }
   .npc-preview { position: static; max-height: none; grid-column: 1 / -1; }
 }
 @media (max-width: 820px) {
   .npc-workspace, .npc-workspace.no-preview { grid-template-columns: 1fr; }
-  .npc-sidebar { position: static; max-height: 260px; }
+  .npc-sidebar { position: static; max-height: 240px; }
 }
 </style>

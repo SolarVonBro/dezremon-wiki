@@ -331,7 +331,7 @@ function pickCell(level: number, tier: string, value: number | string) {
   position: sticky; top: 0; z-index: 2;
   background: var(--surface-2);
   border-bottom: 1px solid var(--border);
-  padding: 7px 8px; text-align: center; font-weight: 600; color: var(--muted);
+  padding: 7px 8px; text-align: center; font-weight: 600; color: var(--text-muted);
 }
 .gm-table td {
   padding: 3px 4px; text-align: center;
@@ -343,7 +343,7 @@ function pickCell(level: number, tier: string, value: number | string) {
 .gm-table tr.is-selected .col-lvl {
   color: var(--accent); font-weight: 800;
 }
-.col-lvl { width: 46px; font-weight: 600; color: var(--muted); }
+.col-lvl { width: 46px; font-weight: 600; color: var(--text-muted); }
 .cell-btn {
   width: 100%; padding: 5px 8px; border-radius: 6px;
   border: 1px solid transparent; background: transparent;
@@ -354,7 +354,7 @@ function pickCell(level: number, tier: string, value: number | string) {
   background: color-mix(in srgb, var(--accent) 18%, var(--surface-2));
   border-color: var(--accent);
 }
-.cell-btn .avg { color: var(--muted); font-size: 11.5px; }
+.cell-btn .avg { color: var(--text-muted); font-size: 11.5px; }
 @media (max-width: 680px) {
   .tbl-body { flex-direction: column; }
   .tbl-nav { width: 100%; flex-direction: row; flex-wrap: wrap; border-right: none; border-bottom: 1px solid var(--border); }

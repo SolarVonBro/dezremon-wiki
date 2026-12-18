@@ -2,6 +2,8 @@
 import { computed, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { useWorld } from '@/stores/world'
+import { useSession } from '@/stores/session'
+import { isServiceAdmin } from '@/data/admin'
 import { typeDef } from '@/model/entityTypes'
 import { VISIBILITY_SHORT } from '@/data/access'
 import { imageUrl } from '@/data/images'
@@ -28,8 +30,28 @@ const SLOT_META: Record<ImageSlot, { title: string; cropField: CropField; kind: 
 const props = defineProps<{ entity: Entity; editing: boolean; canEdit: boolean }>()
 const emit = defineEmits<{ 'toggle-edit': [] }>()
 const world = useWorld()
+const session = useSession()
 const gallery = useGallery()
 const router = useRouter()
+const isAdmin = computed(() => isServiceAdmin(session.user?.uid))
+const npcBusy = ref(false)
+
+async function openInPf2eNpcStudio() {
+  const wid = world.wid
+  const uid = session.user?.uid
+  if (!wid || !uid || !isAdmin.value || props.entity.type !== 'character') return
+  npcBusy.value = true
+  try {
+    const { openOrCreateNpcForCharacter } = await import('@/data/pf2eNpcs')
+    const { npc, created } = await openOrCreateNpcForCharacter(wid, uid, props.entity)
+    if (created) toast.success('Создан чарник PF2e — подтянуты арт и описание из Вики')
+    void router.push({ name: 'toolPf2eNpc', params: { wid, npcId: npc.id } })
+  } catch (e: any) {
+    toast.error('Не удалось открыть конструктор NPC: ' + (e?.message ?? e))
+  } finally {
+    npcBusy.value = false
+  }
+}
 const def = computed(() => typeDef(props.entity.type))
 const name = ref(props.entity.name)
 watch(() => props.entity.name, (n) => { if (document.activeElement?.classList.contains('hero-name-input')) return; name.value = n })
@@ -156,6 +178,16 @@ async function remove() {
         </div>
       </div>
       <div class="entity-actions no-print">
+        <button
+          v-if="isAdmin && entity.type === 'character' && world.wid"
+          type="button"
+          class="btn"
+          :disabled="npcBusy"
+          title="Открыть или создать чарник NPC PF2e (подтянет арт и описание)"
+          @click="openInPf2eNpcStudio"
+        >
+          <Icon name="swords" :size="15" /> {{ npcBusy ? 'Открытие…' : 'Чарник PF2e' }}
+        </button>
         <button v-if="canEdit" class="btn" :class="{ 'btn-primary': editing }" :title="editing ? 'Готово (выйти из редактирования)' : 'Редактировать (E)'" @click="emit('toggle-edit')">
           <Icon :name="editing ? 'check' : 'pencil'" :size="16" /> {{ editing ? 'Готово' : 'Редактировать' }}
         </button>

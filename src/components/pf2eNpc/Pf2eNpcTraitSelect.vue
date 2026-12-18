@@ -110,7 +110,7 @@ function closeSoon() {
 }
 .ts-x {
   display: inline-flex; padding: 0; border: none; background: transparent;
-  color: var(--muted); cursor: pointer;
+  color: var(--text-muted); cursor: pointer;
 }
 .ts-x:hover { color: var(--danger); }
 .ts-input {

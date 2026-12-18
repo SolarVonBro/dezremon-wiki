@@ -17,7 +17,7 @@ import { db } from '@/firebase'
 import { coll, docRef, type Access } from './access'
 import { uploadImage } from './images'
 import { mentionIds } from './html'
-import { clean, excerptOf, now } from './util'
+import { clean, excerptOf, htmlToText, now } from './util'
 import type { Entity } from '@/model/types'
 import { createDefaultPf2eNpc, normalizePf2eNpc, type Pf2eNpc } from '@/model/pf2eNpc'
 
@@ -102,6 +102,122 @@ function plainToHtml(text: string): string {
     .join('')
 }
 
+/** Converts rich wiki HTML into readable multi-paragraph plain text for NPC notes. */
+export function wikiHtmlToPlainNotes(html: string): string {
+  if (!html || !html.trim()) return ''
+  if (typeof DOMParser === 'undefined') {
+    return html.replace(/<br\s*\/?>/gi, '\n').replace(/<\/(p|div|li|h[1-6])>/gi, '\n\n').replace(/<[^>]+>/g, '').replace(/\n{3,}/g, '\n\n').trim()
+  }
+  const doc = new DOMParser().parseFromString(`<body>${html}</body>`, 'text/html')
+  doc.querySelectorAll('style,script').forEach((n) => n.remove())
+  const blocks: string[] = []
+  const walkBlock = (el: Element) => {
+    const tag = el.tagName.toLowerCase()
+    if (['p', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'li', 'blockquote'].includes(tag)) {
+      const clone = el.cloneNode(true) as Element
+      clone.querySelectorAll('br').forEach((b) => b.replaceWith('\n'))
+      const t = (clone.textContent || '').replace(/[ \t]+/g, ' ').replace(/\n /g, '\n').trim()
+      if (t) blocks.push(tag === 'li' ? `• ${t}` : t)
+      return
+    }
+    if (el.children.length) {
+      Array.from(el.children).forEach(walkBlock)
+    } else {
+      const t = (el.textContent || '').replace(/\s+/g, ' ').trim()
+      if (t) blocks.push(t)
+    }
+  }
+  Array.from(doc.body.children).forEach(walkBlock)
+  if (!blocks.length) return htmlToText(html)
+  return blocks.join('\n\n').trim()
+}
+
+function extractSecretBlocksText(secretHtml: string): string {
+  if (!secretHtml || !secretHtml.includes('data-secret')) return ''
+  if (typeof DOMParser === 'undefined') return ''
+  const doc = new DOMParser().parseFromString(`<body>${secretHtml}</body>`, 'text/html')
+  const parts: string[] = []
+  doc.querySelectorAll('[data-secret]').forEach((el) => {
+    const t = wikiHtmlToPlainNotes(el.innerHTML)
+    if (t) parts.push(t)
+  })
+  return parts.join('\n\n').trim()
+}
+
+export interface CharacterWikiSnapshot {
+  name: string
+  blurb: string
+  portraitImageId: string | null
+  publicNotes: string
+  privateNotes: string
+}
+
+/** Reads an existing world character's portrait, title, public body, and GM secrets/notes. */
+export async function readCharacterWikiData(wid: string, entityId: string, fallbackEntity?: Partial<Entity>): Promise<CharacterWikiSnapshot> {
+  const [eSnap, bSnap, sSnap] = await Promise.all([
+    fallbackEntity ? Promise.resolve(null) : getDoc(docRef(wid, 'entities', entityId)).catch(() => null),
+    getDoc(docRef(wid, 'bodies', entityId)).catch(() => null),
+    getDoc(docRef(wid, 'secrets', entityId)).catch(() => null),
+  ])
+  const ent = (fallbackEntity ?? (eSnap?.exists() ? (eSnap.data() as Partial<Entity>) : {})) as Partial<Entity>
+  const bodyHtml = bSnap?.exists() ? String(bSnap.data()?.html ?? '') : ''
+  const secData = sSnap?.exists() ? sSnap.data() : null
+  const gmNotes = typeof secData?.gmNotes === 'string' ? secData.gmNotes.trim() : ''
+  const secretBlocks = typeof secData?.html === 'string' ? extractSecretBlocksText(secData.html) : ''
+  const privateNotes = [gmNotes, secretBlocks].filter(Boolean).join('\n\n')
+  const title = typeof ent.fields?.title === 'string' ? ent.fields.title.trim() : ''
+  const tooltip = typeof ent.tooltip === 'string' ? ent.tooltip.trim() : ''
+  return {
+    name: (ent.name || '').trim() || 'Новый NPC',
+    blurb: title || tooltip,
+    portraitImageId: ent.imageId ?? null,
+    publicNotes: wikiHtmlToPlainNotes(bodyHtml),
+    privateNotes,
+  }
+}
+
+/**
+ * Finds an existing PF2e NPC linked to the given world character or creates one
+ * pre-populated with the character's portrait, title/blurb, public description, and GM notes.
+ */
+export async function openOrCreateNpcForCharacter(wid: string, uid: string, entity: Entity): Promise<{ npc: Pf2eNpc; created: boolean }> {
+  const existing = await findPf2eNpcByEntityId(wid, entity.id)
+  if (existing) {
+    // Backfill empty portrait/notes if the character has them now
+    const needsArt = !existing.portraitImageId && !!entity.imageId
+    const needsLore = !existing.publicNotes.trim() && !existing.privateNotes.trim()
+    if (needsArt || needsLore) {
+      const snap = await readCharacterWikiData(wid, entity.id, entity)
+      const patched: Pf2eNpc = {
+        ...existing,
+        portraitImageId: existing.portraitImageId || snap.portraitImageId,
+        blurb: existing.blurb || snap.blurb,
+        publicNotes: existing.publicNotes || snap.publicNotes,
+        privateNotes: existing.privateNotes || snap.privateNotes,
+      }
+      const saved = await savePf2eNpc(wid, patched, uid)
+      return { npc: saved, created: false }
+    }
+    return { npc: existing, created: false }
+  }
+
+  const snap = await readCharacterWikiData(wid, entity.id, entity)
+  const created = await createPf2eNpcWithCharacter({
+    wid,
+    uid,
+    name: snap.name,
+    level: 1,
+    existingEntityId: entity.id,
+    initialPatch: {
+      blurb: snap.blurb,
+      portraitImageId: snap.portraitImageId,
+      publicNotes: snap.publicNotes,
+      privateNotes: snap.privateNotes,
+    },
+  })
+  return { npc: created, created: true }
+}
+
 /**
  * Creates a brand-new PF2e NPC record AND simultaneously creates a linked regular `character` entity
  * in the selected world with default visibility `master` (GM-only) and `kind: 'NPC'`.
@@ -117,30 +233,32 @@ export async function createPf2eNpcWithCharacter(opts: {
   const t = now()
   const npcId = doc(npcColl(opts.wid)).id
   let entityId = opts.existingEntityId ?? null
-  let existingPortrait: string | null = null
+  let wikiSnap: CharacterWikiSnapshot | null = null
 
   if (entityId) {
-    const existingSnap = await getDoc(docRef(opts.wid, 'entities', entityId)).catch(() => null)
-    if (existingSnap?.exists()) {
-      const ed = existingSnap.data() as Partial<Entity>
-      existingPortrait = ed.imageId ?? null
-    }
+    wikiSnap = await readCharacterWikiData(opts.wid, entityId).catch(() => null)
   }
 
   const base = createDefaultPf2eNpc({
     id: npcId,
     worldId: opts.wid,
     uid: opts.uid,
-    name: opts.name,
+    name: opts.name?.trim() || wikiSnap?.name || 'Новый NPC',
     level: opts.level,
     entityId,
   })
   const npc = normalizePf2eNpc({
     ...base,
+    ...(wikiSnap ? {
+      blurb: wikiSnap.blurb,
+      portraitImageId: wikiSnap.portraitImageId,
+      publicNotes: wikiSnap.publicNotes,
+      privateNotes: wikiSnap.privateNotes,
+    } : {}),
     ...(opts.initialPatch || {}),
     id: npcId,
     worldId: opts.wid,
-    portraitImageId: opts.initialPatch?.portraitImageId ?? existingPortrait ?? null,
+    portraitImageId: opts.initialPatch?.portraitImageId ?? wikiSnap?.portraitImageId ?? null,
     createdAt: t,
     updatedAt: t,
     createdBy: opts.uid,

@@ -45,6 +45,7 @@ const emit = defineEmits<{
   (e: 'save'): void
   (e: 'delete'): void
   (e: 'syncCharacter', syncNotes: boolean): void
+  (e: 'pullCharacter'): void
   (e: 'linkCharacter', entityId: string | null): void
   (e: 'createCharacter'): void
   (e: 'openTables', table: TableKey): void
@@ -291,9 +292,9 @@ function rateClass(r: ReturnType<typeof rateNumericStat>) {
 
 <template>
   <div class="ed-shell">
-    <!-- Top action bar -->
+    <!-- Top action bar (clean single-line spacing, zero duplicates) -->
     <div class="ed-toolbar">
-      <div class="row gap-xs wrap grow">
+      <div class="tb-group">
         <button type="button" class="btn btn-primary btn-sm" :disabled="saving" @click="emit('save')">
           <Icon name="save" :size="14" /> {{ saving ? 'Сохранение…' : dirty ? 'Сохранить*' : 'Сохранено' }}
         </button>
@@ -303,37 +304,38 @@ function rateClass(r: ReturnType<typeof rateNumericStat>) {
         <button v-if="canUndoAgent" type="button" class="btn btn-sm" title="Вернуть NPC к состоянию до последнего запуска ИИ-агента" @click="emit('undoAgent')">
           <Icon name="undo2" :size="14" /> Откатить ИИ
         </button>
+        <span class="tb-sep" />
         <button type="button" class="btn btn-sm" @click="emit('openTables', 'strikeAttack')">
-          <Icon name="table" :size="14" /> Таблицы PF2e
+          <Icon name="table" :size="14" /> Таблицы
         </button>
         <button type="button" class="btn btn-sm" @click="emit('openBrowser', 'references')">
-          <Icon name="copy" :size="14" /> Из Бестиария / NPC Core
+          <Icon name="copy" :size="14" /> Бестиарий
         </button>
         <select
-          class="input input-sm"
-          style="width: 195px"
+          class="input input-sm tb-select"
           value=""
+          title="Подставить базовые статы по роли (GM Core)"
           @change="($event.target as HTMLSelectElement).value && applyRole(($event.target as HTMLSelectElement).value as NpcRolePreset); ($event.target as HTMLSelectElement).value = ''"
         >
-          <option value="">⚡ Базовые статы по роли…</option>
+          <option value="">⚡ Роль…</option>
           <option v-for="r in NPC_ROLE_PRESETS" :key="r.key" :value="r.key">{{ r.label }}</option>
         </select>
       </div>
 
-      <div class="row gap-xs">
+      <div class="tb-group tb-right">
         <RouterLink
           v-if="linkedChar"
-          class="btn btn-sm"
+          class="btn btn-sm btn-ghost"
           :to="{ name: 'entity', params: { wid: npc.worldId, eid: linkedChar.id } }"
-          title="Открыть связанную сущность персонажа в мире"
+          title="Открыть связанную карточку персонажа в Вики"
         >
           <Icon name="user" :size="14" /> {{ linkedChar.name }}
         </RouterLink>
         <button v-else type="button" class="btn btn-sm" @click="showCharLinker = !showCharLinker">
-          <Icon name="link" :size="14" /> Привязать персонажа
+          <Icon name="link" :size="14" /> Привязать
         </button>
-        <button type="button" class="btn btn-sm btn-danger-soft" title="Удалить чарник NPC" @click="emit('delete')">
-          <Icon name="trash2" :size="14" />
+        <button type="button" class="icon-btn danger" title="Удалить чарник NPC" @click="emit('delete')">
+          <Icon name="trash2" :size="15" />
         </button>
       </div>
     </div>
@@ -573,48 +575,66 @@ function rateClass(r: ReturnType<typeof rateNumericStat>) {
         </div>
       </div>
 
-      <!-- AC & HP -->
-      <div class="grid-2">
+      <!-- AC, HP & Perception in one compact 3-column strip -->
+      <div class="grid-3">
         <div class="subcard stack-xs">
-          <div class="row gap-xs">
-            <b>Класс брони (КБ)</b>
+          <div class="row gap-sm">
+            <b>КБ</b>
             <span :class="rateClass(rateNumericStat(npc.level, 'armorClass', npc.ac.value))">
               {{ TIER_LABELS[rateNumericStat(npc.level, 'armorClass', npc.ac.value)].short }}
             </span>
           </div>
-          <div class="row gap-xs">
-            <input type="number" class="input" style="width: 88px; font-weight: 700" :value="npc.ac.value" @change="mutate((d) => (d.ac.value = Number(($event.target as HTMLInputElement).value) || 10))" />
-            <input class="input grow" :value="npc.ac.details" placeholder="напр.: 20 с поднятым щитом" @input="mutate((d) => (d.ac.details = ($event.target as HTMLInputElement).value))" />
+          <div class="row gap-sm">
+            <input type="number" class="input num-sm" :value="npc.ac.value" @change="mutate((d) => (d.ac.value = Number(($event.target as HTMLInputElement).value) || 10))" />
+            <input class="input grow" :value="npc.ac.details" placeholder="щит…" @input="mutate((d) => (d.ac.details = ($event.target as HTMLInputElement).value))" />
           </div>
           <div class="quick-tiers">
-            <button type="button" class="qt" @click="mutate((d) => (d.ac.value = benchmarks.armorClass.extreme ?? d.ac.value))">Экстр. {{ benchmarks.armorClass.extreme }}</button>
-            <button type="button" class="qt" @click="mutate((d) => (d.ac.value = benchmarks.armorClass.high ?? d.ac.value))">Выс. {{ benchmarks.armorClass.high }}</button>
-            <button type="button" class="qt" @click="mutate((d) => (d.ac.value = benchmarks.armorClass.moderate ?? d.ac.value))">Умер. {{ benchmarks.armorClass.moderate }}</button>
-            <button type="button" class="qt" @click="mutate((d) => (d.ac.value = benchmarks.armorClass.low ?? d.ac.value))">Низ. {{ benchmarks.armorClass.low }}</button>
+            <button type="button" class="qt" @click="mutate((d) => (d.ac.value = benchmarks.armorClass.extreme ?? d.ac.value))">Э {{ benchmarks.armorClass.extreme }}</button>
+            <button type="button" class="qt" @click="mutate((d) => (d.ac.value = benchmarks.armorClass.high ?? d.ac.value))">В {{ benchmarks.armorClass.high }}</button>
+            <button type="button" class="qt" @click="mutate((d) => (d.ac.value = benchmarks.armorClass.moderate ?? d.ac.value))">У {{ benchmarks.armorClass.moderate }}</button>
+            <button type="button" class="qt" @click="mutate((d) => (d.ac.value = benchmarks.armorClass.low ?? d.ac.value))">Н {{ benchmarks.armorClass.low }}</button>
           </div>
         </div>
 
         <div class="subcard stack-xs">
-          <div class="row gap-xs">
-            <b>Очки здоровья (ХП)</b>
+          <div class="row gap-sm">
+            <b>ХП</b>
             <span :class="rateClass(rateHpStat(npc.level, npc.hp.max))">
               {{ TIER_LABELS[rateHpStat(npc.level, npc.hp.max)].short }}
             </span>
           </div>
-          <div class="row gap-xs">
-            <input type="number" class="input" style="width: 88px; font-weight: 700" min="1" :value="npc.hp.max" @change="mutate((d) => (d.hp.max = Math.max(1, Number(($event.target as HTMLInputElement).value) || 1)))" />
-            <input class="input grow" :value="npc.hp.details" placeholder="напр.: быстрое исцеление 5, регенерация" @input="mutate((d) => (d.hp.details = ($event.target as HTMLInputElement).value))" />
+          <div class="row gap-sm">
+            <input type="number" class="input num-sm" min="1" :value="npc.hp.max" @change="mutate((d) => (d.hp.max = Math.max(1, Number(($event.target as HTMLInputElement).value) || 1)))" />
+            <input class="input grow" :value="npc.hp.details" placeholder="реген…" @input="mutate((d) => (d.hp.details = ($event.target as HTMLInputElement).value))" />
           </div>
           <div class="quick-tiers">
             <button type="button" class="qt" @click="mutate((d) => (d.hp.max = Math.round((benchmarks.hitPoints.high[0] + benchmarks.hitPoints.high[1]) / 2)))">
-              Выс. {{ benchmarks.hitPoints.high[0] }}–{{ benchmarks.hitPoints.high[1] }}
+              В {{ benchmarks.hitPoints.high[0] }}–{{ benchmarks.hitPoints.high[1] }}
             </button>
             <button type="button" class="qt" @click="mutate((d) => (d.hp.max = Math.round((benchmarks.hitPoints.moderate[0] + benchmarks.hitPoints.moderate[1]) / 2)))">
-              Умер. {{ benchmarks.hitPoints.moderate[0] }}–{{ benchmarks.hitPoints.moderate[1] }}
+              У {{ benchmarks.hitPoints.moderate[0] }}–{{ benchmarks.hitPoints.moderate[1] }}
             </button>
             <button type="button" class="qt" @click="mutate((d) => (d.hp.max = Math.round((benchmarks.hitPoints.low[0] + benchmarks.hitPoints.low[1]) / 2)))">
-              Низ. {{ benchmarks.hitPoints.low[0] }}–{{ benchmarks.hitPoints.low[1] }}
+              Н {{ benchmarks.hitPoints.low[0] }}–{{ benchmarks.hitPoints.low[1] }}
             </button>
+          </div>
+        </div>
+
+        <div class="subcard stack-xs">
+          <div class="row gap-sm">
+            <b>Восприятие</b>
+            <span :class="rateClass(rateNumericStat(npc.level, 'perception', npc.perception.mod))">
+              {{ TIER_LABELS[rateNumericStat(npc.level, 'perception', npc.perception.mod)].short }}
+            </span>
+          </div>
+          <div class="row gap-sm">
+            <input type="number" class="input num-sm" :value="npc.perception.mod" @change="mutate((d) => (d.perception.mod = Number(($event.target as HTMLInputElement).value) || 0))" />
+            <input class="input grow" :value="npc.perception.details" placeholder="детали…" @input="mutate((d) => (d.perception.details = ($event.target as HTMLInputElement).value))" />
+          </div>
+          <div class="quick-tiers">
+            <button type="button" class="qt" @click="mutate((d) => (d.perception.mod = benchmarks.perception.high ?? d.perception.mod))">В {{ signedMod(benchmarks.perception.high ?? 0) }}</button>
+            <button type="button" class="qt" @click="mutate((d) => (d.perception.mod = benchmarks.perception.moderate ?? d.perception.mod))">У {{ signedMod(benchmarks.perception.moderate ?? 0) }}</button>
+            <button type="button" class="qt" @click="mutate((d) => (d.perception.mod = benchmarks.perception.low ?? d.perception.mod))">Н {{ signedMod(benchmarks.perception.low ?? 0) }}</button>
           </div>
         </div>
       </div>
@@ -632,69 +652,62 @@ function rateClass(r: ReturnType<typeof rateNumericStat>) {
         </div>
         <div class="grid-3">
           <div v-for="sv in ([['fortitude', 'Стойкость'], ['reflex', 'Реакция'], ['will', 'Воля']] as const)" :key="sv[0]" class="stack-xs">
-            <div class="row gap-xs">
+            <div class="row gap-sm">
               <span class="lbl">{{ sv[1] }}</span>
               <span :class="rateClass(rateNumericStat(npc.level, 'savingThrow', npc.saves[sv[0]].value))">
                 {{ TIER_LABELS[rateNumericStat(npc.level, 'savingThrow', npc.saves[sv[0]].value)].short }}
               </span>
             </div>
-            <input type="number" class="input" :value="npc.saves[sv[0]].value" @change="mutate((d) => (d.saves[sv[0]].value = Number(($event.target as HTMLInputElement).value) || 0))" />
-            <input class="input input-sm" :value="npc.saves[sv[0]].details" placeholder="ситуативно…" @input="mutate((d) => (d.saves[sv[0]].details = ($event.target as HTMLInputElement).value))" />
+            <div class="row gap-sm">
+              <input type="number" class="input num-sm" :value="npc.saves[sv[0]].value" @change="mutate((d) => (d.saves[sv[0]].value = Number(($event.target as HTMLInputElement).value) || 0))" />
+              <input class="input input-sm grow" :value="npc.saves[sv[0]].details" placeholder="ситуативно…" @input="mutate((d) => (d.saves[sv[0]].details = ($event.target as HTMLInputElement).value))" />
+            </div>
           </div>
         </div>
         <input class="input input-sm" :value="npc.saves.allSaves" placeholder="Бонус ко всем спасброскам (напр.: +1 состояние против магии)" @input="mutate((d) => (d.saves.allSaves = ($event.target as HTMLInputElement).value))" />
       </div>
 
-      <!-- Perception & Speed -->
+      <!-- Senses & Speed -->
       <div class="grid-2">
         <div class="subcard stack-xs">
-          <div class="row gap-xs">
-            <b>Восприятие и чувства</b>
-            <span :class="rateClass(rateNumericStat(npc.level, 'perception', npc.perception.mod))">
-              {{ TIER_LABELS[rateNumericStat(npc.level, 'perception', npc.perception.mod)].short }}
-            </span>
+          <div class="row gap-sm">
+            <b class="grow">Чувства</b>
+            <button type="button" class="btn btn-sm" @click="addSense"><Icon name="plus" :size="13" /> Чувство</button>
           </div>
-          <div class="row gap-xs">
-            <input type="number" class="input" style="width: 84px" :value="npc.perception.mod" @change="mutate((d) => (d.perception.mod = Number(($event.target as HTMLInputElement).value) || 0))" />
-            <input class="input grow" :value="npc.perception.details" placeholder="детали…" @input="mutate((d) => (d.perception.details = ($event.target as HTMLInputElement).value))" />
-          </div>
-          <div class="quick-tiers">
-            <button type="button" class="qt" @click="mutate((d) => (d.perception.mod = benchmarks.perception.high ?? d.perception.mod))">Выс. {{ signedMod(benchmarks.perception.high ?? 0) }}</button>
-            <button type="button" class="qt" @click="mutate((d) => (d.perception.mod = benchmarks.perception.moderate ?? d.perception.mod))">Умер. {{ signedMod(benchmarks.perception.moderate ?? 0) }}</button>
-            <button type="button" class="qt" @click="mutate((d) => (d.perception.mod = benchmarks.perception.low ?? d.perception.mod))">Низ. {{ signedMod(benchmarks.perception.low ?? 0) }}</button>
-          </div>
-          <div v-for="(s, idx) in npc.perception.senses" :key="idx" class="row gap-xs">
+          <div v-for="(s, idx) in npc.perception.senses" :key="idx" class="row gap-sm">
             <select class="input input-sm grow" :value="s.type" @change="mutate((d) => (d.perception.senses[idx].type = ($event.target as HTMLSelectElement).value))">
               <option v-for="opt in meta?.senses || []" :key="opt.slug" :value="opt.slug">{{ opt.ru }}</option>
             </select>
-            <select class="input input-sm" style="width: 105px" :value="s.acuity || ''" @change="mutate((d) => (d.perception.senses[idx].acuity = ($event.target as HTMLSelectElement).value as any))">
+            <select class="input input-sm" style="width: 98px; flex: 0 0 auto" :value="s.acuity || ''" @change="mutate((d) => (d.perception.senses[idx].acuity = ($event.target as HTMLSelectElement).value as any))">
               <option value="">обычн.</option>
               <option value="precise">точное</option>
               <option value="imprecise">неточное</option>
               <option value="vague">смутное</option>
             </select>
-            <input type="number" class="input input-sm" style="width: 68px" placeholder="фт" :value="s.range ?? ''" @change="mutate((d) => (d.perception.senses[idx].range = ($event.target as HTMLInputElement).value ? Number(($event.target as HTMLInputElement).value) : null))" />
+            <input type="number" class="input input-sm" style="width: 62px; flex: 0 0 auto" placeholder="фт" :value="s.range ?? ''" @change="mutate((d) => (d.perception.senses[idx].range = ($event.target as HTMLInputElement).value ? Number(($event.target as HTMLInputElement).value) : null))" />
             <button type="button" class="btn btn-sm" @click="removeSense(idx)"><Icon name="x" :size="12" /></button>
           </div>
-          <button type="button" class="btn btn-sm" @click="addSense"><Icon name="plus" :size="13" /> Добавить чувство</button>
+          <p v-if="!npc.perception.senses.length" class="muted small" style="margin: 0">Обычное зрение.</p>
         </div>
 
         <div class="subcard stack-xs">
-          <b>Скорости</b>
-          <div class="row gap-xs">
-            <input type="number" class="input" style="width: 84px" step="5" min="0" :value="npc.speed.value" @change="mutate((d) => (d.speed.value = Math.max(0, Number(($event.target as HTMLInputElement).value) || 0)))" />
+          <div class="row gap-sm">
+            <b class="grow">Скорости</b>
+            <button type="button" class="btn btn-sm" @click="addOtherSpeed"><Icon name="plus" :size="13" /> Доп.</button>
+          </div>
+          <div class="row gap-sm">
+            <input type="number" class="input num-sm" step="5" min="0" :value="npc.speed.value" @change="mutate((d) => (d.speed.value = Math.max(0, Number(($event.target as HTMLInputElement).value) || 0)))" />
             <span class="muted small">фт</span>
             <input class="input grow" :value="npc.speed.details" placeholder="напр.: игнорирует трудную местность" @input="mutate((d) => (d.speed.details = ($event.target as HTMLInputElement).value))" />
           </div>
-          <div v-for="(sp, idx) in npc.speed.other" :key="idx" class="row gap-xs">
+          <div v-for="(sp, idx) in npc.speed.other" :key="idx" class="row gap-sm">
             <select class="input input-sm grow" :value="sp.type" @change="mutate((d) => (d.speed.other[idx].type = ($event.target as HTMLSelectElement).value as any))">
               <option v-for="opt in meta?.speedTypes || []" :key="opt.slug" :value="opt.slug">{{ opt.ru }}</option>
             </select>
-            <input type="number" class="input input-sm" style="width: 78px" step="5" :value="sp.value" @change="mutate((d) => (d.speed.other[idx].value = Number(($event.target as HTMLInputElement).value) || 0))" />
+            <input type="number" class="input input-sm" style="width: 68px; flex: 0 0 auto" step="5" :value="sp.value" @change="mutate((d) => (d.speed.other[idx].value = Number(($event.target as HTMLInputElement).value) || 0))" />
             <span class="muted small">фт</span>
             <button type="button" class="btn btn-sm" @click="removeOtherSpeed(idx)"><Icon name="x" :size="12" /></button>
           </div>
-          <button type="button" class="btn btn-sm" @click="addOtherSpeed"><Icon name="plus" :size="13" /> Доп. скорость (полёт/плавание…)</button>
         </div>
       </div>
 
@@ -1087,11 +1100,14 @@ function rateClass(r: ReturnType<typeof rateNumericStat>) {
           </template>
           <template v-else>Сначала привяжите или создайте сущность персонажа в мире.</template>
         </div>
+        <button v-if="linkedChar" type="button" class="btn btn-sm" @click="emit('pullCharacter')">
+          <Icon name="download" :size="13" /> Подтянуть из Вики
+        </button>
         <button v-if="linkedChar" type="button" class="btn btn-sm" @click="emit('syncCharacter', false)">
-          <Icon name="refresh-cw" :size="13" /> Синхр. имя и портрет
+          <Icon name="refresh-cw" :size="13" /> Имя и портрет → Вики
         </button>
         <button v-if="linkedChar" type="button" class="btn btn-sm btn-primary" @click="emit('syncCharacter', true)">
-          <Icon name="upload" :size="13" /> Обновить описание в карточке Вики
+          <Icon name="upload" :size="13" /> Обновить описание в Вики
         </button>
       </div>
     </div>
@@ -1100,22 +1116,30 @@ function rateClass(r: ReturnType<typeof rateNumericStat>) {
 
 <style scoped>
 .ed-shell { display: flex; flex-direction: column; gap: 10px; }
+.ed-shell :deep(.gap-xs) { gap: 6px; }
+.ed-shell :deep(.input),
+.ed-shell :deep(select.input) { padding: 5px 8px; font-size: 13px; }
 .ed-toolbar {
-  display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap;
-  padding: 10px 12px; border-radius: 10px;
+  display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap;
+  padding: 8px 10px; border-radius: 10px;
   background: var(--surface); border: 1px solid var(--border);
 }
+.tb-group { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; }
+.tb-right { margin-left: auto; }
+.tb-sep { width: 1px; height: 20px; background: var(--border); margin: 0 2px; }
+.tb-select { width: 142px !important; flex: 0 0 auto; }
+.num-sm { width: 62px !important; flex: 0 0 auto; text-align: center; font-weight: 700; }
 .link-bar {
   display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
-  padding: 8px 12px; border-radius: 9px;
+  padding: 7px 10px; border-radius: 9px;
   background: color-mix(in srgb, var(--accent) 10%, var(--surface));
   border: 1px solid color-mix(in srgb, var(--accent) 38%, var(--border));
 }
 .ed-tabs { display: flex; gap: 4px; flex-wrap: wrap; border-bottom: 1px solid var(--border); padding-bottom: 6px; }
 .ed-tab {
   display: inline-flex; align-items: center; gap: 5px;
-  padding: 6px 11px; border-radius: 7px; border: 1px solid transparent;
-  background: transparent; color: var(--muted); font-size: 13px; cursor: pointer;
+  padding: 5px 10px; border-radius: 7px; border: 1px solid transparent;
+  background: transparent; color: var(--text-muted); font-size: 12.5px; cursor: pointer;
 }
 .ed-tab:hover { background: var(--surface-2); color: var(--text); }
 .ed-tab.active {
@@ -1123,45 +1147,44 @@ function rateClass(r: ReturnType<typeof rateNumericStat>) {
   border-color: var(--accent); color: var(--accent); font-weight: 700;
 }
 .cnt { font-size: 11px; padding: 0 5px; border-radius: 99px; background: var(--surface-2); color: var(--text); }
-.ed-panel { padding: 12px 14px; border-radius: 10px; background: var(--surface); border: 1px solid var(--border); }
-.subcard { padding: 10px 12px; border-radius: 9px; background: var(--surface-2); border: 1px solid var(--border); }
-.field { display: flex; flex-direction: column; gap: 4px; }
-.lbl { font-size: 12px; font-weight: 600; color: var(--muted); }
-.grid-2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
-.grid-3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
-.attr-grid { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 8px; }
-.art-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
-.art-card { padding: 10px 12px; border-radius: 9px; background: var(--surface-2); border: 1px solid var(--border); display: flex; flex-direction: column; gap: 8px; }
-.art-head { display: flex; flex-direction: column; gap: 2px; }
-.art-body { display: flex; align-items: center; gap: 12px; }
+.ed-panel { padding: 11px 12px; border-radius: 10px; background: var(--surface); border: 1px solid var(--border); gap: 9px; }
+.subcard { padding: 8px 10px; border-radius: 8px; background: var(--surface-2); border: 1px solid var(--border); }
+.field { display: flex; flex-direction: column; gap: 3px; }
+.lbl { font-size: 11.5px; font-weight: 600; color: var(--text-muted); }
+.grid-2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.grid-3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+.attr-grid { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 6px; }
+.art-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.art-card { padding: 9px 10px; border-radius: 8px; background: var(--surface-2); border: 1px solid var(--border); display: flex; flex-direction: column; gap: 7px; }
+.art-head { display: flex; flex-direction: column; gap: 1px; }
+.art-body { display: flex; align-items: center; gap: 10px; }
 .art-preview { display: flex; align-items: center; justify-content: center; overflow: hidden; background: var(--surface); border: 1px solid var(--border); flex-shrink: 0; }
 .art-preview img { width: 100%; height: 100%; object-fit: cover; }
-.portrait-box { width: 74px; height: 92px; border-radius: 8px; }
-.token-box { width: 78px; height: 78px; border-radius: 50%; }
+.portrait-box { width: 68px; height: 84px; border-radius: 7px; }
+.token-box { width: 70px; height: 70px; border-radius: 50%; }
 .quick-tiers { display: flex; flex-wrap: wrap; gap: 4px; }
 .qt {
-  padding: 2px 7px; border-radius: 5px; font-size: 11.5px;
+  padding: 2px 6px; border-radius: 5px; font-size: 11px;
   border: 1px solid var(--border); background: var(--surface);
   color: var(--text); cursor: pointer;
 }
 .qt:hover { border-color: var(--accent); color: var(--accent); }
-.tier-pill { font-size: 11px; font-weight: 700; padding: 1px 6px; border-radius: 4px; }
+.tier-pill { font-size: 10.5px; font-weight: 700; padding: 1px 5px; border-radius: 4px; }
 .tone-extreme { background: rgba(196, 86, 224, 0.22); color: #d685f0; }
 .tone-high { background: rgba(56, 189, 126, 0.2); color: #47d18f; }
 .tone-moderate { background: rgba(96, 165, 250, 0.2); color: #74b4fc; }
 .tone-low { background: rgba(245, 158, 11, 0.2); color: #f5b942; }
-.tone-terrible, .tone-muted { background: rgba(148, 163, 184, 0.18); color: var(--muted); }
+.tone-terrible, .tone-muted { background: rgba(148, 163, 184, 0.18); color: var(--text-muted); }
 .tone-danger { background: rgba(239, 68, 68, 0.24); color: #f87171; }
 .skills-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
 .skill-row {
-  display: flex; align-items: center; gap: 6px; padding: 6px 8px; border-radius: 7px;
-  border: 1px solid var(--border); background: var(--surface-2); font-size: 13px;
+  display: flex; align-items: center; gap: 6px; padding: 5px 8px; border-radius: 7px;
+  border: 1px solid var(--border); background: var(--surface-2); font-size: 12.5px;
 }
 .skill-row.active { border-color: color-mix(in srgb, var(--accent) 55%, var(--border)); background: color-mix(in srgb, var(--accent) 8%, var(--surface-2)); }
 .aura-box { padding: 7px 9px; border-radius: 7px; background: color-mix(in srgb, var(--accent) 10%, var(--surface)); border: 1px dashed color-mix(in srgb, var(--accent) 45%, var(--border)); }
 .enricher-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }
-.empty-box { padding: 18px; text-align: center; border-radius: 8px; border: 1px dashed var(--border); }
-.input-sm { padding: 5px 8px; font-size: 12.5px; }
+.empty-box { padding: 16px; text-align: center; border-radius: 8px; border: 1px dashed var(--border); }
 .btn-danger-soft { color: #f87171; border-color: rgba(239, 68, 68, 0.35); }
 .btn-danger-soft:hover { background: rgba(239, 68, 68, 0.15); }
 .btn-agent {
@@ -1169,7 +1192,7 @@ function rateClass(r: ReturnType<typeof rateNumericStat>) {
   color: #fff; border-color: transparent; font-weight: 700;
 }
 .btn-agent:hover { filter: brightness(1.08); }
-.stack-xs { display: flex; flex-direction: column; gap: 6px; }
+.stack-xs { display: flex; flex-direction: column; gap: 5px; }
 @media (max-width: 820px) {
   .grid-2, .grid-3, .art-grid, .skills-grid { grid-template-columns: 1fr; }
   .attr-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }

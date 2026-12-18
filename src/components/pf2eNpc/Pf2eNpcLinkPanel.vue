@@ -4,7 +4,7 @@ import { ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { useSession } from '@/stores/session'
 import { isServiceAdmin } from '@/data/admin'
-import { createPf2eNpcWithCharacter, findPf2eNpcByEntityId } from '@/data/pf2eNpcs'
+import { findPf2eNpcByEntityId, openOrCreateNpcForCharacter } from '@/data/pf2eNpcs'
 import type { Entity } from '@/model/types'
 import type { Pf2eNpc } from '@/model/pf2eNpc'
 import Icon from '@/components/common/Icon.vue'
@@ -42,17 +42,7 @@ async function createLinkedNpc() {
   if (!uid || !isServiceAdmin(uid)) return
   creating.value = true
   try {
-    const created = await createPf2eNpcWithCharacter({
-      wid: props.wid,
-      uid,
-      name: props.entity.name,
-      level: 1,
-      existingEntityId: props.entity.id,
-      initialPatch: {
-        blurb: typeof props.entity.fields?.title === 'string' ? props.entity.fields.title : '',
-        portraitImageId: props.entity.imageId ?? null,
-      },
-    })
+    const { npc: created } = await openOrCreateNpcForCharacter(props.wid, uid, props.entity)
     npc.value = created
     void router.push({ name: 'toolPf2eNpc', params: { wid: props.wid, npcId: created.id } })
   } catch (e: any) {
@@ -65,7 +55,7 @@ async function createLinkedNpc() {
 
 <template>
   <section v-if="isServiceAdmin(session.user?.uid)" class="card card-pad stack-xs no-print">
-    <div class="row gap-xs">
+    <div class="row gap-sm">
       <Icon name="swords" :size="15" />
       <b class="grow small">Чарник PF2e NPC</b>
       <span class="badge" style="font-size: 10.5px"><Icon name="lock" :size="10" /> Админ</span>

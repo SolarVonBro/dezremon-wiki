@@ -339,7 +339,7 @@ const providerLabel = computed(() =>
 
           <!-- Live tool-calling progress log -->
           <div v-if="steps.length" class="steps-box">
-            <div class="small" style="font-weight: 700; margin-bottom: 6px; color: var(--muted)">Ход работы агента ({{ steps.length }})</div>
+            <div class="small" style="font-weight: 700; margin-bottom: 6px; color: var(--text-muted)">Ход работы агента ({{ steps.length }})</div>
             <div class="steps-list">
               <div v-for="s in steps" :key="s.id" class="step-row" :class="'step-' + s.kind">
                 <Icon
@@ -559,9 +559,10 @@ const providerLabel = computed(() =>
   box-shadow: 0 24px 64px rgba(0, 0, 0, 0.6);
   display: flex; flex-direction: column; overflow: hidden;
 }
+.ag-modal :deep(.gap-xs) { gap: 6px; }
 .ag-head {
   display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap;
-  padding: 11px 15px; border-bottom: 1px solid var(--border);
+  padding: 10px 14px; border-bottom: 1px solid var(--border);
   background: var(--surface-2);
 }
 .ag-logo {
@@ -585,7 +586,7 @@ const providerLabel = computed(() =>
 .seg { display: inline-flex; border: 1px solid var(--border); border-radius: 8px; overflow: hidden; background: var(--surface-2); }
 .seg-btn {
   display: inline-flex; align-items: center; gap: 5px;
-  padding: 6px 11px; border: none; background: transparent; color: var(--muted);
+  padding: 6px 11px; border: none; background: transparent; color: var(--text-muted);
   font-size: 12.5px; cursor: pointer;
 }
 .seg-btn.active { background: var(--accent); color: var(--accent-fg); font-weight: 700; }
@@ -628,7 +629,7 @@ const providerLabel = computed(() =>
 .test-box.ok { background: rgba(44, 169, 106, 0.14); border: 1px solid rgba(44, 169, 106, 0.45); color: #4ade80; }
 .test-box.fail { background: rgba(239, 68, 68, 0.12); border: 1px solid rgba(239, 68, 68, 0.45); color: #fca5a5; }
 .field { display: flex; flex-direction: column; gap: 4px; }
-.lbl { font-size: 12px; font-weight: 600; color: var(--muted); }
+.lbl { font-size: 12px; font-weight: 600; color: var(--text-muted); }
 .grid-2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
 .grid-3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
 .stack-xs { display: flex; flex-direction: column; gap: 6px; }
