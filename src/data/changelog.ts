@@ -9,7 +9,7 @@ export interface ReleaseNote {
   date: string
   kind: ReleaseKind
   title: string
-  /** Concise highlights (used in compact views and when generating short news drafts). */
+  /** Ultra-brief highlights: 1–3 telegraphic phrases (~3–8 words, ≤ 70 chars each; no technical details or parentheticals). */
   short: string[]
   /** Detailed description of changes (used in changelog expansion and long news drafts). */
   long: string[]
