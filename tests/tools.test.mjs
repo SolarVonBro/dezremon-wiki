@@ -39,6 +39,15 @@ const {
   cleanBotToken, extractTelegramTopicsFromUpdates, formatNewsForTelegram, htmlToTelegramHtml,
   isDistinctNewsSummary, parseTelegramTopicLink, splitTelegramText, validateTelegramConfig,
 } = await import('../src/data/telegram.ts')
+const { buildFoundryConnectionKey } = await import('../src/data/foundryToken.ts')
+const {
+  EXCLUDED_ENTITY_TYPES, isEntityTypeAllowed, parseConnectionKey, parseWorldId, resolveEnabledTypes,
+} = await import('../foundry-module/dezremon-wiki-sync/scripts/constants.mjs')
+const { decodeFsFields } = await import('../foundry-module/dezremon-wiki-sync/scripts/firebase-rest.mjs')
+const { cleanInlineStyle, cleanWikiHtmlForFoundry, stripSecretBlocks } = await import('../foundry-module/dezremon-wiki-sync/scripts/html-cleaner.mjs')
+const {
+  buildEntityTree, buildPlayerSafeDataset, buildSingleEntitySharePayload, filterEntities, renderChatCardHtml, renderEntityHtml,
+} = await import('../foundry-module/dezremon-wiki-sync/scripts/renderer.mjs')
 
 let passed = 0
 let failed = 0
@@ -840,6 +849,127 @@ test('firestore.indexes.json JSON integrity and new service/room index exemption
   for (const req of ['playlists.items', 'tracks.queue', 'users.avatar', 'users.avatarSource', 'profiles.photoURL', 'serviceNews.html', 'serviceImages.thumb', 'serviceImageChunks.data', 'serviceSecrets.botToken', 'pf2eCharacters.portraitSource', 'statSets.data']) {
     assert.ok(exemptPairs.has(req), `Missing index exemption in firestore.indexes.json: ${req}`)
   }
+})
+
+console.log('\n8. Foundry VTT Module (Filtering, HTML Cleaning, Search, Secrets & Packaging)')
+
+test('Strictly excludes attribute_template, calendar, tag, dice_roll and respects world disabled/custom types', () => {
+  for (const forbidden of ['attribute_template', 'calendar', 'tag', 'dice_roll']) {
+    assert.ok(EXCLUDED_ENTITY_TYPES.has(forbidden))
+    assert.equal(isEntityTypeAllowed(forbidden, []), false)
+  }
+  assert.equal(isEntityTypeAllowed('character', []), true)
+  assert.equal(isEntityTypeAllowed('character', ['character']), false)
+
+  const enabled = resolveEnabledTypes({
+    disabledTypes: ['conversation', 'map'],
+    customTypes: [{ key: 'c_deity', label: 'Божество', plural: 'Божества', icon: 'sun' }],
+  })
+  const keys = new Set(enabled.map((t) => t.key))
+  assert.ok(keys.has('character') && keys.has('location') && keys.has('c_deity'))
+  assert.ok(!keys.has('conversation') && !keys.has('map'))
+  for (const forbidden of ['attribute_template', 'calendar', 'tag', 'dice_roll']) {
+    assert.ok(!keys.has(forbidden))
+  }
+
+  // Connection key round-trip with Cyrillic world name & URL world ID parser
+  const key = buildFoundryConnectionKey({ wid: 'World_123', wname: 'Дезремон', rt: 'RT_secret_token', site: 'https://solarvonbro.github.io/dezremon-wiki/' })
+  const parsed = parseConnectionKey(key)
+  assert.deepEqual(parsed, {
+    worldId: 'World_123',
+    worldName: 'Дезремон',
+    refreshToken: 'RT_secret_token',
+    siteUrl: 'https://solarvonbro.github.io/dezremon-wiki/',
+  })
+  assert.equal(parseWorldId('https://solarvonbro.github.io/dezremon-wiki/#/w/AbCd1234/entities'), 'AbCd1234')
+  assert.equal(parseWorldId('AbCd1234'), 'AbCd1234')
+})
+
+test('Firestore REST decoder, HTML color/image sanitizer, and strict GM secret stripping', () => {
+  const decoded = decodeFsFields({
+    name: { stringValue: 'Вальдемар' },
+    count: { integerValue: '42' },
+    ok: { booleanValue: true },
+    tags: { arrayValue: { values: [{ stringValue: 't1' }] } },
+    nested: { mapValue: { fields: { isDead: { booleanValue: false } } } },
+  })
+  assert.deepEqual(decoded, { name: 'Вальдемар', count: 42, ok: true, tags: ['t1'], nested: { isDead: false } })
+
+  // Rogue inline colors/fonts stripped, safe alignment & clamped wiki-img width preserved
+  assert.equal(cleanInlineStyle('color: #fff; background-color: black; font-family: Comic Sans; text-align: center'), 'text-align:center')
+  assert.equal(cleanInlineStyle('width: 150%; color: red', { isWikiImg: true }), 'width:100%')
+  assert.equal(cleanInlineStyle('width: 5%; background: yellow', { isWikiImg: true }), 'width:20%')
+
+  const dirty = '<p style="color: white; background-color: #000">Текст <a data-entity-id="e2">Ария</a></p><div data-secret><p>Тайна ГМа</p></div><img data-image-id="img1" width="1200" height="900" onclick="alert(1)"><script>evil()</script>'
+  const forPlayers = cleanWikiHtmlForFoundry(dirty, {
+    includeSecrets: false,
+    stripInlineColors: true,
+    resolveEntity: (id) => (id === 'e2' ? { id: 'e2', name: 'Ария', type: 'character' } : null),
+    resolveImageSrc: (id) => (id === 'img1' ? 'dezremon-wiki-sync/w1/images/img1.webp' : null),
+  })
+  assert.ok(!forPlayers.includes('Тайна ГМа'))
+  assert.ok(!forPlayers.includes('color:'))
+  assert.ok(!forPlayers.includes('background-color'))
+  assert.ok(!forPlayers.includes('<script'))
+  assert.ok(!forPlayers.includes('onclick'))
+  assert.ok(!forPlayers.includes('width="1200"'))
+  assert.ok(forPlayers.includes('data-dw-entity="e2"'))
+  assert.ok(forPlayers.includes('dezremon-wiki-sync/w1/images/img1.webp'))
+  assert.ok(stripSecretBlocks('<p>А</p><div data-secret><div>вложенный</div>секрет</div><p>Б</p>').includes('<p>Б</p>'))
+  assert.ok(!stripSecretBlocks('<p>А</p><div data-secret><div>вложенный</div>секрет</div><p>Б</p>').includes('секрет'))
+})
+
+test('Player-safe dataset, instant search with tags, hierarchy tree, chat card, and packaged module manifest', () => {
+  const sample = {
+    world: { id: 'w1', name: 'Дезремон', disabledTypes: [], customTypes: [] },
+    siteUrl: 'https://solarvonbro.github.io/dezremon-wiki/',
+    syncedAt: 1700000000000,
+    tagsById: {
+      t1: { id: 't1', name: 'Столица', colour: '#c9a227', visibility: 'members' },
+      t2: { id: 't2', name: 'СекретКульта', colour: '#900', visibility: 'master' },
+    },
+    entities: [
+      { id: 'l1', type: 'location', name: 'Королевство', kind: 'Регион', parentId: null, tagIds: [], aliases: [], fields: {}, attributes: [], links: [], excerpt: '', mentions: [], visibility: 'members' },
+      { id: 'l2', type: 'location', name: 'Эльдарён', kind: 'Город', parentId: 'l1', tagIds: ['t1'], aliases: ['Белый Град'], fields: {}, attributes: [], links: [], excerpt: 'Древний порт', mentions: [], visibility: 'public' },
+      { id: 'c1', type: 'character', name: 'Тёмный Маг', kind: 'НПС', parentId: null, tagIds: ['t1', 't2'], aliases: [], fields: {}, attributes: [], links: [], excerpt: '', mentions: [], visibility: 'master' },
+    ],
+    bodiesById: { l1: '<p>Описание королевства</p>', l2: '<p>Портовый город</p><div data-secret>Скрытый проход</div>', c1: '<p>Злодей</p>' },
+    secretsById: { l2: { html: '<p>Портовый город</p><div data-secret>Скрытый проход</div>', attributes: [{ id: 'a1', name: 'Код', value: '777', kind: 'text' }], gmNotes: 'Ловушка у ворот' } },
+    rows: { posts: [], relations: [], orgMembers: [], inventory: [], entityAbilities: [], questElements: [], timelineEras: [], timelineElements: [], mapLayers: [], mapMarkers: [], messages: [] },
+    imageMetas: {},
+    imagePaths: {},
+  }
+
+  // Player-safe snapshot strips master-only entity c1, secret blocks, gmNotes, private attributes, and master-only tags
+  const pub = buildPlayerSafeDataset(sample)
+  assert.equal(pub.entities.length, 2)
+  assert.ok(!pub.entities.some((e) => e.id === 'c1'))
+  assert.ok(!pub.bodiesById.l2.includes('Скрытый проход'))
+  assert.deepEqual(pub.secretsById, {})
+  assert.ok(pub.tagsById.t1 && !pub.tagsById.t2)
+
+  // GM view includes secrets; player share payload strictly strips secrets even for master-only entity
+  const gmHtml = renderEntityHtml(sample, 'l2', { includeSecrets: true })
+  assert.ok(gmHtml.includes('Ловушка у ворот') && gmHtml.includes('Скрытый проход'))
+  const share = buildSingleEntitySharePayload(sample, 'l2')
+  assert.ok(share && !share.html.includes('Ловушка у ворот') && !share.html.includes('Скрытый проход'))
+  const chatHtml = renderChatCardHtml(sample, 'l2')
+  assert.ok(chatHtml.includes('data-dw-open-entity="l2"') && chatHtml.includes('#Столица'))
+
+  // Search (ё == е, aliases, tags) & hierarchy tree
+  assert.equal(filterEntities(sample, { query: 'эльдарен' })[0]?.id, 'l2')
+  assert.equal(filterEntities(sample, { query: 'Белый Град' })[0]?.id, 'l2')
+  assert.equal(filterEntities(sample, { tagIds: ['t1'], visibilityFilter: 'players' }).length, 1)
+  const tree = buildEntityTree(sample.entities)
+  const kingdom = tree.find((n) => n.entity.id === 'l1')
+  assert.equal(kingdom?.children.length, 1)
+  assert.equal(kingdom?.children[0]?.entity.id, 'l2')
+
+  // Verify packaged public/foundry manifest & zip exist
+  const manifest = JSON.parse(fs.readFileSync(path.join(process.cwd(), 'public/foundry/module.json'), 'utf8'))
+  assert.equal(manifest.id, 'dezremon-wiki-sync')
+  assert.equal(manifest.socket, true)
+  assert.ok(fs.statSync(path.join(process.cwd(), 'public/foundry/dezremon-wiki-sync.zip')).size > 5000)
 })
 
 console.log(`\n${passed} passed, ${failed} failed`)

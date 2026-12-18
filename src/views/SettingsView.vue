@@ -17,6 +17,7 @@ import { toast } from '@/components/common/toast'
 import type { CustomType, Invite, Role, Visibility } from '@/model/types'
 
 const BackupPanel = defineAsyncComponent(() => import('@/components/modules/BackupPanel.vue'))
+const FoundryPanel = defineAsyncComponent(() => import('@/components/modules/FoundryPanel.vue'))
 const MembersAdmin = defineAsyncComponent(() => import('@/components/admin/MembersAdmin.vue'))
 const WorldThemePicker = defineAsyncComponent(() => import('@/components/admin/WorldThemePicker.vue'))
 const route = useRoute()
@@ -26,7 +27,7 @@ const gallery = useGallery()
 const tab = computed(() => (route.params.tab as string) || 'general')
 const TABS = [
   { k: 'general', label: 'Общие', icon: 'settings' }, { k: 'members', label: 'Участники и права', icon: 'users' }, { k: 'modules', label: 'Разделы', icon: 'layout-grid' },
-  { k: 'backup', label: 'Бэкап и импорт', icon: 'archive' }, { k: 'trash', label: 'Корзина', icon: 'trash2' },
+  { k: 'foundry', label: 'Foundry VTT', icon: 'package' }, { k: 'backup', label: 'Бэкап и импорт', icon: 'archive' }, { k: 'trash', label: 'Корзина', icon: 'trash2' },
 ]
 
 // general
@@ -302,6 +303,8 @@ async function publishAll(to: 'public' | 'members') {
         </div>
       </section>
     </div>
+
+    <FoundryPanel v-else-if="tab === 'foundry'" />
 
     <BackupPanel v-else-if="tab === 'backup'" />
 

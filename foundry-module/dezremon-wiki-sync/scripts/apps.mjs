@@ -1,0 +1,1092 @@
+// Foundry VTT v12 Applications:
+//  1. DezremonWikiBrowser  — main 2-pane Wiki browser with instant search, tags, hierarchy tree & GM sharing
+//  2. DezremonEntityWindow — standalone popout card (also opened on players' screens via socket!)
+//  3. DezremonConfigDialog — GM connection & display settings dialog
+
+import {
+  FIREBASE_CONFIG,
+  MODULE_ID,
+  SOCKET_NAME,
+  getTypeDef,
+  parseConnectionKey,
+  parseWorldId,
+  resolveEnabledTypes,
+} from './constants.mjs'
+import { exchangeRefreshToken, signInWithEmailPassword } from './firebase-rest.mjs'
+import { escapeHtml } from './html-cleaner.mjs'
+import { exportEntityToJournal, exportWorldToJournals } from './journal-export.mjs'
+import {
+  buildEntityTree,
+  buildSingleEntitySharePayload,
+  filterEntities,
+  getActiveTags,
+  isPlayerVisibleRow,
+  renderChatCardHtml,
+  renderEntityHtml,
+} from './renderer.mjs'
+import {
+  clearLocalCache,
+  ensureEntityImagesPublic,
+  getActiveDataset,
+  getGmCredentials,
+  getLocalImageUrl,
+  getRevealedIds,
+  getSyncMeta,
+  loadDataset,
+  syncWorldFromWiki,
+  toggleEntityRevealed,
+} from './storage.mjs'
+
+let browserInstance = null
+const popoutWindows = new Map() // entityId -> DezremonEntityWindow
+
+function formatSyncTime(ts) {
+  if (!ts) return 'не синхронизировано'
+  try {
+    return new Date(ts).toLocaleString('ru-RU', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })
+  } catch {
+    return ''
+  }
+}
+
+/** Hydrates any master-only `<img data-dw-pending-img="id">` elements from GM's IndexedDB. */
+async function hydratePendingImages(container, worldId) {
+  if (!container || !worldId) return
+  const imgs = container.querySelectorAll('img[data-dw-pending-img]')
+  for (const img of imgs) {
+    const imgId = img.getAttribute('data-dw-pending-img')
+    if (!imgId) continue
+    const url = await getLocalImageUrl(worldId, imgId)
+    if (url) {
+      img.setAttribute('src', url)
+      img.setAttribute('data-dw-zoom', url)
+      img.removeAttribute('data-dw-pending-img')
+    } else {
+      img.classList.add('dw-img-missing')
+    }
+  }
+}
+
+/** Opens Foundry's native ImagePopout (with optional share-to-players button for GM). */
+export function openImageLightbox(src, title = '', { shareable = true } = {}) {
+  if (!src) return
+  const pop = new ImagePopout(src, { title, shareable })
+  pop.render(true)
+  return pop
+}
+
+/** Broadcasts a player-safe entity card to all or selected players via Foundry socket. */
+export async function shareEntityToPlayers(entityId, targetUserIds = null) {
+  if (!game.user?.isGM) return
+  const dataset = await loadDataset()
+  if (!dataset) {
+    ui.notifications.warn('Сначала синхронизируйте мир с Вики.')
+    return
+  }
+  const e = dataset.entities.find((x) => x.id === entityId)
+  if (!e) return
+
+  // Upload any GM-only images used in the readable body so players don't see broken images
+  await ensureEntityImagesPublic(dataset, entityId)
+  const stripInlineColors = game.settings.get(MODULE_ID, 'stripInlineColors') !== false
+  const payload = buildSingleEntitySharePayload(dataset, entityId, { stripInlineColors })
+  if (!payload) return
+
+  game.socket.emit(SOCKET_NAME, {
+    action: 'showEntity',
+    payload,
+    targetUserIds: Array.isArray(targetUserIds) && targetUserIds.length ? targetUserIds : null,
+  })
+
+  const who = Array.isArray(targetUserIds) && targetUserIds.length
+    ? `выбранным игрокам (${targetUserIds.length})`
+    : 'всем игрокам'
+  ui.notifications.info(`Карточка «${e.name}» показана ${who} (секреты мастера скрыты).`)
+}
+
+/** Prompts the GM to choose specific players to show an entity card to. */
+export function openSelectPlayersDialog(entityId, entityName) {
+  const players = game.users.filter((u) => !u.isGM)
+  if (!players.length) {
+    ui.notifications.warn('В этом мире Foundry нет игроков.')
+    return
+  }
+  const listHtml = players.map((u) => `
+    <label class="dw-player-opt">
+      <input type="checkbox" name="uid" value="${escapeHtml(u.id)}" ${u.active ? 'checked' : ''} />
+      <span>${escapeHtml(u.name)}</span>
+      <span class="dw-player-status ${u.active ? 'online' : ''}">${u.active ? 'онлайн' : 'офлайн'}</span>
+    </label>
+  `).join('')
+
+  new Dialog({
+    title: `Показать игрокам: ${entityName}`,
+    content: `<div class="dw-dialog-body">
+      <p>Выберите игроков, которым открыть карточку <b>${escapeHtml(entityName)}</b> (секреты мастера и приватные атрибуты всегда скрываются):</p>
+      <div class="dw-player-list">${listHtml}</div>
+    </div>`,
+    buttons: {
+      send: {
+        icon: '<i class="fas fa-eye"></i>',
+        label: 'Показать',
+        callback: (html) => {
+          const ids = [...html[0].querySelectorAll('input[name="uid"]:checked')].map((el) => el.value)
+          if (!ids.length) { ui.notifications.warn('Выберите хотя бы одного игрока.'); return }
+          void shareEntityToPlayers(entityId, ids)
+        },
+      },
+      cancel: { icon: '<i class="fas fa-times"></i>', label: 'Отмена' },
+    },
+    default: 'send',
+  }).render(true)
+}
+
+/** Posts a compact player-safe entity card to Foundry Chat. */
+export async function postEntityToChat(entityId, { whisper = false } = {}) {
+  const dataset = await loadDataset()
+  if (!dataset) return
+  if (game.user?.isGM) await ensureEntityImagesPublic(dataset, entityId)
+  const content = renderChatCardHtml(dataset, entityId)
+  if (!content) return
+  const stripInlineColors = game.settings.get(MODULE_ID, 'stripInlineColors') !== false
+  const sharedPayload = buildSingleEntitySharePayload(dataset, entityId, { stripInlineColors })
+  const msgData = {
+    content,
+    speaker: ChatMessage.getSpeaker({ alias: dataset.world?.name || 'Вики сеттинга' }),
+    flags: sharedPayload ? { [MODULE_ID]: { sharedPayload } } : {},
+  }
+  if (whisper) {
+    msgData.whisper = ChatMessage.getWhisperRecipients('GM').map((u) => u.id)
+  }
+  await ChatMessage.create(msgData)
+  ui.notifications.info(whisper ? 'Карточка отправлена шёпотом Мастеру.' : 'Карточка отправлена в чат.')
+}
+
+// =====================================================================================
+// 1. Standalone Entity Card Window (Popout & Player Shared View)
+// =====================================================================================
+
+export class DezremonEntityWindow extends Application {
+  constructor({ entityId, sharedPayload = null, forcePlayerView = false } = {}) {
+    const rid = globalThis.foundry?.utils?.randomID?.() || Math.random().toString(36).slice(2, 10)
+    super({ id: `dw-entity-${entityId || rid}` })
+    this.entityId = entityId
+    this.sharedPayload = sharedPayload
+    this.forcePlayerView = forcePlayerView
+  }
+
+  static get defaultOptions() {
+    return foundry.utils.mergeObject(super.defaultOptions, {
+      classes: ['dw-app', 'dw-entity-win'],
+      width: 720,
+      height: 640,
+      resizable: true,
+      minimizable: true,
+      popOut: true,
+    })
+  }
+
+  get title() {
+    if (this.sharedPayload?.name) return `${this.sharedPayload.name} — ${this.sharedPayload.worldName || 'Вики'}`
+    const ds = getActiveDataset()
+    const e = ds?.entities?.find((x) => x.id === this.entityId)
+    return e ? `${e.name} — ${ds.world?.name || 'Вики'}` : 'Карточка сущности'
+  }
+
+  async _renderInner() {
+    const isGM = Boolean(game.user?.isGM) && !this.forcePlayerView && !this.sharedPayload
+    let bodyHtml = ''
+    let entityName = this.sharedPayload?.name || ''
+    let worldId = this.sharedPayload?.worldId || ''
+    let hasImage = Boolean(this.sharedPayload?.imagePath)
+    let imageSrc = this.sharedPayload?.imagePath || ''
+    let siteHref = ''
+
+    if (this.sharedPayload) {
+      bodyHtml = this.sharedPayload.html
+    } else {
+      const ds = await loadDataset()
+      const e = ds?.entities?.find((x) => x.id === this.entityId)
+      if (!ds || !e) {
+        bodyHtml = '<div class="dw-empty">Сущность недоступна или скрыта мастером.</div>'
+      } else {
+        entityName = e.name
+        worldId = ds.world?.id || ''
+        const stripInlineColors = game.settings.get(MODULE_ID, 'stripInlineColors') !== false
+        bodyHtml = renderEntityHtml(ds, e.id, {
+          includeSecrets: isGM,
+          stripInlineColors,
+        })
+        imageSrc = e.imageId ? (ds.imagePaths?.[e.imageId] || '') : ''
+        hasImage = Boolean(e.imageId)
+        siteHref = `${(ds.siteUrl || FIREBASE_CONFIG.defaultSiteUrl).replace(/\/?$/, '/')}#/w/${ds.world.id}/e/${e.id}`
+      }
+    }
+
+    const actions = isGM
+      ? `<div class="dw-popout-bar">
+          <button type="button" class="dw-btn dw-btn-primary" data-act="share-all"><i class="fas fa-eye"></i> Показать всем игрокам</button>
+          <button type="button" class="dw-btn" data-act="share-pick"><i class="fas fa-user-check"></i> Выбрать игроков…</button>
+          <button type="button" class="dw-btn" data-act="chat"><i class="fas fa-comment"></i> В чат</button>
+          ${hasImage ? '<button type="button" class="dw-btn" data-act="image"><i class="fas fa-image"></i> Картинка</button>' : ''}
+          ${siteHref ? `<a class="dw-btn" href="${escapeHtml(siteHref)}" target="_blank" rel="noopener"><i class="fas fa-external-link-alt"></i> На сайте</a>` : ''}
+        </div>`
+      : ''
+
+    const wrapper = $(`<div class="dw-popout-root">${actions}<div class="dw-popout-scroll">${bodyHtml}</div></div>`)
+    this._meta = { entityName, worldId, imageSrc }
+    return wrapper
+  }
+
+  activateListeners(html) {
+    super.activateListeners(html)
+    const root = html[0]
+    if (!root) return
+
+    void hydratePendingImages(root, this._meta?.worldId)
+
+    root.querySelector('[data-act="share-all"]')?.addEventListener('click', () => void shareEntityToPlayers(this.entityId))
+    root.querySelector('[data-act="share-pick"]')?.addEventListener('click', () => openSelectPlayersDialog(this.entityId, this._meta?.entityName || ''))
+    root.querySelector('[data-act="chat"]')?.addEventListener('click', () => void postEntityToChat(this.entityId))
+    root.querySelector('[data-act="image"]')?.addEventListener('click', async () => {
+      const ds = await loadDataset()
+      const e = ds?.entities?.find((x) => x.id === this.entityId)
+      if (!e?.imageId) return
+      const src = ds.imagePaths?.[e.imageId] || await getLocalImageUrl(ds.world.id, e.imageId)
+      if (src) openImageLightbox(src, e.name, { shareable: Boolean(ds.imagePaths?.[e.imageId]) })
+    })
+
+    // Cross-links inside card
+    root.addEventListener('click', (ev) => {
+      const link = ev.target.closest('[data-dw-entity]')
+      if (link) {
+        ev.preventDefault()
+        const targetId = link.getAttribute('data-dw-entity')
+        if (targetId) void openEntityWindow(targetId)
+        return
+      }
+      const img = ev.target.closest('img[data-dw-zoom]')
+      if (img) {
+        ev.preventDefault()
+        openImageLightbox(img.getAttribute('data-dw-zoom'), img.getAttribute('alt') || this._meta?.entityName || '')
+      }
+    })
+  }
+
+  async close(options) {
+    popoutWindows.delete(this.entityId)
+    return super.close(options)
+  }
+}
+
+export async function openEntityWindow(entityId, { sharedPayload = null, forcePlayerView = false } = {}) {
+  if (!sharedPayload) {
+    const ds = await loadDataset()
+    const found = ds?.entities?.find((x) => x.id === entityId)
+    if (!found) {
+      ui.notifications.warn('Эта карточка скрыта мастером или ещё не синхронизирована.')
+      return null
+    }
+  }
+  const existing = popoutWindows.get(entityId)
+  if (existing && existing.rendered) {
+    existing.sharedPayload = sharedPayload ?? existing.sharedPayload
+    existing.render(true, { focus: true })
+    return existing
+  }
+  const win = new DezremonEntityWindow({ entityId, sharedPayload, forcePlayerView })
+  popoutWindows.set(entityId, win)
+  win.render(true)
+  return win
+}
+
+// =====================================================================================
+// 2. Main Wiki Browser Window (2-Pane: Search + Tags + Hierarchy + Entity Reader)
+// =====================================================================================
+
+export class DezremonWikiBrowser extends Application {
+  constructor() {
+    super({ id: 'dezremon-wiki-browser' })
+    this.query = ''
+    this.activeType = 'all'
+    this.selectedTags = new Set()
+    this.visibilityFilter = 'all' // 'all' | 'players' | 'master'
+    this.viewMode = 'tree' // 'tree' | 'flat'
+    this.playerPreview = false
+    this.collapsedNodes = new Set()
+    this.selectedEntityId = null
+    this.history = []
+    this.historyIdx = -1
+    this.syncBusy = false
+    this.syncText = ''
+    this.syncPct = 0
+  }
+
+  static get defaultOptions() {
+    return foundry.utils.mergeObject(super.defaultOptions, {
+      classes: ['dw-app', 'dw-browser-win'],
+      title: 'Вики сеттинга',
+      width: 1080,
+      height: 740,
+      resizable: true,
+      minimizable: true,
+      popOut: true,
+    })
+  }
+
+  get title() {
+    const ds = getActiveDataset()
+    return ds?.world?.name ? `Вики — ${ds.world.name}` : 'Вики сеттинга'
+  }
+
+  async _renderInner() {
+    const ds = await loadDataset()
+    const isGM = Boolean(game.user?.isGM)
+    const meta = getSyncMeta()
+
+    if (!ds) {
+      return $(`<div class="dw-browser-root dw-empty-state">
+        <div class="dw-empty-box">
+          <i class="fas fa-book-atlas dw-empty-ico"></i>
+          <h2>Мир ещё не подключён</h2>
+          ${isGM
+            ? `<p>Подключите нужный мир из сервиса «Вики сеттинга» — модуль загрузит все включённые сущности (кроме шаблонов атрибутов, календарей, тегов и бросков кубов) с быстрым поиском и показом карточек игрокам.</p>
+               <button type="button" class="dw-btn dw-btn-primary dw-btn-lg" data-act="open-config"><i class="fas fa-plug"></i> Подключить мир</button>`
+            : '<p>Мастер ещё не синхронизировал Вики для этого мира Foundry.</p>'}
+        </div>
+      </div>`)
+    }
+
+    const html = `
+      <div class="dw-browser-root">
+        <header class="dw-topbar">
+          <div class="dw-brand">
+            <i class="fas fa-book-open"></i>
+            <span class="dw-world-name">${escapeHtml(ds.world?.name || 'Вики')}</span>
+            <span class="dw-sync-badge" title="Последняя синхронизация">${escapeHtml(formatSyncTime(meta.syncedAt || ds.syncedAt))}</span>
+          </div>
+
+          <div class="dw-search-box">
+            <i class="fas fa-search"></i>
+            <input type="search" class="dw-search-input" value="${escapeHtml(this.query)}" placeholder="Поиск по имени, псевдонимам, тегам, тексту… (/)" autocomplete="off" />
+            <button type="button" class="dw-search-clear" title="Очистить поиск" style="${this.query ? '' : 'display:none'}"><i class="fas fa-times"></i></button>
+          </div>
+
+          <div class="dw-top-actions">
+            ${isGM ? `
+              <button type="button" class="dw-btn ${this.playerPreview ? 'dw-btn-accent' : ''}" data-act="toggle-preview" title="Посмотреть глазами игрока (скрыть секреты)">
+                <i class="fas ${this.playerPreview ? 'fa-eye-slash' : 'fa-eye'}"></i> ${this.playerPreview ? 'Глазами игрока' : 'Режим ГМ'}
+              </button>
+              <button type="button" class="dw-btn dw-btn-primary" data-act="sync" ${this.syncBusy ? 'disabled' : ''} title="Обновить данные из Вики">
+                <i class="fas fa-sync-alt ${this.syncBusy ? 'fa-spin' : ''}"></i> Синхронизировать
+              </button>
+              <button type="button" class="dw-btn" data-act="export-journals" ${this.syncBusy ? 'disabled' : ''} title="Экспортировать все сущности в папки Журналов Foundry">
+                <i class="fas fa-folder-plus"></i>
+              </button>
+              <button type="button" class="dw-btn" data-act="open-config" title="Настройки подключения к Вики">
+                <i class="fas fa-cog"></i>
+              </button>
+            ` : `
+              <button type="button" class="dw-btn" data-act="reload" title="Обновить данные">
+                <i class="fas fa-sync-alt"></i> Обновить
+              </button>
+            `}
+          </div>
+        </header>
+
+        <div class="dw-progress-bar" style="${this.syncBusy ? '' : 'display:none'}">
+          <div class="dw-progress-fill" style="width:${this.syncPct}%"></div>
+          <span class="dw-progress-text">${escapeHtml(this.syncText)}</span>
+        </div>
+
+        <div class="dw-filters-bar">
+          <div class="dw-type-tabs" data-slot="types"></div>
+          ${isGM && !this.playerPreview ? `
+            <div class="dw-vis-seg" data-slot="vis">
+              <button type="button" class="${this.visibilityFilter === 'all' ? 'on' : ''}" data-vis="all">Все</button>
+              <button type="button" class="${this.visibilityFilter === 'players' ? 'on' : ''}" data-vis="players">Игрокам</button>
+              <button type="button" class="${this.visibilityFilter === 'master' ? 'on' : ''}" data-vis="master">Мастеру</button>
+            </div>
+          ` : ''}
+        </div>
+
+        <div class="dw-tags-bar" data-slot="tags"></div>
+
+        <div class="dw-main-split">
+          <aside class="dw-sidebar">
+            <div class="dw-side-head">
+              <span class="dw-side-count" data-slot="count">0</span>
+              <div class="dw-side-tools">
+                <button type="button" class="dw-mini-btn ${this.viewMode === 'tree' ? 'on' : ''}" data-mode="tree" title="Дерево иерархии"><i class="fas fa-sitemap"></i></button>
+                <button type="button" class="dw-mini-btn ${this.viewMode === 'flat' ? 'on' : ''}" data-mode="flat" title="Плоский список"><i class="fas fa-list"></i></button>
+              </div>
+            </div>
+            <div class="dw-side-list" data-slot="list"></div>
+          </aside>
+
+          <main class="dw-reader">
+            <div class="dw-reader-bar" data-slot="reader-bar"></div>
+            <div class="dw-reader-body" data-slot="reader-body"></div>
+          </main>
+        </div>
+      </div>
+    `
+    return $(html)
+  }
+
+  activateListeners(html) {
+    super.activateListeners(html)
+    const root = html[0]
+    if (!root) return
+    this._root = root
+
+    const ds = getActiveDataset()
+    root.querySelector('[data-act="open-config"]')?.addEventListener('click', () => openConfigDialog())
+    if (!ds) return
+
+    // Search input (live update without full Application re-render -> zero focus loss!)
+    const searchInput = root.querySelector('.dw-search-input')
+    const clearBtn = root.querySelector('.dw-search-clear')
+    searchInput?.addEventListener('input', () => {
+      this.query = searchInput.value
+      if (clearBtn) clearBtn.style.display = this.query ? '' : 'none'
+      this._refreshListAndTags()
+    })
+    clearBtn?.addEventListener('click', () => {
+      this.query = ''
+      if (searchInput) { searchInput.value = ''; searchInput.focus() }
+      clearBtn.style.display = 'none'
+      this._refreshListAndTags()
+    })
+
+    // Keyboard `/` to focus search inside browser
+    root.addEventListener('keydown', (ev) => {
+      if (ev.key === '/' && document.activeElement !== searchInput) {
+        ev.preventDefault()
+        searchInput?.focus()
+        searchInput?.select()
+      }
+    })
+
+    // Top bar actions
+    root.querySelector('[data-act="toggle-preview"]')?.addEventListener('click', () => {
+      this.playerPreview = !this.playerPreview
+      this.render(false)
+    })
+    root.querySelector('[data-act="sync"]')?.addEventListener('click', () => void this.runSync())
+    root.querySelector('[data-act="reload"]')?.addEventListener('click', async () => {
+      await loadDataset({ forceReload: true })
+      this.render(false)
+    })
+    root.querySelector('[data-act="export-journals"]')?.addEventListener('click', () => void this._confirmExportJournals())
+
+    // Visibility filter
+    root.querySelectorAll('[data-vis]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        this.visibilityFilter = btn.getAttribute('data-vis') || 'all'
+        root.querySelectorAll('[data-vis]').forEach((b) => b.classList.toggle('on', b === btn))
+        this._refreshListAndTags()
+      })
+    })
+
+    // Tree / Flat toggle
+    root.querySelectorAll('[data-mode]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        this.viewMode = btn.getAttribute('data-mode') || 'tree'
+        root.querySelectorAll('[data-mode]').forEach((b) => b.classList.toggle('on', b === btn))
+        this._refreshListAndTags()
+      })
+    })
+
+    // Initial populate of dynamic slots
+    this._refreshTypes()
+    this._refreshListAndTags()
+    if (!this.selectedEntityId) {
+      const first = this._filteredEntities()[0]
+      if (first) this.selectEntity(first.id, { pushHistory: true })
+      else this._refreshReader()
+    } else {
+      this._refreshReader()
+    }
+  }
+
+  _isGmView() {
+    return Boolean(game.user?.isGM) && !this.playerPreview
+  }
+
+  _filteredEntities(ignoreType = false) {
+    const ds = getActiveDataset()
+    if (!ds) return []
+    const isGmView = this._isGmView()
+    return filterEntities(ds, {
+      query: this.query,
+      type: ignoreType ? 'all' : this.activeType,
+      tagIds: [...this.selectedTags],
+      visibilityFilter: isGmView ? this.visibilityFilter : 'players',
+      revealedIds: getRevealedIds(),
+    })
+  }
+
+  _refreshTypes() {
+    const slot = this._root?.querySelector('[data-slot="types"]')
+    const ds = getActiveDataset()
+    if (!slot || !ds) return
+
+    const types = resolveEnabledTypes(ds.world)
+    const allAllowed = this._filteredEntities(true)
+    const counts = new Map()
+    for (const e of allAllowed) counts.set(e.type, (counts.get(e.type) || 0) + 1)
+
+    const items = [
+      `<button type="button" class="dw-type-tab ${this.activeType === 'all' ? 'on' : ''}" data-type="all">
+        <i class="fas fa-layer-group"></i> Все <span class="dw-cnt">${allAllowed.length}</span>
+      </button>`,
+      ...types
+        .filter((t) => (counts.get(t.key) || 0) > 0 || this.activeType === t.key)
+        .map((t) => `<button type="button" class="dw-type-tab ${this.activeType === t.key ? 'on' : ''}" data-type="${escapeHtml(t.key)}" style="--dw-type-color:${escapeHtml(t.color)}">
+          <i class="${escapeHtml(t.faIcon)}"></i> ${escapeHtml(t.plural)} <span class="dw-cnt">${counts.get(t.key) || 0}</span>
+        </button>`),
+    ]
+    slot.innerHTML = items.join('')
+    slot.querySelectorAll('[data-type]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        this.activeType = btn.getAttribute('data-type') || 'all'
+        this._refreshTypes()
+        this._refreshListAndTags()
+      })
+    })
+  }
+
+  _refreshListAndTags() {
+    const ds = getActiveDataset()
+    if (!ds || !this._root) return
+    this._refreshTypes()
+
+    const list = this._filteredEntities(false)
+    const countSlot = this._root.querySelector('[data-slot="count"]')
+    if (countSlot) countSlot.textContent = `Найдено: ${list.length}`
+
+    // Tags bar (computed over type-filtered entities without tag filter so user can combine tags!)
+    const tagSlot = this._root.querySelector('[data-slot="tags"]')
+    if (tagSlot) {
+      const baseForTags = filterEntities(ds, {
+        query: this.query,
+        type: this.activeType,
+        tagIds: [],
+        visibilityFilter: this._isGmView() ? this.visibilityFilter : 'players',
+        revealedIds: getRevealedIds(),
+      })
+      const activeTags = getActiveTags(ds, baseForTags)
+      if (!activeTags.length && !this.selectedTags.size) {
+        tagSlot.style.display = 'none'
+      } else {
+        tagSlot.style.display = ''
+        const pills = activeTags.slice(0, 40).map((t) => `
+          <button type="button" class="dw-tag-chip ${this.selectedTags.has(t.id) ? 'on' : ''}" data-filter-tag="${escapeHtml(t.id)}"${t.colour ? ` style="--dw-tag-color:${escapeHtml(t.colour)}"` : ''}>
+            #${escapeHtml(t.name)} <span class="dw-cnt">${t.count}</span>
+          </button>
+        `)
+        if (this.selectedTags.size) {
+          pills.unshift('<button type="button" class="dw-tag-chip dw-tag-reset" data-reset-tags="1"><i class="fas fa-times"></i> Сбросить теги</button>')
+        }
+        tagSlot.innerHTML = pills.join('')
+        tagSlot.querySelector('[data-reset-tags]')?.addEventListener('click', () => {
+          this.selectedTags.clear()
+          this._refreshListAndTags()
+        })
+        tagSlot.querySelectorAll('[data-filter-tag]').forEach((btn) => {
+          btn.addEventListener('click', () => {
+            const tid = btn.getAttribute('data-filter-tag')
+            if (!tid) return
+            if (this.selectedTags.has(tid)) this.selectedTags.delete(tid)
+            else this.selectedTags.add(tid)
+            this._refreshListAndTags()
+          })
+        })
+      }
+    }
+
+    // Sidebar list / tree
+    const listSlot = this._root.querySelector('[data-slot="list"]')
+    if (!listSlot) return
+    if (!list.length) {
+      listSlot.innerHTML = '<div class="dw-side-empty">Ничего не нашлось.</div>'
+      return
+    }
+
+    const revealed = new Set(getRevealedIds())
+    const isGmView = this._isGmView()
+    const renderItem = (e, depth = 0, hasKids = false) => {
+      const def = getTypeDef(e.type, ds.world?.customTypes)
+      const thumb = e.imageId ? (ds.imageMetas?.[e.imageId]?.thumb || ds.imagePaths?.[e.imageId] || '') : ''
+      const isSecret = !isPlayerVisibleRow(e)
+      const isRev = isSecret && revealed.has(e.id)
+      const collapsed = this.collapsedNodes.has(e.id)
+      const indent = depth * 14
+      return `
+        <div class="dw-row ${this.selectedEntityId === e.id ? 'on' : ''}" data-select-id="${escapeHtml(e.id)}" style="padding-left:${8 + indent}px">
+          ${hasKids
+            ? `<button type="button" class="dw-chev" data-toggle-node="${escapeHtml(e.id)}" title="Свернуть/развернуть"><i class="fas fa-chevron-${collapsed ? 'right' : 'down'}"></i></button>`
+            : '<span class="dw-chev-sp"></span>'}
+          ${thumb
+            ? `<img class="dw-row-thumb" src="${escapeHtml(thumb)}" alt="" loading="lazy" />`
+            : `<span class="dw-row-ico" style="color:${escapeHtml(def.color)}"><i class="${escapeHtml(def.faIcon)}"></i></span>`}
+          <div class="dw-row-text">
+            <div class="dw-row-name">${escapeHtml(e.name)}</div>
+            <div class="dw-row-sub">${escapeHtml(e.kind || def.label)}</div>
+          </div>
+          ${isGmView && isSecret ? `<span class="dw-row-lock ${isRev ? 'revealed' : ''}" title="${isRev ? 'Открыто игрокам в Foundry' : 'Только мастер'}"><i class="fas ${isRev ? 'fa-eye' : 'fa-lock'}"></i></span>` : ''}
+        </div>
+      `
+    }
+
+    const useTree = this.viewMode === 'tree' && !this.query.trim()
+    let rowsHtml = ''
+    if (useTree) {
+      const tree = buildEntityTree(list)
+      const walkHtml = (nodes) => {
+        for (const node of nodes) {
+          const hasKids = node.children.length > 0
+          rowsHtml += renderItem(node.entity, node.depth, hasKids)
+          if (hasKids && !this.collapsedNodes.has(node.entity.id)) {
+            walkHtml(node.children)
+          }
+        }
+      }
+      walkHtml(tree)
+    } else {
+      rowsHtml = list.map((e) => renderItem(e, 0, false)).join('')
+    }
+
+    listSlot.innerHTML = rowsHtml
+    listSlot.querySelectorAll('[data-toggle-node]').forEach((btn) => {
+      btn.addEventListener('click', (ev) => {
+        ev.stopPropagation()
+        const id = btn.getAttribute('data-toggle-node')
+        if (!id) return
+        if (this.collapsedNodes.has(id)) this.collapsedNodes.delete(id)
+        else this.collapsedNodes.add(id)
+        this._refreshListAndTags()
+      })
+    })
+    listSlot.querySelectorAll('[data-select-id]').forEach((row) => {
+      row.addEventListener('click', () => {
+        const id = row.getAttribute('data-select-id')
+        if (id) this.selectEntity(id, { pushHistory: true })
+      })
+    })
+  }
+
+  selectEntity(entityId, { pushHistory = true } = {}) {
+    const ds = getActiveDataset()
+    if (!ds) return
+    const exists = ds.entities.some((e) => e.id === entityId)
+    if (!exists) {
+      ui.notifications.warn('Эта сущность недоступна или исключена из синхронизации.')
+      return
+    }
+    this.selectedEntityId = entityId
+    if (pushHistory) {
+      if (this.history[this.historyIdx] !== entityId) {
+        this.history = this.history.slice(0, this.historyIdx + 1)
+        this.history.push(entityId)
+        this.historyIdx = this.history.length - 1
+      }
+    }
+    this._root?.querySelectorAll('[data-select-id]').forEach((r) => {
+      r.classList.toggle('on', r.getAttribute('data-select-id') === entityId)
+    })
+    this._refreshReader()
+  }
+
+  _refreshReader() {
+    const barSlot = this._root?.querySelector('[data-slot="reader-bar"]')
+    const bodySlot = this._root?.querySelector('[data-slot="reader-body"]')
+    const ds = getActiveDataset()
+    if (!barSlot || !bodySlot || !ds) return
+
+    const e = ds.entities.find((x) => x.id === this.selectedEntityId)
+    if (!e) {
+      barSlot.innerHTML = ''
+      bodySlot.innerHTML = '<div class="dw-empty">Выберите сущность слева или введите запрос в поиск.</div>'
+      return
+    }
+
+    const isGm = Boolean(game.user?.isGM)
+    const isGmView = this._isGmView()
+    const revealed = new Set(getRevealedIds())
+    const isMasterOnly = !isPlayerVisibleRow(e)
+    const isRev = revealed.has(e.id)
+    const siteHref = `${(ds.siteUrl || FIREBASE_CONFIG.defaultSiteUrl).replace(/\/?$/, '/')}#/w/${ds.world.id}/e/${e.id}`
+
+    // Breadcrumbs
+    const byId = new Map(ds.entities.map((x) => [x.id, x]))
+    const crumbs = []
+    let cur = e.parentId ? byId.get(e.parentId) : null
+    const seen = new Set([e.id])
+    while (cur && !seen.has(cur.id) && crumbs.length < 4) {
+      seen.add(cur.id)
+      crumbs.unshift(`<a href="#" class="dw-crumb" data-dw-entity="${escapeHtml(cur.id)}">${escapeHtml(cur.name)}</a>`)
+      cur = cur.parentId ? byId.get(cur.parentId) : null
+    }
+    const def = getTypeDef(e.type, ds.world?.customTypes)
+    const crumbsHtml = [
+      `<span class="dw-crumb-type">${escapeHtml(def.plural)}</span>`,
+      ...crumbs,
+      `<span class="dw-crumb-cur">${escapeHtml(e.name)}</span>`,
+    ].join(' <span class="dw-crumb-sep">›</span> ')
+
+    barSlot.innerHTML = `
+      <div class="dw-reader-nav">
+        <button type="button" class="dw-mini-btn" data-nav="back" ${this.historyIdx <= 0 ? 'disabled' : ''} title="Назад"><i class="fas fa-arrow-left"></i></button>
+        <button type="button" class="dw-mini-btn" data-nav="fwd" ${this.historyIdx >= this.history.length - 1 ? 'disabled' : ''} title="Вперёд"><i class="fas fa-arrow-right"></i></button>
+        <div class="dw-crumbs">${crumbsHtml}</div>
+      </div>
+      <div class="dw-reader-actions">
+        ${isGm ? `
+          <button type="button" class="dw-btn dw-btn-primary" data-ent-act="share-all" title="Открыть эту карточку на экранах всех игроков (без секретов)">
+            <i class="fas fa-eye"></i> Показать игрокам
+          </button>
+          <button type="button" class="dw-btn" data-ent-act="share-pick" title="Показать выбранным игрокам">
+            <i class="fas fa-user-check"></i>
+          </button>
+          <button type="button" class="dw-btn" data-ent-act="chat" title="Отправить карточку в чат Foundry">
+            <i class="fas fa-comment"></i> В чат
+          </button>
+          ${e.imageId ? '<button type="button" class="dw-btn" data-ent-act="image" title="Открыть/показать изображение"><i class="fas fa-image"></i></button>' : ''}
+          ${isMasterOnly ? `
+            <button type="button" class="dw-btn ${isRev ? 'dw-btn-accent' : ''}" data-ent-act="toggle-reveal" title="${isRev ? 'Скрыть обратно от игроков в окне Вики' : 'Открыть игрокам в их окне Вики (без секретных блоков)'}">
+              <i class="fas ${isRev ? 'fa-lock-open' : 'fa-lock'}"></i> ${isRev ? 'Видно игрокам' : 'Открыть игрокам'}
+            </button>
+          ` : ''}
+          <button type="button" class="dw-btn" data-ent-act="to-journal" title="Создать/обновить Журнал в Foundry">
+            <i class="fas fa-book-medical"></i>
+          </button>
+        ` : ''}
+        <button type="button" class="dw-btn" data-ent-act="popout" title="Открыть в отдельном окне">
+          <i class="fas fa-external-link-square-alt"></i>
+        </button>
+        <a class="dw-btn" href="${escapeHtml(siteHref)}" target="_blank" rel="noopener" title="Открыть на сайте Вики">
+          <i class="fas fa-globe"></i>
+        </a>
+      </div>
+    `
+
+    const stripInlineColors = game.settings.get(MODULE_ID, 'stripInlineColors') !== false
+    bodySlot.innerHTML = renderEntityHtml(ds, e.id, {
+      includeSecrets: isGmView,
+      stripInlineColors,
+    })
+    bodySlot.scrollTop = 0
+    void hydratePendingImages(bodySlot, ds.world?.id)
+
+    // Wire toolbar buttons
+    barSlot.querySelector('[data-nav="back"]')?.addEventListener('click', () => {
+      if (this.historyIdx > 0) { this.historyIdx--; this.selectEntity(this.history[this.historyIdx], { pushHistory: false }) }
+    })
+    barSlot.querySelector('[data-nav="fwd"]')?.addEventListener('click', () => {
+      if (this.historyIdx < this.history.length - 1) { this.historyIdx++; this.selectEntity(this.history[this.historyIdx], { pushHistory: false }) }
+    })
+    barSlot.querySelectorAll('[data-dw-entity]').forEach((a) => {
+      a.addEventListener('click', (ev) => { ev.preventDefault(); this.selectEntity(a.getAttribute('data-dw-entity')) })
+    })
+    barSlot.querySelector('[data-ent-act="share-all"]')?.addEventListener('click', () => void shareEntityToPlayers(e.id))
+    barSlot.querySelector('[data-ent-act="share-pick"]')?.addEventListener('click', () => openSelectPlayersDialog(e.id, e.name))
+    barSlot.querySelector('[data-ent-act="chat"]')?.addEventListener('click', () => void postEntityToChat(e.id))
+    barSlot.querySelector('[data-ent-act="popout"]')?.addEventListener('click', () => void openEntityWindow(e.id, { forcePlayerView: this.playerPreview }))
+    barSlot.querySelector('[data-ent-act="image"]')?.addEventListener('click', async () => {
+      if (!e.imageId) return
+      const src = ds.imagePaths?.[e.imageId] || await getLocalImageUrl(ds.world.id, e.imageId)
+      if (src) openImageLightbox(src, e.name, { shareable: Boolean(ds.imagePaths?.[e.imageId]) })
+    })
+    barSlot.querySelector('[data-ent-act="toggle-reveal"]')?.addEventListener('click', async () => {
+      const nowRev = await toggleEntityRevealed(e.id)
+      ui.notifications.info(nowRev ? `«${e.name}» теперь видно игрокам в окне Вики (секреты скрыты).` : `«${e.name}» снова скрыто от игроков.`)
+      this._refreshListAndTags()
+      this._refreshReader()
+    })
+    barSlot.querySelector('[data-ent-act="to-journal"]')?.addEventListener('click', async () => {
+      try {
+        const j = await exportEntityToJournal(ds, e.id, { includeSecrets: isGmView })
+        ui.notifications.info(`Журнал «${j.name}» создан/обновлён в Foundry.`)
+        j.sheet?.render(true)
+      } catch (err) {
+        ui.notifications.error(`Ошибка экспорта в журнал: ${err?.message || err}`)
+      }
+    })
+
+    // Wire cross-links, tag pills, and image zoom inside body
+    bodySlot.onclick = (ev) => {
+      const link = ev.target.closest('[data-dw-entity]')
+      if (link) {
+        ev.preventDefault()
+        const targetId = link.getAttribute('data-dw-entity')
+        if (targetId) this.selectEntity(targetId, { pushHistory: true })
+        return
+      }
+      const tagBtn = ev.target.closest('[data-dw-tag]')
+      if (tagBtn) {
+        ev.preventDefault()
+        const tid = tagBtn.getAttribute('data-dw-tag')
+        if (tid) {
+          this.selectedTags.add(tid)
+          this._refreshListAndTags()
+        }
+        return
+      }
+      const img = ev.target.closest('img[data-dw-zoom]')
+      if (img) {
+        ev.preventDefault()
+        openImageLightbox(img.getAttribute('data-dw-zoom'), img.getAttribute('alt') || e.name)
+      }
+    }
+  }
+
+  async runSync() {
+    if (this.syncBusy) return
+    this.syncBusy = true
+    this.syncPct = 2
+    this.syncText = 'Подключение…'
+    this._updateProgressUi()
+    try {
+      const ds = await syncWorldFromWiki({
+        onProgress: (text, pct) => {
+          this.syncText = text
+          this.syncPct = pct
+          this._updateProgressUi()
+        },
+      })
+      ui.notifications.info(`Синхронизация завершена: загружено ${ds.entities.length} сущностей мира «${ds.world.name}».`)
+      this.syncBusy = false
+      this.render(false)
+    } catch (err) {
+      this.syncBusy = false
+      this._updateProgressUi()
+      ui.notifications.error(String(err?.message || err))
+    }
+  }
+
+  _updateProgressUi() {
+    const bar = this._root?.querySelector('.dw-progress-bar')
+    if (!bar) return
+    bar.style.display = this.syncBusy ? '' : 'none'
+    const fill = bar.querySelector('.dw-progress-fill')
+    const txt = bar.querySelector('.dw-progress-text')
+    if (fill) fill.style.width = `${this.syncPct}%`
+    if (txt) txt.textContent = this.syncText
+  }
+
+  async _confirmExportJournals() {
+    const ds = getActiveDataset()
+    if (!ds) return
+    new Dialog({
+      title: 'Экспорт мира в Журналы Foundry',
+      content: `<div class="dw-dialog-body">
+        <p>Создать/обновить вложенные папки в Журналах Foundry для всех <b>${ds.entities.length}</b> сущностей мира «${escapeHtml(ds.world.name)}»?</p>
+        <p class="notes">Ваши существующие несвязанные журналы и папки затронуты не будут. Повторный экспорт обновит созданные модулем журналы.</p>
+        <label class="dw-check"><input type="checkbox" id="dw-exp-sec" /> Включить секреты мастера внутрь текста журналов</label>
+      </div>`,
+      buttons: {
+        go: {
+          icon: '<i class="fas fa-folder-plus"></i>',
+          label: 'Экспортировать',
+          callback: async (html) => {
+            const includeSecrets = Boolean(html[0].querySelector('#dw-exp-sec')?.checked)
+            this.syncBusy = true
+            this.syncPct = 0
+            this.syncText = 'Экспорт в журналы Foundry…'
+            this._updateProgressUi()
+            try {
+              const res = await exportWorldToJournals(ds, {
+                includeSecrets,
+                onProgress: (text, done, total) => {
+                  this.syncText = text
+                  this.syncPct = Math.round((done / Math.max(1, total)) * 100)
+                  this._updateProgressUi()
+                },
+              })
+              ui.notifications.info(`Готово! В папку «${res.rootFolderName}» экспортировано журналов: ${res.count}.`)
+            } catch (err) {
+              ui.notifications.error(`Ошибка экспорта: ${err?.message || err}`)
+            } finally {
+              this.syncBusy = false
+              this._updateProgressUi()
+            }
+          },
+        },
+        cancel: { icon: '<i class="fas fa-times"></i>', label: 'Отмена' },
+      },
+      default: 'go',
+    }).render(true)
+  }
+}
+
+export function openWikiBrowser({ entityId = null } = {}) {
+  const isGM = Boolean(game.user?.isGM)
+  if (!isGM && !game.settings.get(MODULE_ID, 'allowPlayersBrowse')) {
+    ui.notifications.warn('Мастер отключил просмотр Вики для игроков.')
+    return null
+  }
+  if (!browserInstance) browserInstance = new DezremonWikiBrowser()
+  if (entityId) browserInstance.selectedEntityId = entityId
+  browserInstance.render(true, { focus: true })
+  return browserInstance
+}
+
+export function refreshOpenBrowser() {
+  if (browserInstance?.rendered) browserInstance.render(false)
+}
+
+// =====================================================================================
+// 3. GM Connection & Sync Settings Dialog
+// =====================================================================================
+
+export class DezremonConfigDialog extends FormApplication {
+  static get defaultOptions() {
+    return foundry.utils.mergeObject(super.defaultOptions, {
+      id: 'dezremon-wiki-config',
+      classes: ['dw-app', 'dw-config-win'],
+      title: 'Подключение к Вики сеттинга',
+      width: 560,
+      height: 'auto',
+      closeOnSubmit: false,
+      resizable: true,
+    })
+  }
+
+  async _renderInner() {
+    const rawKey = String(game.settings.get(MODULE_ID, 'connectionKey') || '')
+    const worldId = String(game.settings.get(MODULE_ID, 'worldId') || '')
+    const hasRefresh = Boolean(String(game.settings.get(MODULE_ID, 'refreshToken') || '').trim() || parseConnectionKey(rawKey)?.refreshToken)
+    const stripInlineColors = game.settings.get(MODULE_ID, 'stripInlineColors') !== false
+    const allowPlayersBrowse = game.settings.get(MODULE_ID, 'allowPlayersBrowse') !== false
+    const meta = getSyncMeta()
+
+    return $(`
+      <form class="dw-config-form">
+        <div class="dw-cfg-card">
+          <h3><i class="fas fa-key"></i> Способ 1 (рекомендуемый) — Ключ подключения из Вики</h3>
+          <p class="dw-cfg-hint">Откройте нужный мир в Вики → <b>Настройки мира → Foundry VTT</b> → нажмите <b>«Скопировать ключ»</b> и вставьте сюда. Работает с Google-аккаунтом и почтой; ключ хранится локально только в браузере Мастера.</p>
+          <textarea name="connectionKey" rows="3" placeholder="dwf1:eyJ3aWQiOi..." autocomplete="off">${escapeHtml(rawKey)}</textarea>
+        </div>
+
+        <details class="dw-cfg-card" ${!rawKey && worldId ? 'open' : ''}>
+          <summary><i class="fas fa-sliders-h"></i> Способ 2 — ID мира / ссылка (и вход по Email + паролю)</summary>
+          <div class="dw-cfg-grid">
+            <label>
+              <span>ID мира или ссылка из адресной строки Вики</span>
+              <input type="text" name="worldId" value="${escapeHtml(worldId)}" placeholder="Например: https://solarvonbro.github.io/dezremon-wiki/#/w/AbCdEf..." />
+            </label>
+            <label>
+              <span>Email от Вики (оставьте пустым для открытого мира)</span>
+              <input type="email" name="email" value="" placeholder="name@example.com" autocomplete="username" />
+            </label>
+            <label>
+              <span>Пароль (используется один раз для получения токена, не сохраняется)</span>
+              <input type="password" name="password" value="" placeholder="${hasRefresh ? '•••••• (токен уже сохранён)' : 'Пароль'}" autocomplete="current-password" />
+            </label>
+          </div>
+        </details>
+
+        <div class="dw-cfg-card">
+          <h3><i class="fas fa-paint-brush"></i> Отображение и доступ</h3>
+          <label class="dw-check">
+            <input type="checkbox" name="stripInlineColors" ${stripInlineColors ? 'checked' : ''} />
+            <span>Убирать инлайн-цвета текста и фона (чтобы текст не менял цвет в светлых/тёмных темах Foundry)</span>
+          </label>
+          <label class="dw-check">
+            <input type="checkbox" name="allowPlayersBrowse" ${allowPlayersBrowse ? 'checked' : ''} />
+            <span>Разрешить игрокам открывать окно Вики (только публичные и общие сущности, без секретов)</span>
+          </label>
+        </div>
+
+        <div class="dw-cfg-status" data-slot="status">
+          ${meta.worldName ? `Последняя синхронизация: <b>${escapeHtml(meta.worldName)}</b> (${meta.entityCount || 0} сущностей · ${escapeHtml(formatSyncTime(meta.syncedAt))})` : 'Синхронизация ещё не запускалась.'}
+        </div>
+
+        <div class="dw-cfg-footer">
+          <button type="submit" class="dw-btn dw-btn-primary" data-act="save-sync"><i class="fas fa-sync-alt"></i> Сохранить и синхронизировать</button>
+          <button type="button" class="dw-btn" data-act="save-only"><i class="fas fa-save"></i> Сохранить</button>
+          <button type="button" class="dw-btn dw-btn-danger" data-act="clear-cache" title="Очистить локальный кэш IndexedDB"><i class="fas fa-trash"></i> Очистить кэш</button>
+        </div>
+      </form>
+    `)
+  }
+
+  activateListeners(html) {
+    super.activateListeners(html)
+    const root = html[0]
+    root?.querySelector('[data-act="save-only"]')?.addEventListener('click', () => void this._save(false))
+    root?.querySelector('[data-act="clear-cache"]')?.addEventListener('click', async () => {
+      await clearLocalCache()
+      ui.notifications.info('Локальный кэш Вики очищен.')
+    })
+  }
+
+  async _updateObject(_event, _formData) {
+    await this._save(true)
+  }
+
+  async _save(andSync) {
+    const form = this.element[0]?.querySelector('form')
+    if (!form) return
+    const statusEl = form.querySelector('[data-slot="status"]')
+    const setStatus = (msg) => { if (statusEl) statusEl.innerHTML = msg }
+
+    const rawKey = String(form.querySelector('[name="connectionKey"]')?.value || '').trim()
+    const rawWorld = String(form.querySelector('[name="worldId"]')?.value || '').trim()
+    const email = String(form.querySelector('[name="email"]')?.value || '').trim()
+    const password = String(form.querySelector('[name="password"]')?.value || '')
+    const stripInlineColors = Boolean(form.querySelector('[name="stripInlineColors"]')?.checked)
+    const allowPlayersBrowse = Boolean(form.querySelector('[name="allowPlayersBrowse"]')?.checked)
+
+    try {
+      if (rawKey) {
+        const parsed = parseConnectionKey(rawKey)
+        if (!parsed) throw new Error('Неверный формат ключа подключения (должен начинаться с dwf1:).')
+        setStatus('Проверка ключа…')
+        if (parsed.refreshToken) await exchangeRefreshToken(parsed.refreshToken)
+        await game.settings.set(MODULE_ID, 'connectionKey', rawKey)
+        await game.settings.set(MODULE_ID, 'worldId', parsed.worldId)
+        await game.settings.set(MODULE_ID, 'siteUrl', parsed.siteUrl)
+      } else {
+        await game.settings.set(MODULE_ID, 'connectionKey', '')
+        const wid = parseWorldId(rawWorld)
+        if (rawWorld && !wid) throw new Error('Не удалось распознать ID мира.')
+        await game.settings.set(MODULE_ID, 'worldId', wid)
+        if (email && password) {
+          setStatus('Авторизация по Email…')
+          const auth = await signInWithEmailPassword(email, password)
+          await game.settings.set(MODULE_ID, 'refreshToken', auth.refreshToken)
+        }
+      }
+
+      await game.settings.set(MODULE_ID, 'stripInlineColors', stripInlineColors)
+      await game.settings.set(MODULE_ID, 'allowPlayersBrowse', allowPlayersBrowse)
+
+      if (!andSync) {
+        ui.notifications.info('Настройки подключения сохранены.')
+        setStatus('Настройки сохранены.')
+        refreshOpenBrowser()
+        return
+      }
+
+      const ds = await syncWorldFromWiki({
+        onProgress: (txt, pct) => setStatus(`<i class="fas fa-spinner fa-spin"></i> ${escapeHtml(txt)} (${pct}%)`),
+      })
+      ui.notifications.info(`Мир «${ds.world.name}» синхронизирован (${ds.entities.length} сущностей)!`)
+      this.close()
+      openWikiBrowser()
+      refreshOpenBrowser()
+    } catch (err) {
+      const msg = String(err?.message || err)
+      setStatus(`<span class="dw-err">${escapeHtml(msg)}</span>`)
+      ui.notifications.error(msg)
+    }
+  }
+}
+
+export function openConfigDialog() {
+  if (!game.user?.isGM) return
+  new DezremonConfigDialog().render(true)
+}
