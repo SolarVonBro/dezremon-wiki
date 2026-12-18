@@ -1101,21 +1101,30 @@ export class DezremonWikiBrowser extends Application {
       ui.notifications.info(`Синхронизация завершена: загружено ${ds.entities.length} сущностей мира «${ds.world.name}».`)
       this.syncBusy = false
       this.render(false)
+      if (pf2eNpcDialogInstance?.rendered) pf2eNpcDialogInstance.render(false)
     } catch (err) {
+      ui.notifications.error(String(err?.message || err))
+    } finally {
       this.syncBusy = false
       this._updateProgressUi()
-      ui.notifications.error(String(err?.message || err))
     }
   }
 
   _updateProgressUi() {
     const bar = this._root?.querySelector('.dw-progress-bar')
-    if (!bar) return
-    bar.style.display = this.syncBusy ? '' : 'none'
-    const fill = bar.querySelector('.dw-progress-fill')
-    const txt = bar.querySelector('.dw-progress-text')
-    if (fill) fill.style.width = `${this.syncPct}%`
-    if (txt) txt.textContent = this.syncText
+    if (bar) {
+      bar.style.display = this.syncBusy ? '' : 'none'
+      const fill = bar.querySelector('.dw-progress-fill')
+      const txt = bar.querySelector('.dw-progress-text')
+      if (fill) fill.style.width = `${this.syncPct}%`
+      if (txt) txt.textContent = this.syncText
+    }
+    const syncBtn = this._root?.querySelector('[data-act="sync"]')
+    if (syncBtn) {
+      syncBtn.disabled = this.syncBusy
+      const ico = syncBtn.querySelector('i')
+      if (ico) ico.classList.toggle('fa-spin', this.syncBusy)
+    }
   }
 
   async _confirmExportJournals() {
@@ -1178,6 +1187,7 @@ export function openWikiBrowser({ entityId = null } = {}) {
 
 export function refreshOpenBrowser() {
   if (browserInstance?.rendered) browserInstance.render(false)
+  if (pf2eNpcDialogInstance?.rendered) pf2eNpcDialogInstance.render(false)
 }
 
 // =====================================================================================

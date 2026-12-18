@@ -24,39 +24,93 @@ const IDB_VER = 1
 let dbPromise = null
 const blobUrlCache = new Map() // `${worldId}/${imageId}` -> objectURL
 
+function withTimeout(promise, ms, label) {
+  let timer = null
+  return Promise.race([
+    promise.finally(() => { if (timer) clearTimeout(timer) }),
+    new Promise((_, reject) => {
+      timer = setTimeout(() => reject(new Error(`Таймаут (${Math.round(ms / 1000)}с): ${label}`)), ms)
+    }),
+  ])
+}
+
+function resetDbHandle() {
+  dbPromise = null
+}
+
 function openDb() {
   if (dbPromise) return dbPromise
-  dbPromise = new Promise((resolve, reject) => {
-    const req = indexedDB.open(IDB_NAME, IDB_VER)
-    req.onupgradeneeded = () => {
-      const db = req.result
-      if (!db.objectStoreNames.contains('datasets')) db.createObjectStore('datasets')
-      if (!db.objectStoreNames.contains('images')) db.createObjectStore('images')
-    }
-    req.onsuccess = () => resolve(req.result)
-    req.onerror = () => reject(req.error)
+  dbPromise = withTimeout(
+    new Promise((resolve, reject) => {
+      const req = indexedDB.open(IDB_NAME, IDB_VER)
+      req.onupgradeneeded = () => {
+        const db = req.result
+        if (!db.objectStoreNames.contains('datasets')) db.createObjectStore('datasets')
+        if (!db.objectStoreNames.contains('images')) db.createObjectStore('images')
+      }
+      req.onblocked = () => {
+        resetDbHandle()
+        reject(new Error('IndexedDB заблокирован другой вкладкой Foundry.'))
+      }
+      req.onsuccess = () => {
+        const db = req.result
+        db.onversionchange = () => { try { db.close() } catch { /* ignore */ }; resetDbHandle() }
+        db.onclose = () => resetDbHandle()
+        resolve(db)
+      }
+      req.onerror = () => {
+        resetDbHandle()
+        reject(req.error || new Error('Ошибка открытия IndexedDB'))
+      }
+    }),
+    10_000,
+    'открытие IndexedDB',
+  ).catch((err) => {
+    resetDbHandle()
+    throw err
   })
   return dbPromise
 }
 
 async function idbGet(store, key) {
   const db = await openDb()
-  return new Promise((resolve, reject) => {
-    const tx = db.transaction(store, 'readonly')
-    const req = tx.objectStore(store).get(key)
-    req.onsuccess = () => resolve(req.result ?? null)
-    req.onerror = () => reject(req.error)
-  })
+  return withTimeout(
+    new Promise((resolve, reject) => {
+      try {
+        const tx = db.transaction(store, 'readonly')
+        const req = tx.objectStore(store).get(key)
+        req.onsuccess = () => resolve(req.result ?? null)
+        req.onerror = () => reject(req.error || new Error('Ошибка чтения IndexedDB'))
+        tx.onabort = () => reject(tx.error || new Error('Чтение IndexedDB прервано'))
+      } catch (err) {
+        resetDbHandle()
+        reject(err)
+      }
+    }),
+    10_000,
+    `чтение IndexedDB (${store})`,
+  )
 }
 
 async function idbPut(store, key, val) {
   const db = await openDb()
-  return new Promise((resolve, reject) => {
-    const tx = db.transaction(store, 'readwrite')
-    tx.objectStore(store).put(val, key)
-    tx.oncomplete = () => resolve()
-    tx.onerror = () => reject(tx.error)
-  })
+  return withTimeout(
+    new Promise((resolve, reject) => {
+      try {
+        const tx = db.transaction(store, 'readwrite')
+        const req = tx.objectStore(store).put(val, key)
+        req.onerror = () => reject(req.error || new Error('Ошибка записи IndexedDB'))
+        tx.oncomplete = () => resolve()
+        tx.onerror = () => reject(tx.error || new Error('Ошибка транзакции IndexedDB'))
+        tx.onabort = () => reject(tx.error || new Error('Транзакция IndexedDB прервана (возможно, нехватка места или блокировка)'))
+      } catch (err) {
+        resetDbHandle()
+        reject(err)
+      }
+    }),
+    15_000,
+    `запись IndexedDB (${store})`,
+  )
 }
 
 export async function clearLocalCache() {
@@ -65,17 +119,31 @@ export async function clearLocalCache() {
   }
   blobUrlCache.clear()
   const db = await openDb()
-  await new Promise((resolve, reject) => {
-    const tx = db.transaction(['datasets', 'images'], 'readwrite')
-    tx.objectStore('datasets').clear()
-    tx.objectStore('images').clear()
-    tx.oncomplete = () => resolve()
-    tx.onerror = () => reject(tx.error)
-  })
+  await withTimeout(
+    new Promise((resolve, reject) => {
+      const tx = db.transaction(['datasets', 'images'], 'readwrite')
+      tx.objectStore('datasets').clear()
+      tx.objectStore('images').clear()
+      tx.oncomplete = () => resolve()
+      tx.onerror = () => reject(tx.error)
+      tx.onabort = () => reject(tx.error || new Error('Очистка IndexedDB прервана'))
+    }),
+    10_000,
+    'очистка IndexedDB',
+  )
 }
 
 export async function saveGmDataset(worldId, dataset) {
-  await idbPut('datasets', `gm:${worldId}`, dataset)
+  try {
+    await idbPut('datasets', `gm:${worldId}`, dataset)
+  } catch (err) {
+    // Retry once after resetting a potentially stale/closed IDB handle
+    resetDbHandle()
+    await idbPut('datasets', `gm:${worldId}`, dataset).catch((err2) => {
+      console.warn(`[${MODULE_ID}] saveGmDataset failed after retry:`, err2 || err)
+      throw err2 || err
+    })
+  }
 }
 
 export async function loadGmDataset(worldId) {
@@ -155,7 +223,11 @@ async function uploadToFoundry(dir, filename, blobOrString, mime = 'application/
   const file = blobOrString instanceof Blob
     ? new File([blobOrString], filename, { type: blobOrString.type || mime })
     : new File([blobOrString], filename, { type: mime })
-  const res = await FP.upload('data', dir, file, {}, { notify: false })
+  const res = await withTimeout(
+    FP.upload('data', dir, file, {}, { notify: false }),
+    30_000,
+    `загрузка файла ${filename} в Foundry`,
+  )
   return res?.path || `${dir}/${filename}`
 }
 
@@ -343,11 +415,24 @@ export async function syncWorldFromWiki({ onProgress = () => {} } = {}) {
     onProgress(`Изображения: ${doneImgs} / ${metas.length}`, Math.round(55 + (doneImgs / Math.max(1, metas.length)) * 35), 100)
   })
 
-  // Save GM full dataset in private IndexedDB
+  // Strip redundant base64 thumbs for images already stored on Foundry disk — shrinks GM IndexedDB payload ~10x
+  for (const id of Object.keys(dataset.imagePaths || {})) {
+    if (dataset.imageMetas?.[id]?.thumb) {
+      dataset.imageMetas[id].thumb = ''
+    }
+  }
+
+  // Save GM full dataset in private IndexedDB (non-fatal if browser IDB is temporarily locked)
   onProgress('Сохранение локального кэша…', 92, 100)
-  await saveGmDataset(worldId, dataset)
+  try {
+    await saveGmDataset(worldId, dataset)
+  } catch (err) {
+    console.warn(`[${MODULE_ID}] Local IndexedDB cache save skipped:`, err)
+    ui?.notifications?.warn?.(`Локальный кэш IndexedDB не обновился (${err?.message || err}), данные оставлены в памяти до перезагрузки.`)
+  }
 
   // Build & upload strictly player-safe JSON snapshot
+  onProgress('Запись public-data.json…', 95, 100)
   const publicDataset = buildPlayerSafeDataset(dataset, { revealedIds: [...revealed] })
   const publicDataPath = await uploadToFoundry(
     worldDir,
@@ -356,6 +441,7 @@ export async function syncWorldFromWiki({ onProgress = () => {} } = {}) {
     'application/json',
   )
 
+  onProgress('Обновление настроек мира…', 98, 100)
   const nextMeta = {
     worldId: dataset.world.id,
     worldName: dataset.world.name,
@@ -366,7 +452,7 @@ export async function syncWorldFromWiki({ onProgress = () => {} } = {}) {
     siteUrl: dataset.siteUrl,
     revealedIds: [...revealed],
   }
-  await game.settings.set(MODULE_ID, 'syncMeta', nextMeta)
+  await withTimeout(game.settings.set(MODULE_ID, 'syncMeta', nextMeta), 15_000, 'сохранение syncMeta')
 
   state.dataset = dataset
   state.loadedWorldId = dataset.world.id

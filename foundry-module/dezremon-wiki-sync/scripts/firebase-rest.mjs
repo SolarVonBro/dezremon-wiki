@@ -58,13 +58,14 @@ export function base64ToUint8Array(b64) {
 // ---------- Firebase Auth REST ----------
 
 export async function signInWithEmailPassword(email, password) {
-  const res = await fetch(
+  const res = await fetchWithTimeout(
     `https://identitytoolkit.googleapis.com/v1/accounts:signInWithPassword?key=${encodeURIComponent(FIREBASE_CONFIG.apiKey)}`,
     {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ email: email.trim(), password, returnSecureToken: true }),
     },
+    20_000,
   )
   const j = await res.json().catch(() => null)
   if (!res.ok || !j?.idToken) {
@@ -85,12 +86,13 @@ export async function exchangeRefreshToken(refreshToken) {
     grant_type: 'refresh_token',
     refresh_token: refreshToken.trim(),
   })
-  const res = await fetch(
+  const res = await fetchWithTimeout(
     `https://securetoken.googleapis.com/v1/token?key=${encodeURIComponent(FIREBASE_CONFIG.apiKey)}`,
     {
       method: 'POST',
       body: params,
     },
+    20_000,
   )
   const j = await res.json().catch(() => null)
   if (!res.ok || !j?.id_token) {
@@ -121,11 +123,21 @@ function humanizeAuthError(code) {
 
 // ---------- Firestore REST helpers ----------
 
+async function fetchWithTimeout(url, init = {}, timeoutMs = 30_000) {
+  const ctrl = new AbortController()
+  const timer = setTimeout(() => ctrl.abort(new Error(`Таймаут запроса к Firebase (${Math.round(timeoutMs / 1000)}с)`)), timeoutMs)
+  try {
+    return await fetch(url, { ...init, signal: ctrl.signal })
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
 async function fsFetch(path, { idToken = '', method = 'GET', body } = {}) {
   const headers = {}
   if (idToken) headers.Authorization = `Bearer ${idToken}`
   if (body !== undefined) headers['Content-Type'] = 'application/json'
-  const res = await fetch(`${FS_BASE}${path}`, {
+  const res = await fetchWithTimeout(`${FS_BASE}${path}`, {
     method,
     headers,
     body: body !== undefined ? JSON.stringify(body) : undefined,

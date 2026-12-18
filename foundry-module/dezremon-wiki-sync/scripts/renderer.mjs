@@ -66,13 +66,14 @@ export function buildPlayerSafeDataset(dataset, { revealedIds = [] } = {}) {
     messages: filterRows(dataset.rows?.messages, (x) => safeIds.has(x.conversationId)),
   }
 
-  // Only keep paths for images that are player-visible or belong to revealed entities
+  // Only keep paths for images that are player-visible or belong to revealed entities.
+  // Omit redundant base64 `thumb` strings when a local Foundry static path already exists (keeps public-data.json ~10x smaller!).
   const safeImagePaths = {}
   const safeImageMetas = {}
   for (const [id, path] of Object.entries(dataset.imagePaths || {})) {
     safeImagePaths[id] = path
     const m = dataset.imageMetas?.[id]
-    if (m) safeImageMetas[id] = { id: m.id, name: m.name, mime: m.mime, width: m.width, height: m.height, thumb: m.thumb }
+    if (m) safeImageMetas[id] = { id: m.id, name: m.name, mime: m.mime, width: m.width, height: m.height }
   }
 
   return {
