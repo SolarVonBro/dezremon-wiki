@@ -276,7 +276,7 @@ onBeforeUnmount(() => document.removeEventListener('mousedown', onOutsideClick))
 .ems-block-txt { display: flex; flex-direction: column; min-width: 0; line-height: 1.15; }
 .ems-block-name {
   font-size: 12px; font-weight: 700; color: var(--text);
-  overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 170px;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 220px;
 }
 .ems-block-type { font-size: 10px; color: var(--text-muted); }
 .ems-block-x {
@@ -326,7 +326,7 @@ onBeforeUnmount(() => document.removeEventListener('mousedown', onOutsideClick))
 .ems-type-pill:hover { color: var(--text); border-color: var(--accent); }
 .ems-type-pill.on { background: var(--accent); border-color: var(--accent); color: var(--accent-fg); font-weight: 700; }
 
-.ems-list { max-height: 220px; overflow-y: auto; padding: 4px; display: flex; flex-direction: column; gap: 2px; }
+.ems-list { max-height: 270px; overflow-y: auto; padding: 4px; display: flex; flex-direction: column; gap: 2px; }
 .ems-empty { padding: 14px 10px; text-align: center; }
 
 .ems-opt {

@@ -60,6 +60,51 @@ const search = ref('')
 const showPreview = ref(true)
 const showAgent = ref(true)
 
+const AGENT_WIDTH_KEY = 'dw.pf2eNpc.agentWidth'
+const customAgentWidth = ref<number | null>((() => {
+  try {
+    const v = Number(localStorage.getItem(AGENT_WIDTH_KEY))
+    return Number.isFinite(v) && v >= 380 && v <= 900 ? v : null
+  } catch {
+    return null
+  }
+})())
+const resizingAgent = ref(false)
+
+const agentColWidth = computed(() => {
+  if (customAgentWidth.value) return `${customAgentWidth.value}px`
+  // Generous default width: extra wide when creating new NPCs (catalog mode), comfortably wide alongside editor
+  return draft.value ? '560px' : '640px'
+})
+
+function startResizeAgent(ev: PointerEvent) {
+  ev.preventDefault()
+  resizingAgent.value = true
+  const startX = ev.clientX
+  const panelEl = (ev.currentTarget as HTMLElement)?.parentElement?.querySelector('.ag-panel') as HTMLElement | null
+  const startW = panelEl?.getBoundingClientRect().width || (draft.value ? 560 : 640)
+
+  const onMove = (e: PointerEvent) => {
+    const next = Math.round(Math.max(400, Math.min(920, startW + (startX - e.clientX))))
+    customAgentWidth.value = next
+  }
+  const onUp = () => {
+    resizingAgent.value = false
+    window.removeEventListener('pointermove', onMove)
+    window.removeEventListener('pointerup', onUp)
+    if (customAgentWidth.value) {
+      try { localStorage.setItem(AGENT_WIDTH_KEY, String(customAgentWidth.value)) } catch { /* ignore */ }
+    }
+  }
+  window.addEventListener('pointermove', onMove)
+  window.addEventListener('pointerup', onUp)
+}
+
+function resetAgentWidth() {
+  customAgentWidth.value = null
+  try { localStorage.removeItem(AGENT_WIDTH_KEY) } catch { /* ignore */ }
+}
+
 // Manual Create NPC dialog
 const createOpen = ref(false)
 const newName = ref('')
@@ -650,8 +695,12 @@ async function onExportFoundryJson() {
       </div>
     </div>
 
-    <!-- Main 2-Area Layout: [Editor OR Catalog] + [Persistent AI Agent Side Widget] -->
-    <div class="npc-shell" :class="{ 'no-agent': !showAgent }">
+    <!-- Main 2-Area Layout: [Editor OR Catalog] + [Wide Resizable AI Agent Side Widget] -->
+    <div
+      class="npc-shell"
+      :class="{ 'no-agent': !showAgent, 'is-resizing': resizingAgent }"
+      :style="showAgent ? { '--agent-w': agentColWidth } : undefined"
+    >
       <!-- LEFT / MAIN AREA -->
       <div class="npc-stage">
         <!-- STATE 1: NO NPC OPEN -> CLEAN CATALOG VIEW -->
@@ -760,6 +809,15 @@ async function onExportFoundryJson() {
         </div>
       </div>
 
+      <!-- Drag handle to resize AI Agent widget width (double-click to reset) -->
+      <div
+        v-if="showAgent"
+        class="agent-resizer"
+        title="Потяните, чтобы изменить ширину виджета ИИ (двойной клик — сбросить)"
+        @pointerdown="startResizeAgent"
+        @dblclick="resetAgentWidth"
+      />
+
       <!-- RIGHT SIDE WIDGET: WIDER PERSISTENT AI AGENT -->
       <Pf2eNpcAgentPanel
         v-if="showAgent"
@@ -864,23 +922,51 @@ async function onExportFoundryJson() {
   color: var(--accent);
 }
 
-/* Primary 2-area layout: [Statblock + Editor OR Catalog] + [Wide Sticky AI Agent Side Widget] */
+/* Primary 2-area layout: [Statblock + Editor OR Catalog] | [Resize Handle] | [Wide Sticky AI Agent Side Widget] */
 .npc-shell {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 470px;
-  gap: 14px;
+  grid-template-columns: minmax(0, 1fr) 8px var(--agent-w, 560px);
+  gap: 8px;
   align-items: start;
 }
 .npc-shell.no-agent {
   grid-template-columns: minmax(0, 1fr);
+}
+.npc-shell.is-resizing {
+  user-select: none;
+  cursor: col-resize;
+}
+.agent-resizer {
+  width: 8px;
+  min-height: calc(100vh - 130px);
+  position: sticky;
+  top: 66px;
+  cursor: col-resize;
+  border-radius: 99px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.agent-resizer::after {
+  content: '';
+  width: 2px;
+  height: 54px;
+  border-radius: 99px;
+  background: var(--border);
+  transition: background 0.14s, height 0.14s;
+}
+.agent-resizer:hover::after,
+.npc-shell.is-resizing .agent-resizer::after {
+  background: var(--accent);
+  height: 110px;
 }
 .npc-stage { min-width: 0; }
 
 /* Open NPC: [LEFT: Live Statblock] | [CENTER: Character Editor] */
 .npc-editor-wrap {
   display: grid;
-  grid-template-columns: 350px minmax(0, 1fr);
-  gap: 14px;
+  grid-template-columns: 330px minmax(0, 1fr);
+  gap: 12px;
   align-items: start;
 }
 .npc-editor-wrap.no-preview {
@@ -1027,15 +1113,15 @@ async function onExportFoundryJson() {
 .field { display: flex; flex-direction: column; gap: 4px; }
 .lbl { font-size: 12px; font-weight: 600; color: var(--text-muted); }
 
-@media (max-width: 1520px) {
-  .npc-shell { grid-template-columns: minmax(0, 1fr) 420px; }
-  .npc-editor-wrap { grid-template-columns: 310px minmax(0, 1fr); }
+@media (max-width: 1560px) {
+  .npc-editor-wrap { grid-template-columns: 295px minmax(0, 1fr); }
 }
-@media (max-width: 1300px) {
+@media (max-width: 1360px) {
   .npc-editor-wrap { grid-template-columns: minmax(0, 1fr); }
   .npc-preview { position: static; max-height: none; order: 2; }
 }
 @media (max-width: 1040px) {
   .npc-shell { grid-template-columns: minmax(0, 1fr); }
+  .agent-resizer { display: none; }
 }
 </style>

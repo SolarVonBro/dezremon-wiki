@@ -505,7 +505,7 @@ const providerLabel = computed(() =>
         <textarea
           v-model="userPrompt"
           class="input ag-prompt"
-          rows="5"
+          rows="7"
           :disabled="running"
           :placeholder="
             !isEditMode
@@ -770,6 +770,7 @@ const providerLabel = computed(() =>
   overflow: hidden;
   position: sticky;
   top: 66px;
+  min-height: calc(100vh - 132px);
   max-height: calc(100vh - 82px);
 }
 .ag-panel :deep(.gap-xs) { gap: 6px; }
@@ -809,10 +810,10 @@ const providerLabel = computed(() =>
   flex: 1 1 auto;
   min-height: 0;
   overflow-y: auto;
-  padding: 12px 14px 16px;
+  padding: 14px 16px 18px;
   display: flex;
   flex-direction: column;
-  gap: 11px;
+  gap: 13px;
 }
 
 .mode-card {
@@ -890,7 +891,7 @@ const providerLabel = computed(() =>
 .art-attached-meta { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
 .art-attached-name { font-size: 12.5px; font-weight: 600; }
 
-.ag-prompt { font-size: 13px; line-height: 1.48; resize: vertical; min-height: 98px; }
+.ag-prompt { font-size: 13.5px; line-height: 1.52; resize: vertical; min-height: 165px; }
 
 .extra-toggle {
   display: inline-flex; align-items: center; gap: 4px;
@@ -940,7 +941,7 @@ const providerLabel = computed(() =>
 }
 .steps-clear { border: none; background: transparent; color: var(--text-muted); font-size: 11px; cursor: pointer; }
 .steps-clear:hover { color: var(--text); }
-.steps-list { display: flex; flex-direction: column; gap: 4px; max-height: 190px; overflow-y: auto; }
+.steps-list { display: flex; flex-direction: column; gap: 5px; max-height: 260px; overflow-y: auto; }
 .step-row { display: flex; align-items: flex-start; gap: 5px; font-size: 11.5px; line-height: 1.35; }
 .step-row > :first-child { margin-top: 2px; flex-shrink: 0; }
 .step-body { min-width: 0; }
@@ -983,7 +984,7 @@ const providerLabel = computed(() =>
 .spin { animation: agSpin 0.9s linear infinite; }
 @keyframes agSpin { to { transform: rotate(360deg); } }
 
-@media (max-width: 1160px) {
-  .ag-panel { position: static; max-height: none; }
+@media (max-width: 1040px) {
+  .ag-panel { position: static; min-height: 0; max-height: none; }
 }
 </style>
