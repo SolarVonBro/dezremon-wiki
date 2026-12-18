@@ -9,6 +9,8 @@ import { db } from '@/firebase'
 import type { Pf2eNpc } from '@/model/pf2eNpc'
 import { ensureNpcGlossary, ensureNpcMeta, ensureNpcReferences } from './pf2eNpcCatalog'
 import { ensurePf2eItems, ensurePf2eSpells } from './pf2eCatalog'
+import { imageBlob } from './images'
+import { readCharacterAgentContext, type CharacterAgentContext } from './pf2eNpcs'
 import {
   DEFAULT_PF2E_NPC_SYSTEM_PROMPT,
   PF2E_AGENT_TOOL_DEFS,
@@ -282,19 +284,108 @@ export async function listProviderModels(cfg: AgentConfig, signal?: AbortSignal)
   return (Array.isArray(j?.data) ? j.data : []).map((m: any) => String(m?.id || '')).filter(Boolean).slice(0, 80)
 }
 
+export interface AgentImageAttachment {
+  mimeType: string
+  base64: string
+}
+
+/** Loads a world portrait/token image and scales it down to a compact JPEG (<= 768px) for fast multimodal vision input. */
+export async function loadPortraitForVision(wid: string, uid: string, imageId: string): Promise<AgentImageAttachment | null> {
+  if (!wid || !imageId) return null
+  const blob = await imageBlob({ wid, uid, role: 'owner' }, imageId).catch(() => null)
+  if (!blob) return null
+  if (typeof createImageBitmap === 'function' && typeof document !== 'undefined') {
+    try {
+      const bmp = await createImageBitmap(blob)
+      const maxSide = 768
+      const k = Math.min(1, maxSide / Math.max(bmp.width, bmp.height))
+      const w = Math.max(1, Math.round(bmp.width * k))
+      const h = Math.max(1, Math.round(bmp.height * k))
+      const canvas = document.createElement('canvas')
+      canvas.width = w
+      canvas.height = h
+      const ctx = canvas.getContext('2d')!
+      ctx.fillStyle = '#181614'
+      ctx.fillRect(0, 0, w, h)
+      ctx.imageSmoothingQuality = 'high'
+      ctx.drawImage(bmp, 0, 0, w, h)
+      bmp.close()
+      const dataUrl = canvas.toDataURL('image/jpeg', 0.82)
+      const base64 = dataUrl.split(',')[1] || ''
+      if (base64) return { mimeType: 'image/jpeg', base64 }
+    } catch { /* fall back to raw blob */ }
+  }
+  const buf = new Uint8Array(await blob.arrayBuffer())
+  let bin = ''
+  for (let i = 0; i < buf.length; i++) bin += String.fromCharCode(buf[i])
+  return { mimeType: blob.type || 'image/jpeg', base64: btoa(bin) }
+}
+
+function formatExistingContextBlock(npc: Pf2eNpc, wikiCtx: CharacterAgentContext | null): string {
+  const lines: string[] = []
+  const name = wikiCtx?.name || npc.name
+  if (name && name !== 'Новый NPC') lines.push(`Имя: ${name}`)
+  if (wikiCtx?.aliases.length) lines.push(`Другие имена / прозвища: ${wikiCtx.aliases.join(', ')}`)
+  const blurb = npc.blurb?.trim() || wikiCtx?.blurb || ''
+  if (blurb) lines.push(`Титул / роль: ${blurb}`)
+  if (npc.level !== undefined) lines.push(`Текущий уровень в редакторе: ${npc.level}`)
+  if (npc.traits.length) lines.push(`Текущие признаки в редакторе: ${npc.traits.join(', ')}`)
+  if (wikiCtx) {
+    if (wikiCtx.races.length) lines.push(`Раса (из Вики): ${wikiCtx.races.join(', ')}`)
+    const demo = [wikiCtx.sex, wikiCtx.age ? `возраст: ${wikiCtx.age}` : '', wikiCtx.pronouns].filter(Boolean)
+    if (demo.length) lines.push(`Демография: ${demo.join(', ')}`)
+    if (wikiCtx.isDead) lines.push(`Статус в Вики: мёртв(а)`)
+    if (wikiCtx.location) lines.push(`Местонахождение: ${wikiCtx.location}`)
+    if (wikiCtx.families.length) lines.push(`Семья / род: ${wikiCtx.families.join(', ')}`)
+    if (wikiCtx.organisations.length) {
+      lines.push(`Организации: ${wikiCtx.organisations.map((o) => (o.role ? `${o.name} (${o.role})` : o.name)).join('; ')}`)
+    }
+    if (wikiCtx.tags.length) lines.push(`Теги Вики: ${wikiCtx.tags.join(', ')}`)
+    if (wikiCtx.appearance.length) {
+      lines.push(`Внешность: ${wikiCtx.appearance.map((p) => `${p.key}: ${p.value}`).join('; ')}`)
+    }
+    if (wikiCtx.personality.length) {
+      lines.push(`Личность / характер: ${wikiCtx.personality.map((p) => `${p.key}: ${p.value}`).join('; ')}`)
+    }
+    if (wikiCtx.attributes.length) {
+      lines.push(`Доп. атрибуты Вики: ${wikiCtx.attributes.map((a) => `${a.name}${a.isPrivate ? ' [ГМ]' : ''}: ${a.value}`).join('; ')}`)
+    }
+  }
+  const pubLore = npc.publicNotes?.trim() || wikiCtx?.publicNotes || ''
+  if (pubLore) lines.push(`Публичное описание / биография:\n${pubLore.slice(0, 2200)}`)
+  const gmLore = npc.privateNotes?.trim() || wikiCtx?.privateNotes || ''
+  if (gmLore) lines.push(`Заметки и секреты Мастера:\n${gmLore.slice(0, 1800)}`)
+  return lines.join('\n')
+}
+
 export function buildUserPromptMessage(opts: {
   mode: AgentRunMode
   userPrompt: string
   extraInstruction?: string
   currentNpc: Pf2eNpc
+  includeExistingData?: boolean
+  wikiContext?: CharacterAgentContext | null
+  hasPortraitImage?: boolean
 }): string {
   const parts: string[] = []
   if (opts.mode === 'create') {
-    parts.push(`РЕЖИМ: Создание нового NPC Pathfinder 2e с нуля.`)
+    parts.push(`РЕЖИМ: Создание статблока NPC Pathfinder 2e с нуля.`)
     parts.push(`ЗАПРОС МАСТЕРА:\n${opts.userPrompt.trim()}`)
+    if (opts.includeExistingData) {
+      const ctxBlock = formatExistingContextBlock(opts.currentNpc, opts.wikiContext ?? null)
+      if (ctxBlock) {
+        parts.push(
+          `УЖЕ ИМЕЮЩИЕСЯ ДАННЫЕ ОБ ЭТОМ ПЕРСОНАЖЕ (ОБЯЗАТЕЛЬНО УЧТИ ИХ — имя, расу, роль, лор, организации, внешность и секреты):\n${ctxBlock}`,
+        )
+      }
+    }
   } else {
     parts.push(`РЕЖИМ: Редактирование существующего NPC Pathfinder 2e. Сохрани неизменённые части, обнови только то, что просит Мастер (и приведи затронутые числа к балансу GM Core, если изменился уровень или роль).`)
     parts.push(`ЗАПРОС НА ПРАВКУ:\n${opts.userPrompt.trim()}`)
+    if (opts.includeExistingData && opts.wikiContext) {
+      const ctxBlock = formatExistingContextBlock(opts.currentNpc, opts.wikiContext)
+      if (ctxBlock) parts.push(`ДАННЫЕ ПЕРСОНАЖА ИЗ ВИКИ МИРА:\n${ctxBlock}`)
+    }
     const snapshot = {
       name: opts.currentNpc.name,
       nameEn: opts.currentNpc.nameEn,
@@ -324,10 +415,15 @@ export function buildUserPromptMessage(opts: {
     }
     parts.push(`ТЕКУЩИЙ NPC (JSON):\n\`\`\`json\n${JSON.stringify(snapshot, null, 2)}\n\`\`\``)
   }
+  if (opts.hasPortraitImage) {
+    parts.push(
+      `ВИЗУАЛЬНЫЙ АРТ NPC ПРИКРЕПЛЁН К ЭТОМУ СООБЩЕНИЮ. Внимательно изучи изображение перед подбором механик: обрати внимание на доспехи, щит, оружие, магические атрибуты, расу, телосложение, одежду и атмосферу — и отрази это в КБ, ударах, снаряжении, способностях, признаках и описании!`,
+    )
+  }
   if (opts.extraInstruction?.trim()) {
     parts.push(`ДОПОЛНИТЕЛЬНАЯ ИНСТРУКЦИЯ ТОЛЬКО ДЛЯ ЭТОГО ЗАПРОСА:\n${opts.extraInstruction.trim()}`)
   }
-  parts.push('Напомню: сначала вызови инструменты (get_gm_core_tables, search_reference_npcs, search_pf2e_glossary и т. д.), затем верни один валидный JSON { "summary": "...", "npc": { ... } }.')
+  parts.push('Напомню: сначала вызови нужные инструменты параллельно (get_gm_core_tables, search_reference_npcs, search_pf2e_glossary и т. д.), затем верни один валидный JSON { "summary": "...", "npc": { ... } }.')
   return parts.join('\n\n')
 }
 
@@ -408,7 +504,7 @@ export async function testAgentConnection(cfg: AgentConfig, signal?: AbortSignal
   return { ok: true, reply: out, latencyMs: Date.now() - t0 }
 }
 
-/** Runs the full multi-step PF2e NPC AI agent loop with live tool calls and returns a reconciled Pf2eNpc. */
+/** Runs the full multi-step PF2e NPC AI agent loop with live tool calls, optional vision art, and Wiki context. */
 export async function runPf2eNpcAgent(opts: {
   config: AgentConfig
   systemPrompt: string
@@ -416,6 +512,9 @@ export async function runPf2eNpcAgent(opts: {
   extraInstruction?: string
   mode: AgentRunMode
   currentNpc: Pf2eNpc
+  uid?: string
+  includeArt?: boolean
+  includeExistingData?: boolean
   datasets?: AgentDatasets
   signal?: AbortSignal
   onStep?: (step: AgentStepLog) => void
@@ -437,21 +536,49 @@ export async function runPf2eNpcAgent(opts: {
   pushStep('info', 'Загрузка базы PF2e 6.12.4 (таблицы GM Core, глоссарий, NPC Core, заклинания, предметы)…')
   const datasets = opts.datasets ?? (await loadAllAgentDatasets())
 
+  // Load linked Wiki character context & portrait art if enabled
+  let wikiContext: CharacterAgentContext | null = null
+  const wantContext = opts.includeExistingData !== false
+  if (wantContext && opts.currentNpc.entityId && opts.currentNpc.worldId) {
+    wikiContext = await readCharacterAgentContext(opts.currentNpc.worldId, opts.currentNpc.entityId).catch(() => null)
+    if (wikiContext) {
+      const factSummary = [
+        wikiContext.races.length ? `раса: ${wikiContext.races.join(', ')}` : '',
+        wikiContext.organisations.length ? `орг.: ${wikiContext.organisations.length}` : '',
+        wikiContext.publicNotes ? 'описание' : '',
+        wikiContext.privateNotes ? 'секреты ГМ' : '',
+      ].filter(Boolean).join(', ')
+      pushStep('info', `Подгружены данные персонажа «${wikiContext.name}» из Вики`, factSummary || undefined)
+    }
+  }
+
+  let portraitImage: AgentImageAttachment | null = null
+  const artId = opts.currentNpc.portraitImageId || opts.currentNpc.tokenImageId || wikiContext?.portraitImageId || null
+  if (opts.includeArt !== false && artId && opts.currentNpc.worldId) {
+    portraitImage = await loadPortraitForVision(opts.currentNpc.worldId, opts.uid || opts.currentNpc.createdBy || '', artId)
+    if (portraitImage) {
+      pushStep('info', 'Арт NPC подготовлен и прикреплён к запросу (анализ изображения)', `${Math.round((portraitImage.base64.length * 3) / 4 / 1024)} КБ JPEG`)
+    }
+  }
+
   const systemPrompt = (opts.systemPrompt || DEFAULT_PF2E_NPC_SYSTEM_PROMPT).trim()
   const userMessage = buildUserPromptMessage({
     mode: opts.mode,
     userPrompt: opts.userPrompt,
     extraInstruction: opts.extraInstruction,
     currentNpc: opts.currentNpc,
+    includeExistingData: wantContext,
+    wikiContext,
+    hasPortraitImage: Boolean(portraitImage),
   })
 
   const usage: AgentUsageStats = { inputTokens: 0, outputTokens: 0, rounds: 0, toolCalls: 0, durationMs: 0 }
 
   let rawFinalText = ''
   if (cfg.provider === 'gemini') {
-    rawFinalText = await runGeminiLoop({ cfg, systemPrompt, userMessage, datasets, usage, pushStep, signal: opts.signal })
+    rawFinalText = await runGeminiLoop({ cfg, systemPrompt, userMessage, portraitImage, datasets, usage, pushStep, signal: opts.signal })
   } else {
-    rawFinalText = await runOpenAiLoop({ cfg, systemPrompt, userMessage, datasets, usage, pushStep, signal: opts.signal })
+    rawFinalText = await runOpenAiLoop({ cfg, systemPrompt, userMessage, portraitImage, datasets, usage, pushStep, signal: opts.signal })
   }
 
   pushStep('info', 'Проверка JSON, баланса GM Core и официальных UUID Foundry PF2e…')
@@ -489,14 +616,19 @@ async function runGeminiLoop(ctx: {
   cfg: AgentConfig
   systemPrompt: string
   userMessage: string
+  portraitImage?: AgentImageAttachment | null
   datasets: AgentDatasets
   usage: AgentUsageStats
   pushStep: (kind: AgentStepLog['kind'], title: string, detail?: string) => void
   signal?: AbortSignal
 }): Promise<string> {
-  const { cfg, systemPrompt, userMessage, datasets, usage, pushStep, signal } = ctx
+  const { cfg, systemPrompt, userMessage, portraitImage, datasets, usage, pushStep, signal } = ctx
   const url = resolveGeminiEndpoint(cfg)
-  const contents: Array<{ role: 'user' | 'model'; parts: any[] }> = [{ role: 'user', parts: [{ text: userMessage }] }]
+  const initialParts: any[] = [{ text: userMessage }]
+  if (portraitImage) {
+    initialParts.push({ inlineData: { mimeType: portraitImage.mimeType, data: portraitImage.base64 } })
+  }
+  const contents: Array<{ role: 'user' | 'model'; parts: any[] }> = [{ role: 'user', parts: initialParts }]
   let allowThinkingConfig = cfg.thinkingLevel !== 'auto'
   const maxRounds = cfg.maxToolRounds
 
@@ -613,20 +745,27 @@ async function runOpenAiLoop(ctx: {
   cfg: AgentConfig
   systemPrompt: string
   userMessage: string
+  portraitImage?: AgentImageAttachment | null
   datasets: AgentDatasets
   usage: AgentUsageStats
   pushStep: (kind: AgentStepLog['kind'], title: string, detail?: string) => void
   signal?: AbortSignal
 }): Promise<string> {
-  const { cfg, systemPrompt, userMessage, datasets, usage, pushStep, signal } = ctx
+  const { cfg, systemPrompt, userMessage, portraitImage, datasets, usage, pushStep, signal } = ctx
   const url = resolveOpenAiEndpoint(cfg)
   const tools = PF2E_AGENT_TOOL_DEFS.map((t) => ({
     type: 'function',
     function: { name: t.name, description: t.description, parameters: t.parameters },
   }))
+  const userContent: any = portraitImage
+    ? [
+        { type: 'text', text: userMessage },
+        { type: 'image_url', image_url: { url: `data:${portraitImage.mimeType};base64,${portraitImage.base64}` } },
+      ]
+    : userMessage
   const messages: any[] = [
     { role: 'system', content: systemPrompt },
-    { role: 'user', content: userMessage },
+    { role: 'user', content: userContent },
   ]
   const headers: Record<string, string> = {
     'Content-Type': 'application/json',

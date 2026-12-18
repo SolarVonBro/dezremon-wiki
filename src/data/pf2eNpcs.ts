@@ -152,6 +152,103 @@ export interface CharacterWikiSnapshot {
   privateNotes: string
 }
 
+export interface CharacterAgentContext extends CharacterWikiSnapshot {
+  aliases: string[]
+  age: string
+  sex: string
+  pronouns: string
+  isDead: boolean
+  location: string
+  races: string[]
+  families: string[]
+  organisations: Array<{ name: string; role: string }>
+  appearance: Array<{ key: string; value: string }>
+  personality: Array<{ key: string; value: string }>
+  tags: string[]
+  attributes: Array<{ name: string; value: string; isPrivate?: boolean }>
+}
+
+async function resolveEntityNames(wid: string, ids: string[]): Promise<Map<string, string>> {
+  const unique = [...new Set(ids.filter((x) => typeof x === 'string' && x.trim()))]
+  const out = new Map<string, string>()
+  if (!unique.length) return out
+  const snaps = await Promise.all(unique.map((id) => getDoc(docRef(wid, 'entities', id)).catch(() => null)))
+  snaps.forEach((s, i) => {
+    if (s?.exists()) {
+      const name = String(s.data()?.name || '').trim()
+      if (name) out.set(unique[i], name)
+    }
+  })
+  return out
+}
+
+/** Reads rich Wiki context of a linked character (fields, race, family, orgs, tags, attributes, body, secrets) for the AI agent. */
+export async function readCharacterAgentContext(wid: string, entityId: string): Promise<CharacterAgentContext | null> {
+  const [eSnap, bSnap, sSnap, orgSnap] = await Promise.all([
+    getDoc(docRef(wid, 'entities', entityId)).catch(() => null),
+    getDoc(docRef(wid, 'bodies', entityId)).catch(() => null),
+    getDoc(docRef(wid, 'secrets', entityId)).catch(() => null),
+    getDocs(query(coll(wid, 'orgMembers'), where('characterId', '==', entityId))).catch(() => null),
+  ])
+  if (!eSnap?.exists()) return null
+  const ent = eSnap.data() as Partial<Entity>
+  const f = (ent.fields && typeof ent.fields === 'object' ? ent.fields : {}) as Record<string, any>
+
+  const refIds: string[] = []
+  if (typeof f.locationId === 'string') refIds.push(f.locationId)
+  if (Array.isArray(f.raceIds)) refIds.push(...f.raceIds)
+  if (Array.isArray(f.familyIds)) refIds.push(...f.familyIds)
+  if (Array.isArray(ent.tagIds)) refIds.push(...ent.tagIds)
+  const orgRows = (orgSnap?.docs ?? []).map((d) => d.data() as { organisationId?: string; role?: string; deleted?: boolean }).filter((r) => !r.deleted && r.organisationId)
+  for (const r of orgRows) if (r.organisationId) refIds.push(r.organisationId)
+
+  const names = await resolveEntityNames(wid, refIds)
+
+  const bodyHtml = bSnap?.exists() ? String(bSnap.data()?.html ?? '') : ''
+  const secData = sSnap?.exists() ? sSnap.data() : null
+  const gmNotes = typeof secData?.gmNotes === 'string' ? secData.gmNotes.trim() : ''
+  const secretBlocks = typeof secData?.html === 'string' ? extractSecretBlocksText(secData.html) : ''
+  const privateNotes = [gmNotes, secretBlocks].filter(Boolean).join('\n\n')
+
+  const pairs = (v: unknown): Array<{ key: string; value: string }> =>
+    Array.isArray(v)
+      ? v.filter((x) => x && (x.key || x.value)).map((x) => ({ key: String(x.key || '').trim(), value: String(x.value || '').trim() }))
+      : []
+
+  const pubAttrs = Array.isArray(ent.attributes)
+    ? ent.attributes.filter((a) => a && a.kind !== 'section' && a.value).map((a) => ({ name: a.name, value: String(a.value) }))
+    : []
+  const secAttrs = Array.isArray(secData?.attributes)
+    ? secData.attributes.filter((a: any) => a && a.kind !== 'section' && a.value).map((a: any) => ({ name: String(a.name || ''), value: String(a.value), isPrivate: true }))
+    : []
+
+  const title = typeof f.title === 'string' ? f.title.trim() : ''
+  const tooltip = typeof ent.tooltip === 'string' ? ent.tooltip.trim() : ''
+
+  return {
+    name: (ent.name || '').trim() || 'Новый NPC',
+    blurb: title || tooltip,
+    portraitImageId: ent.imageId ?? null,
+    publicNotes: wikiHtmlToPlainNotes(bodyHtml),
+    privateNotes,
+    aliases: Array.isArray(ent.aliases) ? ent.aliases.filter(Boolean) : [],
+    age: typeof f.age === 'string' ? f.age.trim() : '',
+    sex: typeof f.sex === 'string' ? f.sex.trim() : '',
+    pronouns: typeof f.pronouns === 'string' ? f.pronouns.trim() : '',
+    isDead: Boolean(f.isDead),
+    location: typeof f.locationId === 'string' ? (names.get(f.locationId) ?? '') : '',
+    races: Array.isArray(f.raceIds) ? f.raceIds.map((id: string) => names.get(id)).filter((x): x is string => Boolean(x)) : [],
+    families: Array.isArray(f.familyIds) ? f.familyIds.map((id: string) => names.get(id)).filter((x): x is string => Boolean(x)) : [],
+    organisations: orgRows
+      .map((r) => ({ name: names.get(r.organisationId!) ?? '', role: String(r.role || '').trim() }))
+      .filter((o) => o.name),
+    appearance: pairs(f.appearance),
+    personality: pairs(f.personality),
+    tags: Array.isArray(ent.tagIds) ? ent.tagIds.map((id: string) => names.get(id)).filter((x): x is string => Boolean(x)) : [],
+    attributes: [...pubAttrs, ...secAttrs],
+  }
+}
+
 /** Reads an existing world character's portrait, title, public body, and GM secrets/notes. */
 export async function readCharacterWikiData(wid: string, entityId: string, fallbackEntity?: Partial<Entity>): Promise<CharacterWikiSnapshot> {
   const [eSnap, bSnap, sSnap] = await Promise.all([

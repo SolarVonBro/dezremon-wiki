@@ -473,6 +473,42 @@ function onApplyAgentNpc(nextNpc: Pf2eNpc, summary: string) {
   if (summary) console.info('[PF2e NPC Agent]', summary)
 }
 
+async function onCreateNewFromAgent(generatedNpc: Pf2eNpc, summary: string, carryArt: boolean) {
+  if (!selectedWid.value || !uid.value) return
+  try {
+    const {
+      id: _oldId,
+      worldId: _oldWid,
+      entityId: _oldEid,
+      createdAt: _cAt,
+      updatedAt: _uAt,
+      createdBy: _cBy,
+      updatedBy: _uBy,
+      foundrySync: _fs,
+      ...rest
+    } = generatedNpc
+    const created = await createPf2eNpcWithCharacter({
+      wid: selectedWid.value,
+      uid: uid.value,
+      name: generatedNpc.name,
+      level: generatedNpc.level,
+      existingEntityId: null,
+      initialPatch: {
+        ...rest,
+        portraitImageId: carryArt ? generatedNpc.portraitImageId : null,
+        tokenImageId: carryArt ? generatedNpc.tokenImageId : null,
+      },
+    })
+    worldChars.value = await listWorldCharacters(selectedWid.value).catch(() => worldChars.value)
+    dirty.value = false
+    openNpc(created)
+    toast.success(`Создан новый NPC «${created.name}» и карточка персонажа в мире (видимость: только мастер)`)
+    if (summary) console.info('[PF2e NPC Agent]', summary)
+  } catch (e: any) {
+    toast.error('Не удалось создать нового NPC: ' + (e?.message ?? e))
+  }
+}
+
 function onUndoAgent() {
   if (!preAgentSnapshot.value) return
   draft.value = JSON.parse(JSON.stringify(preAgentSnapshot.value))
@@ -661,8 +697,10 @@ function onUndoAgent() {
       v-if="draft"
       :open="agentOpen"
       :npc="draft"
+      :uid="uid"
       @close="agentOpen = false"
       @apply="onApplyAgentNpc"
+      @create-new="onCreateNewFromAgent"
     />
   </div>
 </template>

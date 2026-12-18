@@ -18,17 +18,20 @@ import {
 } from '@/data/pf2eNpcAgent'
 import { DEFAULT_PF2E_NPC_SYSTEM_PROMPT } from '@/data/pf2eNpcAgentPrompt'
 import { signedMod } from '@/data/pf2eNpcCatalog'
+import Pf2eNpcWorldImg from './Pf2eNpcWorldImg.vue'
 import Icon from '@/components/common/Icon.vue'
 import { toast } from '@/components/common/toast'
 
 const props = defineProps<{
   open: boolean
   npc: Pf2eNpc
+  uid: string
 }>()
 
 const emit = defineEmits<{
   (e: 'close'): void
   (e: 'apply', nextNpc: Pf2eNpc, summary: string): void
+  (e: 'createNew', nextNpc: Pf2eNpc, summary: string, carryArt: boolean): void
 }>()
 
 type ModalTab = 'run' | 'prompt' | 'settings'
@@ -50,6 +53,9 @@ const mode = ref<AgentRunMode>('create')
 const userPrompt = ref('')
 const extraInstruction = ref('')
 const showExtra = ref(false)
+const includeArt = ref(true)
+const includeExistingData = ref(true)
+const lastRunMode = ref<AgentRunMode>('create')
 
 const running = ref(false)
 const steps = ref<AgentStepLog[]>([])
@@ -59,6 +65,10 @@ let abortCtrl: AbortController | null = null
 
 const isFreshNpc = computed(
   () => props.npc.strikes.length === 0 && props.npc.abilities.length === 0 && props.npc.spellcasting.length === 0,
+)
+const artImageId = computed(() => props.npc.portraitImageId || props.npc.tokenImageId || null)
+const hasExistingData = computed(
+  () => Boolean(props.npc.entityId || props.npc.blurb?.trim() || props.npc.publicNotes?.trim() || props.npc.privateNotes?.trim()),
 )
 
 const QUICK_EXAMPLES = [
@@ -74,6 +84,8 @@ watch(
     if (!v) return
     config.value = loadAgentConfig()
     mode.value = isFreshNpc.value ? 'create' : 'edit'
+    includeArt.value = Boolean(artImageId.value)
+    includeExistingData.value = hasExistingData.value
     runError.value = null
     if (!promptLoaded.value) {
       defaultPrompt.value = await loadDefaultSystemPrompt()
@@ -182,6 +194,7 @@ async function onRun() {
   runError.value = null
   result.value = null
   steps.value = []
+  lastRunMode.value = mode.value
   abortCtrl = new AbortController()
   try {
     const res = await runPf2eNpcAgent({
@@ -191,6 +204,9 @@ async function onRun() {
       extraInstruction: extraInstruction.value,
       mode: mode.value,
       currentNpc: props.npc,
+      uid: props.uid,
+      includeArt: includeArt.value && Boolean(artImageId.value),
+      includeExistingData: includeExistingData.value,
       signal: abortCtrl.signal,
       onStep: (st) => {
         steps.value = [...steps.value, st]
@@ -216,6 +232,12 @@ function onCancel() {
 function onApply() {
   if (!result.value) return
   emit('apply', result.value.npc, result.value.summary)
+  emit('close')
+}
+
+function onCreateNew() {
+  if (!result.value) return
+  emit('createNew', result.value.npc, result.value.summary, lastRunMode.value === 'edit')
   emit('close')
 }
 
@@ -273,6 +295,22 @@ const providerLabel = computed(() =>
               </button>
             </div>
             <span class="muted small">Агент сам вызовет таблицы GM Core, глоссарий PF2e 6.12.4 и эталоны NPC Core.</span>
+          </div>
+
+          <div v-if="artImageId || hasExistingData" class="ctx-bar">
+            <div v-if="artImageId" class="ctx-thumb">
+              <Pf2eNpcWorldImg :wid="npc.worldId" :uid="uid" :image-id="artImageId" variant="thumb" :alt="npc.name" />
+            </div>
+            <div class="ctx-checks">
+              <label v-if="artImageId" class="check small">
+                <input v-model="includeArt" type="checkbox" :disabled="running" />
+                <span>Анализировать арт «{{ npc.name }}» (зрение: броня, оружие, внешность)</span>
+              </label>
+              <label v-if="hasExistingData" class="check small">
+                <input v-model="includeExistingData" type="checkbox" :disabled="running" />
+                <span>Учитывать данные «{{ npc.name }}» и Вики (раса, организации, описание, секреты ГМ)</span>
+              </label>
+            </div>
           </div>
 
           <div v-if="mode === 'create'" class="examples-row">
@@ -388,10 +426,31 @@ const providerLabel = computed(() =>
             </div>
 
             <div class="row gap-sm wrap" style="margin-top: 6px">
-              <button type="button" class="btn btn-primary" @click="onApply">
-                <Icon name="check" :size="15" /> Применить к NPC в редакторе
-              </button>
-              <button type="button" class="btn" @click="result = null">Отклонить</button>
+              <template v-if="lastRunMode === 'create' && !isFreshNpc">
+                <button type="button" class="btn btn-primary" @click="onCreateNew">
+                  <Icon name="user-plus" :size="15" /> Создать как нового NPC в мире
+                </button>
+                <button type="button" class="btn" @click="onApply">
+                  <Icon name="check" :size="15" /> Заменить текущего («{{ npc.name }}»)
+                </button>
+              </template>
+              <template v-else-if="lastRunMode === 'create'">
+                <button type="button" class="btn btn-primary" @click="onApply">
+                  <Icon name="check" :size="15" /> Применить к текущему («{{ npc.name }}»)
+                </button>
+                <button type="button" class="btn" @click="onCreateNew">
+                  <Icon name="user-plus" :size="15" /> Создать как отдельного нового NPC
+                </button>
+              </template>
+              <template v-else>
+                <button type="button" class="btn btn-primary" @click="onApply">
+                  <Icon name="check" :size="15" /> Применить правки к «{{ npc.name }}»
+                </button>
+                <button type="button" class="btn" @click="onCreateNew">
+                  <Icon name="copy" :size="15" /> Сохранить как копию (нового NPC)
+                </button>
+              </template>
+              <button type="button" class="btn btn-ghost" @click="result = null">Отклонить</button>
             </div>
           </div>
         </div>
@@ -591,6 +650,17 @@ const providerLabel = computed(() =>
 }
 .seg-btn.active { background: var(--accent); color: var(--accent-fg); font-weight: 700; }
 .examples-row, .presets-row { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; margin-top: 4px; }
+.ctx-bar {
+  display: flex; align-items: center; gap: 10px;
+  padding: 8px 10px; border-radius: 9px;
+  background: var(--surface-2); border: 1px solid var(--border);
+}
+.ctx-thumb {
+  width: 40px; height: 48px; border-radius: 6px; overflow: hidden; flex-shrink: 0;
+  border: 1px solid var(--border); background: var(--surface);
+}
+.ctx-thumb img { width: 100%; height: 100%; object-fit: cover; }
+.ctx-checks { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
 .ex-chip {
   padding: 3px 8px; border-radius: 99px; font-size: 11.5px;
   border: 1px solid var(--border); background: var(--surface-2); color: var(--text); cursor: pointer;
