@@ -22,9 +22,12 @@ import {
   type TableKey,
 } from '@/data/pf2eNpcTables'
 import { uploadNpcImage } from '@/data/pf2eNpcs'
+import { imageBlob } from '@/data/images'
+import { generateAutoTokenBlob } from '@/data/pf2eTokenMaker'
 import { randomId } from '@/data/util'
 import Pf2eNpcTraitSelect from './Pf2eNpcTraitSelect.vue'
 import Pf2eNpcWorldImg from './Pf2eNpcWorldImg.vue'
+import Pf2eTokenMakerModal from './Pf2eTokenMakerModal.vue'
 import Icon from '@/components/common/Icon.vue'
 import { toast } from '@/components/common/toast'
 import type { BrowserTab } from './Pf2eNpcGlossaryModal.vue'
@@ -56,7 +59,9 @@ const emit = defineEmits<{
 
 type EditorTab = 'basics' | 'stats' | 'skills' | 'strikes' | 'abilities' | 'spells' | 'gear' | 'lore'
 const tab = ref<EditorTab>('basics')
-const uploading = ref<'portrait' | 'token' | null>(null)
+const uploading = ref<'portrait' | 'token' | 'genToken' | null>(null)
+const autoTokenOnPortrait = ref(true)
+const tokenMakerOpen = ref(false)
 const showCharLinker = ref(false)
 const ruleErrors = ref<Record<string, string>>({})
 const openRuleBox = ref<Record<string, boolean>>({})
@@ -105,13 +110,75 @@ async function onPickImage(kind: 'portrait' | 'token', ev: Event) {
   uploading.value = kind
   try {
     const imageId = await uploadNpcImage(props.npc.worldId, props.uid, file, kind, props.npc.name)
+    let generatedTokenId: string | null = null
+    if (kind === 'portrait' && autoTokenOnPortrait.value) {
+      try {
+        const tokenBlob = await generateAutoTokenBlob(file)
+        generatedTokenId = await uploadNpcImage(props.npc.worldId, props.uid, tokenBlob, 'token', props.npc.name)
+      } catch (err) {
+        console.warn('[pf2eTokenMaker] Auto-token failed:', err)
+      }
+    }
     mutate((d) => {
-      if (kind === 'portrait') d.portraitImageId = imageId
-      else d.tokenImageId = imageId
+      if (kind === 'portrait') {
+        d.portraitImageId = imageId
+        if (generatedTokenId) {
+          d.tokenImageId = generatedTokenId
+          d.tokenConfig = { ...(d.tokenConfig || {}), ringEnabled: false }
+        }
+      } else {
+        d.tokenImageId = imageId
+      }
     })
-    toast.success(kind === 'portrait' ? 'Портрет загружен (видимость: только мастер)' : 'Токен загружен (видимость: только мастер)')
+    toast.success(
+      kind === 'portrait'
+        ? generatedTokenId
+          ? 'Портрет загружен и токен сгенерирован автоматически!'
+          : 'Портрет загружен (видимость: только мастер)'
+        : 'Токен загружен (видимость: только мастер)',
+    )
   } catch (e: any) {
     toast.error('Не удалось загрузить изображение: ' + (e?.message ?? e))
+  } finally {
+    uploading.value = null
+  }
+}
+
+async function onQuickGenerateToken() {
+  if (!props.npc.portraitImageId) {
+    tokenMakerOpen.value = true
+    return
+  }
+  uploading.value = 'genToken'
+  try {
+    const blob = await imageBlob({ wid: props.npc.worldId, uid: props.uid, role: 'owner' }, props.npc.portraitImageId)
+    if (!blob) throw new Error('Не удалось прочитать файл портрета')
+    const tokenBlob = await generateAutoTokenBlob(blob)
+    const tokenId = await uploadNpcImage(props.npc.worldId, props.uid, tokenBlob, 'token', props.npc.name)
+    mutate((d) => {
+      d.tokenImageId = tokenId
+      d.tokenConfig = { ...(d.tokenConfig || {}), ringEnabled: false }
+    })
+    toast.success('Токен сгенерирован из портрета (не забудьте сохранить NPC)')
+  } catch (e: any) {
+    toast.error('Не удалось сгенерировать токен: ' + (e?.message ?? e))
+  } finally {
+    uploading.value = null
+  }
+}
+
+async function onApplyTokenMaker(tokenBlob: Blob) {
+  uploading.value = 'genToken'
+  try {
+    const tokenId = await uploadNpcImage(props.npc.worldId, props.uid, tokenBlob, 'token', props.npc.name)
+    mutate((d) => {
+      d.tokenImageId = tokenId
+      d.tokenConfig = { ...(d.tokenConfig || {}), ringEnabled: false }
+    })
+    tokenMakerOpen.value = false
+    toast.success('Токен сохранён в слот NPC (нажмите «Сохранить» для записи в базу)')
+  } catch (e: any) {
+    toast.error('Ошибка сохранения токена: ' + (e?.message ?? e))
   } finally {
     uploading.value = null
   }
@@ -471,21 +538,17 @@ function rateClass(r: ReturnType<typeof rateNumericStat>) {
                 <Icon name="upload" :size="14" /> {{ uploading === 'portrait' ? 'Загрузка…' : 'Загрузить портрет' }}
                 <input type="file" accept="image/*" hidden :disabled="!!uploading" @change="onPickImage('portrait', $event)" />
               </label>
-              <button
-                v-if="npc.portraitImageId"
-                type="button"
-                class="btn btn-sm"
-                @click="mutate((d) => (d.tokenImageId = d.portraitImageId))"
-              >
-                <Icon name="copy" :size="13" /> Использовать как токен
-              </button>
+              <label class="check small" style="margin: 2px 0">
+                <input v-model="autoTokenOnPortrait" type="checkbox" :disabled="!!uploading" />
+                <span>Сразу создать токен из портрета</span>
+              </label>
               <button
                 v-if="npc.portraitImageId"
                 type="button"
                 class="btn btn-sm btn-danger-soft"
                 @click="mutate((d) => (d.portraitImageId = null))"
               >
-                Убрать
+                Убрать портрет
               </button>
             </div>
           </div>
@@ -494,21 +557,35 @@ function rateClass(r: ReturnType<typeof rateNumericStat>) {
         <div class="art-card">
           <div class="art-head">
             <b>Токен для Foundry VTT</b>
-            <span class="muted small">Отдельный слот (задел под авто-генератор)</span>
+            <span class="muted small">Авто-удаление фона и 3D-вылет деталей (без ИИ)</span>
           </div>
           <div class="art-body">
-            <div
-              class="art-preview token-box"
-              :style="npc.tokenConfig?.ringEnabled ? { borderColor: npc.tokenConfig.ringColor, borderWidth: '3px' } : {}"
-            >
+            <div class="art-preview token-box">
               <Pf2eNpcWorldImg v-if="npc.tokenImageId" :wid="npc.worldId" :uid="uid" :image-id="npc.tokenImageId" variant="thumb" :alt="npc.name" />
               <Icon v-else name="circle-dot" :size="32" class="muted" />
             </div>
             <div class="stack-xs grow">
-              <label class="btn btn-sm" style="cursor: pointer; justify-content: center">
-                <Icon name="upload" :size="14" /> {{ uploading === 'token' ? 'Загрузка…' : 'Загрузить токен' }}
-                <input type="file" accept="image/*" hidden :disabled="!!uploading" @change="onPickImage('token', $event)" />
-              </label>
+              <div class="row gap-xs">
+                <button
+                  type="button"
+                  class="btn btn-sm btn-primary grow"
+                  :disabled="!!uploading"
+                  title="Автоматически убрать фон у портрета и собрать 3D-токен в рамке"
+                  @click="onQuickGenerateToken"
+                >
+                  <Icon :name="uploading === 'genToken' ? 'refresh-cw' : 'sparkles'" :size="13" :class="{ spin: uploading === 'genToken' }" />
+                  {{ uploading === 'genToken' ? 'Генерация…' : 'Создать токен' }}
+                </button>
+                <button
+                  type="button"
+                  class="btn btn-sm"
+                  :disabled="!!uploading"
+                  title="Открыть редактор токена (масштаб, сдвиг, оттенок рамки, фон, кисть)"
+                  @click="tokenMakerOpen = true"
+                >
+                  <Icon name="sliders-horizontal" :size="13" /> Настроить
+                </button>
+              </div>
               <div class="row gap-xs">
                 <select
                   class="input input-sm grow"
@@ -519,17 +596,14 @@ function rateClass(r: ReturnType<typeof rateNumericStat>) {
                   <option value="0">Нейтральный (0)</option>
                   <option value="1">Дружелюбный (+1)</option>
                 </select>
-                <input
-                  type="color"
-                  title="Цвет кольца токена"
-                  style="width: 34px; height: 30px; padding: 2px; border-radius: 6px; border: 1px solid var(--border); background: var(--surface)"
-                  :value="npc.tokenConfig?.ringColor || '#c9a227'"
-                  @input="mutate((d) => { d.tokenConfig = { ...(d.tokenConfig || {}), ringEnabled: true, ringColor: ($event.target as HTMLInputElement).value } })"
-                />
+                <label class="btn btn-sm" style="cursor: pointer" title="Загрузить готовый файл токена вручную">
+                  <Icon name="upload" :size="13" />
+                  <input type="file" accept="image/*" hidden :disabled="!!uploading" @change="onPickImage('token', $event)" />
+                </label>
+                <button v-if="npc.tokenImageId" type="button" class="btn btn-sm btn-danger-soft" title="Убрать токен" @click="mutate((d) => (d.tokenImageId = null))">
+                  <Icon name="trash2" :size="13" />
+                </button>
               </div>
-              <button v-if="npc.tokenImageId" type="button" class="btn btn-sm btn-danger-soft" @click="mutate((d) => (d.tokenImageId = null))">
-                Убрать токен
-              </button>
             </div>
           </div>
         </div>
@@ -1116,6 +1190,17 @@ function rateClass(r: ReturnType<typeof rateNumericStat>) {
         </button>
       </div>
     </div>
+
+    <!-- Interactive Token Maker Modal -->
+    <Pf2eTokenMakerModal
+      :open="tokenMakerOpen"
+      :wid="npc.worldId"
+      :uid="uid"
+      :npc-name="npc.name"
+      :portrait-image-id="npc.portraitImageId"
+      @close="tokenMakerOpen = false"
+      @apply="onApplyTokenMaker"
+    />
   </div>
 </template>
 
@@ -1166,7 +1251,20 @@ function rateClass(r: ReturnType<typeof rateNumericStat>) {
 .art-preview { display: flex; align-items: center; justify-content: center; overflow: hidden; background: var(--surface); border: 1px solid var(--border); flex-shrink: 0; }
 .art-preview img { width: 100%; height: 100%; object-fit: cover; }
 .portrait-box { width: 68px; height: 84px; border-radius: 7px; }
-.token-box { width: 70px; height: 70px; border-radius: 50%; }
+.token-box {
+  width: 80px; height: 80px; border-radius: 10px; padding: 2px;
+  background-color: #1c1a20;
+  background-image:
+    linear-gradient(45deg, #27242d 25%, transparent 25%),
+    linear-gradient(-45deg, #27242d 25%, transparent 25%),
+    linear-gradient(45deg, transparent 75%, #27242d 75%),
+    linear-gradient(-45deg, transparent 75%, #27242d 75%);
+  background-size: 12px 12px;
+  background-position: 0 0, 0 6px, 6px -6px, -6px 0;
+}
+.token-box img { object-fit: contain; }
+.spin { animation: edSpin 0.9s linear infinite; }
+@keyframes edSpin { to { transform: rotate(360deg); } }
 .quick-tiers { display: flex; flex-wrap: wrap; gap: 4px; }
 .qt {
   padding: 2px 6px; border-radius: 5px; font-size: 11px;

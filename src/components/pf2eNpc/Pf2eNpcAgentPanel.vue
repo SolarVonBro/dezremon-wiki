@@ -45,7 +45,7 @@ const props = defineProps<{
 }>()
 
 const emit = defineEmits<{
-  (e: 'createNew', generatedNpc: Pf2eNpc, summary: string, attachedArtFile: File | null): void
+  (e: 'createNew', generatedNpc: Pf2eNpc, summary: string, portraitArtFile: File | null, tokenArtFile: File | null): void
   (e: 'applyEdit', nextNpc: Pf2eNpc, summary: string): void
   (e: 'closeNpc'): void
   (e: 'undoAgent'): void
@@ -78,6 +78,7 @@ const contextEntityIds = ref<string[]>([])
 const attachedFile = ref<File | null>(null)
 const attachedPreviewUrl = ref<string | null>(null)
 const saveArtAsPortrait = ref(true)
+const autoCreateToken = ref(true)
 const dragOver = ref(false)
 
 // Execution state
@@ -345,8 +346,9 @@ async function onRun() {
 
     if (!wasOpenNpc) {
       const carryPortrait = currentArtFile && saveArtAsPortrait.value ? currentArtFile : null
+      const carryToken = currentArtFile && autoCreateToken.value ? currentArtFile : null
       lastResult.value = { res, action: 'created', npcName: res.npc.name }
-      emit('createNew', res.npc, res.summary, carryPortrait)
+      emit('createNew', res.npc, res.summary, carryPortrait, carryToken)
       setAttachedImage(null)
     } else {
       lastResult.value = { res, action: 'edited', npcName: res.npc.name }
@@ -473,6 +475,10 @@ const providerLabel = computed(() =>
               <label class="check small" style="margin-top: 3px">
                 <input v-model="saveArtAsPortrait" type="checkbox" :disabled="running" />
                 <span>Сохранить как портрет нового NPC</span>
+              </label>
+              <label class="check small">
+                <input v-model="autoCreateToken" type="checkbox" :disabled="running" />
+                <span>Сразу создать токен (без ИИ, с вылетом деталей)</span>
               </label>
             </div>
             <button type="button" class="icon-btn" :disabled="running" title="Убрать изображение" @click="setAttachedImage(null)">

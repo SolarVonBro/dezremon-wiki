@@ -27,6 +27,8 @@ import type { Entity, World } from '@/model/types'
 import type { Pf2eItemIndex, Pf2eSpellIndex } from '@/model/pf2e'
 import type { TableKey } from '@/data/pf2eNpcTables'
 import { buildFoundryActorExportJson } from '@/data/pf2eNpcFoundry'
+import { generateAutoTokenBlob } from '@/data/pf2eTokenMaker'
+import { imageBlob } from '@/data/images'
 import { randomId } from '@/data/util'
 import Pf2eNpcEditor from '@/components/pf2eNpc/Pf2eNpcEditor.vue'
 import Pf2eNpcStatblockPreview from '@/components/pf2eNpc/Pf2eNpcStatblockPreview.vue'
@@ -110,6 +112,8 @@ const createOpen = ref(false)
 const newName = ref('')
 const newLevel = ref(1)
 const newExistingCharId = ref('')
+const newPortraitFile = ref<File | null>(null)
+const newCreateToken = ref(true)
 const creating = ref(false)
 
 // Reference modals
@@ -382,24 +386,51 @@ async function submitCreateNpc() {
   creating.value = true
   try {
     const existingChar = newExistingCharId.value ? worldChars.value.find((c) => c.id === newExistingCharId.value) : null
+    const finalName = newName.value.trim() || existingChar?.name || 'Новый NPC'
+    let portraitImageId: string | null = existingChar?.imageId ?? null
+    let tokenImageId: string | null = null
+
+    if (newPortraitFile.value) {
+      portraitImageId = await uploadNpcImage(selectedWid.value, uid.value, newPortraitFile.value, 'portrait', finalName)
+    }
+
+    if (newCreateToken.value && (newPortraitFile.value || portraitImageId)) {
+      try {
+        const srcBlob: Blob | null = newPortraitFile.value
+          ?? (portraitImageId ? await imageBlob({ wid: selectedWid.value, uid: uid.value, role: 'owner' }, portraitImageId).catch(() => null) : null)
+        if (srcBlob) {
+          const tokBlob = await generateAutoTokenBlob(srcBlob)
+          tokenImageId = await uploadNpcImage(selectedWid.value, uid.value, tokBlob, 'token', finalName)
+        }
+      } catch (err) {
+        console.warn('[pf2eTokenMaker] Auto-token on manual create failed:', err)
+      }
+    }
+
     const npc = await createPf2eNpcWithCharacter({
       wid: selectedWid.value,
       uid: uid.value,
-      name: newName.value.trim() || existingChar?.name || 'Новый NPC',
+      name: finalName,
       level: newLevel.value,
       existingEntityId: newExistingCharId.value || null,
+      initialPatch: {
+        portraitImageId,
+        tokenImageId,
+        ...(tokenImageId ? { tokenConfig: { disposition: -1, ringEnabled: false, ringColor: '#c9a227', scale: 1 } } : {}),
+      },
     })
     createOpen.value = false
     newName.value = ''
     newLevel.value = 1
     newExistingCharId.value = ''
+    newPortraitFile.value = null
     worldEntities.value = await listWorldContextEntities(selectedWid.value).catch(() => worldEntities.value)
     dirty.value = false
     openNpc(npc)
     toast.success(
       existingChar
-        ? `Чарник PF2e создан и привязан к персонажу «${existingChar.name}»`
-        : `NPC «${npc.name}» и сущность в мире (видимость: только мастер) созданы`,
+        ? `Чарник PF2e создан и привязан к персонажу «${existingChar.name}»${tokenImageId ? ' (токен сгенерирован)' : ''}`
+        : `NPC «${npc.name}» создан${tokenImageId ? ' вместе с 3D-токеном' : ''}`,
     )
   } catch (e: any) {
     toast.error('Не удалось создать NPC: ' + (e?.message ?? e))
@@ -556,12 +587,26 @@ function onApplyAgentEdit(nextNpc: Pf2eNpc, summary: string) {
   if (summary) console.info('[PF2e NPC Agent]', summary)
 }
 
-async function onCreateNewFromAgent(generatedNpc: Pf2eNpc, summary: string, attachedArtFile: File | null) {
+async function onCreateNewFromAgent(
+  generatedNpc: Pf2eNpc,
+  summary: string,
+  portraitArtFile: File | null,
+  tokenArtFile: File | null,
+) {
   if (!selectedWid.value || !uid.value) return
   try {
     let portraitImageId: string | null = null
-    if (attachedArtFile) {
-      portraitImageId = await uploadNpcImage(selectedWid.value, uid.value, attachedArtFile, 'portrait', generatedNpc.name).catch(() => null)
+    let tokenImageId: string | null = null
+    if (portraitArtFile) {
+      portraitImageId = await uploadNpcImage(selectedWid.value, uid.value, portraitArtFile, 'portrait', generatedNpc.name).catch(() => null)
+    }
+    if (tokenArtFile) {
+      try {
+        const tokBlob = await generateAutoTokenBlob(tokenArtFile)
+        tokenImageId = await uploadNpcImage(selectedWid.value, uid.value, tokBlob, 'token', generatedNpc.name)
+      } catch (err) {
+        console.warn('[pf2eTokenMaker] Auto-token on AI create failed:', err)
+      }
     }
     const {
       id: _oldId,
@@ -583,13 +628,14 @@ async function onCreateNewFromAgent(generatedNpc: Pf2eNpc, summary: string, atta
       initialPatch: {
         ...rest,
         portraitImageId,
-        tokenImageId: null,
+        tokenImageId,
+        ...(tokenImageId ? { tokenConfig: { ...(rest.tokenConfig || {}), ringEnabled: false } } : {}),
       },
     })
     worldEntities.value = await listWorldContextEntities(selectedWid.value).catch(() => worldEntities.value)
     dirty.value = false
     openNpc(created)
-    toast.success(`Создан новый NPC «${created.name}» и скрытая карточка персонажа в мире`)
+    toast.success(`Создан новый NPC «${created.name}»${tokenImageId ? ' и сгенерирован 3D-токен' : ''} (+ скрытая карточка в мире)`)
     if (summary) console.info('[PF2e NPC Agent]', summary)
   } catch (e: any) {
     toast.error('Не удалось создать нового NPC: ' + (e?.message ?? e))
@@ -859,6 +905,25 @@ async function onExportFoundryJson() {
               <option value="">✨ Создать нового персонажа в мире (видимость: только мастер)</option>
               <option v-for="c in worldChars" :key="c.id" :value="c.id">Привязать к существующему: {{ c.name }}</option>
             </select>
+          </label>
+          <div class="field">
+            <span class="lbl">Портрет (опционально)</span>
+            <div class="row gap-sm wrap">
+              <label class="btn btn-sm" style="cursor: pointer">
+                <Icon name="upload" :size="13" /> {{ newPortraitFile ? newPortraitFile.name : 'Выбрать изображение…' }}
+                <input
+                  type="file"
+                  accept="image/*"
+                  hidden
+                  @change="newPortraitFile = ($event.target as HTMLInputElement).files?.[0] ?? null"
+                />
+              </label>
+              <button v-if="newPortraitFile" type="button" class="btn btn-sm" @click="newPortraitFile = null">Убрать</button>
+            </div>
+          </div>
+          <label class="check small">
+            <input v-model="newCreateToken" type="checkbox" />
+            <span>Создать 3D-токен автоматически из портрета (без ИИ)</span>
           </label>
           <div class="row gap-sm" style="justify-content: flex-end">
             <button type="button" class="btn" @click="createOpen = false">Отмена</button>

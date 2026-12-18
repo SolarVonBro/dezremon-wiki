@@ -63,6 +63,9 @@ const {
 const {
   buildAbilityRuleElements, compilePf2eNpcToFoundryActor,
 } = await import('../foundry-module/dezremon-wiki-sync/scripts/pf2e-npc-import.mjs')
+const {
+  RING_CY, RING_OUTER_R, computeAutoTokenFrame, segmentPortraitMask,
+} = await import('../src/data/pf2eTokenMaker.ts')
 
 let passed = 0
 let failed = 0
@@ -1512,6 +1515,62 @@ await testAsync('Stage 3: Foundry PF2e 6.12.4 Actor compiler (UUID resolution, A
   assert.equal(customRec.npc.spellcasting[0].spells[0].compendiumUuid, 'Compendium.dezremon-materialy-test.spells.Item.customSp01')
   assert.equal(customRec.npc.equipment[0].compendiumUuid, 'Compendium.dezremon-materialy-test.items.Item.customEq01')
   assert.equal(customRec.reusedUuidsCount, 3)
+})
+
+test('Zero-AI PF2e Token Maker: portrait segmentation, transparent PNG shortcut, auto-framing & template assets', () => {
+  // 1. Static PSD template assets exist and are compact
+  const tokenDir = path.join(process.cwd(), 'public/assets/pf2e-token')
+  assert.ok(fs.existsSync(path.join(tokenDir, 'ring.webp')), 'ring.webp missing')
+  assert.ok(fs.existsSync(path.join(tokenDir, 'backdrop.webp')), 'backdrop.webp missing')
+  assert.ok(fs.statSync(path.join(tokenDir, 'ring.webp')).size > 5000)
+  assert.ok(fs.statSync(path.join(tokenDir, 'backdrop.webp')).size > 2000)
+
+  // 2. Synthetic portrait (dark-armored bust with finished head at top, cropped bottom on light grey bg)
+  const w = 120, h = 150
+  const rgba = new Uint8ClampedArray(w * h * 4)
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      const i = (y * w + x) * 4
+      // Light uniform grey background
+      let r = 220, g = 224, b = 228
+      // Head circle centered at (60, 48), radius 24
+      const inHead = Math.hypot(x - 60, y - 48) <= 24
+      // Shoulders/torso from y=70..149, x=22..98 (touches bottom edge -> botCropped!)
+      const inBody = y >= 68 && Math.abs(x - 60) <= 38
+      if (inHead) { r = 195; g = 140; b = 120 }
+      if (inBody) { r = 42; g = 34; b = 58 }
+      rgba[i] = r; rgba[i + 1] = g; rgba[i + 2] = b; rgba[i + 3] = 255
+    }
+  }
+  const seg = segmentPortraitMask(rgba, w, h, 50)
+  assert.equal(seg.alreadyCutout, false)
+  // Corners must be transparent background
+  assert.ok(seg.alpha[2 * w + 2] < 0.1, 'top-left corner must be background')
+  assert.ok(seg.alpha[2 * w + (w - 3)] < 0.1, 'top-right corner must be background')
+  // Head & torso must be opaque foreground
+  assert.ok(seg.alpha[48 * w + 60] > 0.9, 'face center must be foreground')
+  assert.ok(seg.alpha[110 * w + 60] > 0.9, 'torso center must be foreground')
+
+  const frame = computeAutoTokenFrame(seg)
+  assert.equal(frame.topCropped, false, 'finished head at top must not be marked cropped')
+  assert.equal(frame.botCropped, true, 'torso touching bottom edge must be marked cropped')
+  assert.equal(frame.recommendedBackdrop, 'dark', 'uniform grey bg recommends dark template backdrop')
+  // Top of head should be positioned slightly ABOVE the outer ring top for pop-out effect
+  const headTopInToken = frame.drawY + 24 * frame.scale
+  assert.ok(headTopInToken < RING_CY - RING_OUTER_R + 6, 'finished head should pop cleanly above ring top')
+
+  // 3. Already-transparent PNG preserves existing alpha untouched
+  const trans = new Uint8ClampedArray(60 * 60 * 4)
+  for (let y = 15; y < 55; y++) {
+    for (let x = 15; x < 45; x++) {
+      const i = (y * 60 + x) * 4
+      trans[i] = 180; trans[i + 1] = 60; trans[i + 2] = 60; trans[i + 3] = 255
+    }
+  }
+  const segT = segmentPortraitMask(trans, 60, 60, 50)
+  assert.equal(segT.alreadyCutout, true)
+  assert.equal(segT.alpha[0], 0)
+  assert.equal(segT.alpha[30 * 60 + 30], 1)
 })
 
 console.log(`\n${passed} passed, ${failed} failed`)
