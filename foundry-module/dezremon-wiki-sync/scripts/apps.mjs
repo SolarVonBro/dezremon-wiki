@@ -197,10 +197,12 @@ export class DezremonEntityWindow extends Application {
   }
 
   static get defaultOptions() {
+    const w = typeof window !== 'undefined' ? Math.max(540, Math.min(720, window.innerWidth - 120)) : 720
+    const h = typeof window !== 'undefined' ? Math.max(440, Math.min(640, window.innerHeight - 100)) : 640
     return foundry.utils.mergeObject(super.defaultOptions, {
       classes: ['dw-app', 'dw-entity-win'],
-      width: 720,
-      height: 640,
+      width: w,
+      height: h,
       resizable: true,
       minimizable: true,
       popOut: true,
@@ -358,11 +360,13 @@ export class DezremonWikiBrowser extends Application {
   }
 
   static get defaultOptions() {
+    const w = typeof window !== 'undefined' ? Math.max(720, Math.min(1080, window.innerWidth - 360)) : 1080
+    const h = typeof window !== 'undefined' ? Math.max(520, Math.min(740, window.innerHeight - 100)) : 740
     return foundry.utils.mergeObject(super.defaultOptions, {
       classes: ['dw-app', 'dw-browser-win'],
       title: 'Вики сеттинга',
-      width: 1080,
-      height: 740,
+      width: w,
+      height: h,
       resizable: true,
       minimizable: true,
       popOut: true,
@@ -1271,11 +1275,13 @@ export class DezremonApplyDialog extends Application {
   }
 
   static get defaultOptions() {
+    const w = typeof window !== 'undefined' ? Math.max(520, Math.min(660, window.innerWidth - 100)) : 650
+    const h = typeof window !== 'undefined' ? Math.max(480, Math.min(640, window.innerHeight - 90)) : 640
     return foundry.utils.mergeObject(super.defaultOptions, {
       classes: ['dw-app', 'dw-apply-win'],
       title: 'Добавить описание в сущность Foundry',
-      width: 650,
-      height: 660,
+      width: w,
+      height: h,
       resizable: true,
       minimizable: false,
       popOut: true,

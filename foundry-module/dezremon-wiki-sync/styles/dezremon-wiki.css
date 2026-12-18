@@ -1131,9 +1131,15 @@
   font-size: 13.5px;
 }
 .dw-apply-tabs { display: flex; gap: 5px; flex-wrap: wrap; }
+.dw-apply-head .dw-search-box {
+  flex: none;
+  width: 100%;
+  min-width: 0;
+  height: 30px;
+}
 .dw-apply-list {
-  flex: 1 1 auto;
-  min-height: 150px;
+  flex: 1 1 180px;
+  min-height: 120px;
   overflow-y: auto;
   padding: 6px;
   border-bottom: 1px solid var(--dw-border);
