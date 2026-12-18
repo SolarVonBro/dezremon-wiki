@@ -66,6 +66,12 @@ const {
 const {
   RING_CY, RING_OUTER_R, computeAutoTokenFrame, decodeManualMaskRle, encodeManualMaskRle, segmentPortraitMask,
 } = await import('../src/data/pf2eTokenMaker.ts')
+const {
+  buildCanonicalPageUrl, buildMappingOverview, extractInfoboxes, isInfoboxTemplate, isNoiseCategory,
+  isSkipCategory, normalizeFandomImageUrl, planFandomImport, resolvePageType,
+} = await import('../src/data/fandom/convert.ts')
+const { parseFandomUrl, parsePageListInput } = await import('../src/data/fandom/api.ts')
+const { parseHtmlFragment } = await import('../src/data/fandom/htmlTree.ts')
 
 let passed = 0
 let failed = 0
@@ -1725,6 +1731,313 @@ await testAsync('Foundry PF2e Aura World Effects, Custom Ability Effects, Sneak 
   const sneakDice = sneakItem.system.rules.find((r) => r.key === 'DamageDice')
   assert.equal(sneakDice.diceNumber, 2)
   assert.equal(sneakDice.dieSize, 'd6')
+})
+
+console.log('\n13. Fandom Wiki Importer (URL, HTML Tree, Infoboxes, Relations, Mentions, Dedupe)')
+test('parseFandomUrl and parsePageListInput handle RU/EN subdomains, subpaths, articles, categories, and mixed lists', () => {
+  const u1 = parseFandomUrl('witcher')
+  assert.equal(u1.apiUrl, 'https://witcher.fandom.com/api.php')
+  assert.equal(u1.initialPage, null)
+
+  const u2 = parseFandomUrl('witcher.fandom.com/ru')
+  assert.equal(u2.apiUrl, 'https://witcher.fandom.com/ru/api.php')
+  assert.equal(u2.langPath, '/ru')
+
+  const u3 = parseFandomUrl('https://vedmak.fandom.com/wiki/%D0%93%D0%B5%D1%80%D0%B0%D0%BB%D1%8C%D1%82_%D0%B8%D0%B7_%D0%A0%D0%B8%D0%B2%D0%B8%D0%B8')
+  assert.equal(u3.apiUrl, 'https://vedmak.fandom.com/api.php')
+  assert.equal(u3.initialPage, 'Геральт из Ривии')
+
+  const u4 = parseFandomUrl('https://vedmak.fandom.com/wiki/Категория:Персонажи')
+  assert.equal(u4.initialCategory, 'Персонажи')
+  assert.equal(u4.initialPage, null)
+
+  const list = parsePageListInput(
+    'Геральт из Ривии\nhttps://vedmak.fandom.com/wiki/%D0%92%D1%8B%D0%B7%D0%B8%D0%BC%D0%B0#История\nгеральт из ривии\n# comment\nШкола_Волка',
+    { articlePath: '/wiki/$1' },
+  )
+  assert.deepEqual(list, ['Геральт из Ривии', 'Вызима', 'Школа Волка'])
+})
+
+test('normalizeFandomImageUrl strips Vignette thumbs, skips lazy placeholders, preserves SVG/GIF', () => {
+  assert.equal(normalizeFandomImageUrl('data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7'), null)
+  const n1 = normalizeFandomImageUrl('https://static.wikia.nocookie.net/vedmak/images/3/3d/Geralt.png/revision/latest/scale-to-width-down/268?cb=20230101')
+  assert.ok(n1)
+  assert.equal(n1.url, 'https://static.wikia.nocookie.net/vedmak/images/3/3d/Geralt.png/revision/latest/scale-to-width-down/1400?cb=20230101')
+  assert.equal(n1.fallbackUrl, 'https://static.wikia.nocookie.net/vedmak/images/3/3d/Geralt.png/revision/latest?cb=20230101')
+  assert.equal(n1.name, 'Geralt.png')
+
+  const n2 = normalizeFandomImageUrl('https://static.wikia.nocookie.net/vedmak/images/3/3d/Geralt.png/revision/latest/window-crop/width/200?cb=20250202')
+  assert.equal(n1.key, n2.key, 'different crops of the same image must deduplicate to the same key')
+
+  const svg = normalizeFandomImageUrl('https://static.wikia.nocookie.net/wiki/images/a/ab/Crest.svg/revision/latest?cb=1')
+  assert.equal(svg.url, svg.fallbackUrl, 'SVG should not append scale-to-width-down')
+})
+
+test('Type auto-detection, noise/skip categories, and mapping rule priority', () => {
+  assert.equal(isInfoboxTemplate('Шаблон:Персонаж (литература)'), true)
+  assert.equal(isInfoboxTemplate('Template:Infobox settlement'), true)
+  assert.equal(isInfoboxTemplate('Template:Navbox characters'), false)
+  assert.equal(isInfoboxTemplate('Шаблон:Цитата'), false)
+  assert.equal(isNoiseCategory('Избранные статьи'), true)
+  assert.equal(isNoiseCategory('Good articles'), true)
+  assert.equal(isNoiseCategory('Ведьмаки'), false)
+  assert.equal(isSkipCategory('Неоднозначности'), true)
+  assert.equal(isSkipCategory('Voice actors'), true)
+
+  const site = {
+    siteName: 'Ведьмак Вики', lang: 'ru', server: 'https://vedmak.fandom.com', articlePath: '/wiki/$1',
+    apiUrl: 'https://vedmak.fandom.com/api.php', mainPage: 'Заглавная', articlesCount: 100,
+    categoryPrefixes: ['Категория', 'Category'], filePrefixes: ['Файл', 'File'], templatePrefixes: ['Шаблон', 'Template'],
+  }
+  const stubs = [
+    { pageid: 1, title: 'Геральт', length: 1000, categories: ['Ведьмаки', 'Избранные статьи'], hiddenCategories: [], templates: [], infoboxTemplates: ['Персонаж (литература)'], redirects: [], pageImageUrl: null, canonicalUrl: buildCanonicalPageUrl(site, 'Геральт') },
+    { pageid: 2, title: 'Вызима', length: 800, categories: ['Города Темерии'], hiddenCategories: [], templates: [], infoboxTemplates: ['Локация (литература)'], redirects: [], pageImageUrl: null, canonicalUrl: buildCanonicalPageUrl(site, 'Вызима') },
+    { pageid: 3, title: 'Волк (значения)', length: 200, categories: ['Неоднозначности'], hiddenCategories: [], templates: [], infoboxTemplates: [], redirects: [], pageImageUrl: null, canonicalUrl: buildCanonicalPageUrl(site, 'Волк (значения)') },
+  ]
+  const ov = buildMappingOverview(stubs)
+  assert.equal(resolvePageType(stubs[0], ov.defaultConfig), 'character')
+  assert.equal(resolvePageType(stubs[1], ov.defaultConfig), 'location')
+  assert.equal(resolvePageType(stubs[2], ov.defaultConfig), 'skip')
+  assert.equal(ov.defaultConfig.tagCategories['Избранные статьи'], false)
+  assert.equal(ov.defaultConfig.tagCategories['Ведьмаки'], true)
+
+  // Explicit per-page override beats everything including skip category
+  const customCfg = { ...ov.defaultConfig, pageOverrides: { 3: 'note' } }
+  assert.equal(resolvePageType(stubs[2], customCfg), 'note')
+})
+
+test('Two-pass planFandomImport parses Portable Infoboxes, genealogy, orgMembers, @mentions, images, and dedupe/update', () => {
+  const site = {
+    siteName: 'Ведьмак Вики', lang: 'ru', server: 'https://vedmak.fandom.com', articlePath: '/wiki/$1',
+    apiUrl: 'https://vedmak.fandom.com/api.php', mainPage: 'Заглавная', articlesCount: 5,
+    categoryPrefixes: ['Категория', 'Category'], filePrefixes: ['Файл', 'File'], templatePrefixes: ['Шаблон', 'Template'],
+  }
+  const stubs = [
+    {
+      pageid: 10, title: 'Геральт из Ривии', length: 4000,
+      categories: ['Ведьмаки', 'Избранные статьи'], hiddenCategories: [], templates: [],
+      infoboxTemplates: ['Персонаж (литература)'], redirects: ['Геральт', 'Белый Волк'],
+      pageImageUrl: null, canonicalUrl: buildCanonicalPageUrl(site, 'Геральт из Ривии'),
+    },
+    {
+      pageid: 11, title: 'Цири', length: 2500,
+      categories: ['Персонажи'], hiddenCategories: [], templates: [],
+      infoboxTemplates: ['Персонаж (литература)'], redirects: ['Цирилла'],
+      pageImageUrl: null, canonicalUrl: buildCanonicalPageUrl(site, 'Цири'),
+    },
+    {
+      pageid: 12, title: 'Школа Волка', length: 1800,
+      categories: ['Ведьмачьи школы'], hiddenCategories: [], templates: [],
+      infoboxTemplates: ['Организация (литература)'], redirects: [],
+      pageImageUrl: null, canonicalUrl: buildCanonicalPageUrl(site, 'Школа Волка'),
+    },
+    {
+      pageid: 13, title: 'Каэр Морхен', length: 1500,
+      categories: ['Крепости'], hiddenCategories: [], templates: [],
+      infoboxTemplates: ['Локация (литература)'], redirects: [],
+      pageImageUrl: null, canonicalUrl: buildCanonicalPageUrl(site, 'Каэр Морхен'),
+    },
+    {
+      pageid: 14, title: 'Каэдвен', length: 1500,
+      categories: ['Королевства'], hiddenCategories: [], templates: [],
+      infoboxTemplates: ['Локация (литература)'], redirects: [],
+      pageImageUrl: null, canonicalUrl: buildCanonicalPageUrl(site, 'Каэдвен'),
+    },
+  ]
+
+  const geraltHtml = `<div class="mw-parser-output">
+    <aside class="portable-infobox pi-theme-literature">
+      <h2 class="pi-title"><figure><img width="28" height="22" src="https://static.wikia.nocookie.net/vedmak/images/d/db/TinyIcon.png/revision/latest" /></figure> Геральт из Ривии</h2>
+      <div class="pi-image-collection wds-tabber">
+        <div class="wds-tab__content wds-is-current">
+          <figure class="pi-image">
+            <a href="https://static.wikia.nocookie.net/vedmak/images/3/3d/Geralt_W3.png/revision/latest?cb=1">
+              <img class="pi-image-thumbnail" width="270" height="400" data-image-name="Geralt_W3.png" src="https://static.wikia.nocookie.net/vedmak/images/3/3d/Geralt_W3.png/revision/latest/scale-to-width-down/268?cb=1" />
+            </a>
+          </figure>
+        </div>
+      </div>
+      <section class="pi-item pi-group">
+        <h2 class="pi-header">Информация</h2>
+        <div class="pi-item pi-data" data-source="Прозвища"><h3 class="pi-data-label">Прозвища</h3><div class="pi-data-value">Мясник из Блавикена, Gwynbleidd<sup class="reference">[1]</sup></div></div>
+        <div class="pi-item pi-data" data-source="Пол"><h3 class="pi-data-label">Пол</h3><div class="pi-data-value">Мужской</div></div>
+        <div class="pi-item pi-data" data-source="Род занятий"><h3 class="pi-data-label">Род занятий</h3><div class="pi-data-value">Ведьмак</div></div>
+        <div class="pi-item pi-data" data-source="Цвет глаз"><h3 class="pi-data-label">Цвет глаз</h3><div class="pi-data-value">Жёлтые</div></div>
+        <div class="pi-item pi-data" data-source="Принадлежность"><h3 class="pi-data-label">Принадлеж.</h3><div class="pi-data-value"><a href="/wiki/%D0%A8%D0%BA%D0%BE%D0%BB%D0%B0_%D0%92%D0%BE%D0%BB%D0%BA%D0%B0">Школа Волка</a> (мастер)</div></div>
+        <div class="pi-item pi-data" data-source="Резиденция"><h3 class="pi-data-label">Резиденция</h3><div class="pi-data-value"><a href="/wiki/%D0%9A%D0%B0%D1%8D%D1%80_%D0%9C%D0%BE%D1%80%D1%85%D0%B5%D0%BD">Каэр Морхен</a></div></div>
+      </section>
+      <section class="pi-item pi-group">
+        <h2 class="pi-header">Семья</h2>
+        <div class="pi-item pi-data" data-source="Дети"><h3 class="pi-data-label">Дети</h3><div class="pi-data-value"><a href="/wiki/%D0%A6%D0%B8%D1%80%D0%B8">Цири</a> (приёмная дочь)</div></div>
+      </section>
+      <section class="pi-item pi-group">
+        <h2 class="pi-header">Появления</h2>
+        <div class="pi-item pi-data" data-source="Игры"><h3 class="pi-data-label">Игры</h3><div class="pi-data-value">Ведьмак 3</div></div>
+      </section>
+    </aside>
+    <div id="toc" class="toc">Содержание</div>
+    <table class="quote"><tr><td>«Зло — это зло, Стрегобор.»</td></tr></table>
+    <p><b>Геральт</b> воспитывался в крепости <a href="/wiki/%D0%9A%D0%B0%D1%8D%D1%80_%D0%9C%D0%BE%D1%80%D1%85%D0%B5%D0%BD">Каэр Морхен</a> и опекал <a href="/wiki/%D0%A6%D0%B8%D1%80%D0%B8%D0%BB%D0%BB%D0%B0">Цириллу</a><sup class="reference">[1]</sup>. Также бывал в <a href="/wiki/%D0%9D%D0%BE%D0%B2%D0%B8%D0%B3%D1%80%D0%B0%D0%B4">Новиграде</a>.</p>
+    <figure class="mw-halign-right"><noscript><img src="https://static.wikia.nocookie.net/vedmak/images/9/99/Medallion.jpg/revision/latest?cb=2" alt="Медальон" width="300" height="200" /></noscript><img class="lazyload" src="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7" /><figcaption>Волчий медальон</figcaption></figure>
+    <h2>Биография</h2>
+    <p style="color: #eee; background: black;">Текст биографии.</p>
+    <h2>Примечания</h2>
+    <ol class="references"><li>Источник 1</li></ol>
+  </div>`
+
+  const ciriHtml = `<div class="mw-parser-output">
+    <aside class="portable-infobox">
+      <div class="pi-item pi-data" data-source="Родители"><h3 class="pi-data-label">Родители</h3><div class="pi-data-value"><a href="/wiki/%D0%93%D0%B5%D1%80%D0%B0%D0%BB%D1%8C%D1%82_%D0%B8%D0%B7_%D0%A0%D0%B8%D0%B2%D0%B8%D0%B8">Геральт из Ривии</a> (приёмный отец)</div></div>
+    </aside>
+    <p>Приёмная дочь <a href="/wiki/%D0%91%D0%B5%D0%BB%D1%8B%D0%B9_%D0%92%D0%BE%D0%BB%D0%BA">Белого Волка</a>.</p>
+  </div>`
+
+  const kaerHtml = `<div class="mw-parser-output">
+    <aside class="portable-infobox">
+      <div class="pi-item pi-data" data-source="Тип"><h3 class="pi-data-label">Тип</h3><div class="pi-data-value">Крепость</div></div>
+      <div class="pi-item pi-data" data-source="Регион"><h3 class="pi-data-label">Регион</h3><div class="pi-data-value"><a href="/wiki/%D0%9A%D0%B0%D1%8D%D0%B4%D0%B2%D0%B5%D0%BD">Каэдвен</a></div></div>
+    </aside>
+    <p>Горная крепость ведьмаков.</p>
+  </div>`
+
+  const parsedMap = new Map([
+    [10, { pageid: 10, title: 'Геральт из Ривии', displayTitle: 'Геральт из Ривии', html: geraltHtml, categories: ['Ведьмаки', 'Избранные статьи'], images: [] }],
+    [11, { pageid: 11, title: 'Цири', displayTitle: 'Цири', html: ciriHtml, categories: ['Персонажи'], images: [] }],
+    [12, { pageid: 12, title: 'Школа Волка', displayTitle: 'Школа Волка', html: '<p>Орден ведьмаков.</p>', categories: ['Ведьмачьи школы'], images: [] }],
+    [13, { pageid: 13, title: 'Каэр Морхен', displayTitle: 'Каэр Морхен', html: kaerHtml, categories: ['Крепости'], images: [] }],
+    [14, { pageid: 14, title: 'Каэдвен', displayTitle: 'Каэдвен', html: '<p>Северное королевство.</p>', categories: ['Королевства'], images: [] }],
+  ])
+
+  let seq = 0
+  const mapping = buildMappingOverview(stubs).defaultConfig
+  const plan = planFandomImport(stubs, parsedMap, {
+    uid: 'gm1', now: 1700000000000, site, mapping, visibility: 'members',
+    dedupeMode: 'skip', imageMode: 'infobox_and_body', maxImagesPerPage: 5,
+    parseInfoboxes: true, importCategoriesAsTags: true, commonTagName: 'Ведьмак',
+    addSourceLink: true, keepUnresolvedLinks: false, stripMetaSections: true, skipMetaInfoboxRows: true,
+    idGen: () => `id_${++seq}`,
+  })
+
+  const byName = new Map(plan.entities.map((w) => [w.entity.name, w]))
+  const geralt = byName.get('Геральт из Ривии')
+  const ciri = byName.get('Цири')
+  const wolf = byName.get('Школа Волка')
+  const kaer = byName.get('Каэр Морхен')
+  const kaedwen = byName.get('Каэдвен')
+  assert.ok(geralt && ciri && wolf && kaer && kaedwen)
+
+  // Infobox portrait picked (NOT the 28px tiny icon), plus inline noscript image extracted
+  assert.ok(geralt.entity.imageId)
+  assert.equal(plan.images.length, 2)
+  assert.ok(plan.images.some((i) => i.name === 'Geralt_W3.png'))
+  assert.ok(plan.images.some((i) => i.name === 'Medallion.jpg'))
+  assert.ok(!plan.images.some((i) => i.name.includes('TinyIcon')))
+
+  // Structured fields, kind, aliases, appearance, meta rows skipped
+  assert.equal(geralt.entity.type, 'character')
+  assert.equal(geralt.entity.kind, 'Ведьмак')
+  assert.equal(geralt.entity.fields.sex, 'Мужской')
+  assert.equal(geralt.entity.fields.locationId, kaer.entity.id)
+  assert.deepEqual(geralt.entity.fields.appearance, [{ name: 'Цвет глаз', value: 'Жёлтые' }])
+  assert.ok(geralt.entity.aliases.includes('Белый Волк') && geralt.entity.aliases.includes('Мясник из Блавикена'))
+  assert.ok(!geralt.entity.attributes.some((a) => a.name === 'Игры'), 'meta appearance infobox row must be skipped')
+  assert.equal(geralt.entity.links[0].url, buildCanonicalPageUrl(site, 'Геральт из Ривии'))
+
+  // Location parentId hierarchy
+  assert.equal(kaer.entity.parentId, kaedwen.entity.id)
+  assert.equal(kaer.entity.kind, 'Крепость')
+
+  // Genealogy relation deduplicated across Geralt -> Ciri and Ciri -> Geralt
+  const parentRels = plan.relations.filter((r) => r.kind === 'parent')
+  assert.equal(parentRels.length, 1, 'bidirectional parent/child links must deduplicate into 1 parent relation')
+  assert.equal(parentRels[0].sourceId, geralt.entity.id)
+  assert.equal(parentRels[0].targetId, ciri.entity.id)
+
+  // Org membership parsed with role
+  assert.equal(plan.orgMembers.length, 1)
+  assert.equal(plan.orgMembers[0].organisationId, wolf.entity.id)
+  assert.equal(plan.orgMembers[0].characterId, geralt.entity.id)
+  assert.equal(plan.orgMembers[0].role, 'мастер')
+  assert.equal(plan.orgMembers[0].status, 'active')
+
+  // Body HTML cleaned: TOC/references/inline style stripped, quote converted, redirect link resolved to @mention
+  assert.ok(geralt.bodyHtml.includes('<blockquote><p>Зло — это зло, Стрегобор.</p></blockquote>'))
+  assert.ok(geralt.bodyHtml.includes(`data-entity-id="${kaer.entity.id}"`))
+  assert.ok(geralt.bodyHtml.includes(`data-entity-id="${ciri.entity.id}"`), 'redirect Цирилла must resolve to Цири mention')
+  assert.ok(ciri.bodyHtml.includes(`data-entity-id="${geralt.entity.id}"`), 'redirect Белый Волк must resolve to Геральт mention')
+  assert.ok(geralt.bodyHtml.includes('class="wiki-img"'))
+  assert.ok(geralt.bodyHtml.includes('Волчий медальон'))
+  assert.ok(!geralt.bodyHtml.includes('Содержание') && !geralt.bodyHtml.includes('Примечания') && !geralt.bodyHtml.includes('background: black'))
+  assert.ok(geralt.bodyHtml.includes('Новиграде') && !geralt.bodyHtml.includes('href="/wiki/'))
+
+  // Tags created (common tag + meaningful categories, excluding Избранные статьи)
+  assert.ok(byName.has('Ведьмак') && byName.has('Ведьмаки') && !byName.has('Избранные статьи'))
+
+  // Dedupe: re-import with existing renamed Geralt matched by canonical Fandom URL
+  // 1) 'skip' mode skips writing Geralt but still resolves Ciri's mention to Geralt's existing ID
+  const existingGeralt = {
+    id: 'ex_geralt_99', type: 'character', name: 'Геральт (мой)', kind: '', parentId: null, imageId: 'ex_img_1',
+    headerImageId: null, tagIds: [], aliases: [], fields: {}, attributes: [{ id: 'a1', name: 'Заметка мастера', value: 'Важно', kind: 'text', isPinned: true }],
+    links: [{ id: 'l1', name: 'Fandom', url: buildCanonicalPageUrl(site, 'Геральт из Ривии') }, { id: 'l2', name: 'Custom', url: 'https://example.com' }],
+    visibility: 'members', allowedUids: [], createdBy: 'gm1', createdAt: 100, editorUids: [], hasSecrets: true, bodyRev: 3, tooltip: '', isTemplate: false,
+  }
+  const skipPlan = planFandomImport(stubs, parsedMap, {
+    uid: 'gm1', now: 1700000001000, site, mapping, visibility: 'members',
+    dedupeMode: 'skip', imageMode: 'infobox_and_body', maxImagesPerPage: 5,
+    parseInfoboxes: true, importCategoriesAsTags: false, commonTagName: '',
+    addSourceLink: true, keepUnresolvedLinks: false, stripMetaSections: true, skipMetaInfoboxRows: true,
+    existingEntities: [existingGeralt],
+    idGen: () => `id2_${++seq}`,
+  })
+  assert.equal(skipPlan.report.skippedExisting, 1)
+  assert.ok(!skipPlan.entities.some((w) => w.entity.id === 'ex_geralt_99'))
+  const ciri2 = skipPlan.entities.find((w) => w.entity.name === 'Цири')
+  assert.ok(ciri2.bodyHtml.includes('data-entity-id="ex_geralt_99"'), 'mentions must still resolve to skipped existing entity')
+
+  // 2) 'update' mode preserves ID, hasSecrets, bodyRev, manual links & attrs, and reuses existing gallery images
+  const updatePlan = planFandomImport(stubs.slice(0, 1), parsedMap, {
+    uid: 'gm1', now: 1700000002000, site, mapping, visibility: 'members',
+    dedupeMode: 'update', imageMode: 'infobox_and_body', maxImagesPerPage: 5,
+    parseInfoboxes: true, importCategoriesAsTags: false, commonTagName: '',
+    addSourceLink: true, keepUnresolvedLinks: false, stripMetaSections: true, skipMetaInfoboxRows: true,
+    existingEntities: [existingGeralt],
+    existingImages: [{ id: 'gal_geralt', name: 'Geralt_W3.png', folder: 'Fandom · Ведьмак Вики' }],
+    idGen: () => `id3_${++seq}`,
+  })
+  assert.equal(updatePlan.report.updated, 1)
+  const upd = updatePlan.entities[0]
+  assert.equal(upd.isUpdate, true)
+  assert.equal(upd.entity.id, 'ex_geralt_99')
+  assert.equal(upd.entity.name, 'Геральт (мой)')
+  assert.equal(upd.entity.hasSecrets, true)
+  assert.equal(upd.entity.bodyRev, 3)
+  assert.equal(upd.entity.imageId, 'gal_geralt', 'must reuse already-uploaded gallery image')
+  assert.equal(updatePlan.report.images.reused, 1)
+  assert.ok(upd.entity.links.some((l) => l.url === 'https://example.com'), 'must preserve custom manual links')
+  assert.ok(upd.entity.attributes.some((a) => a.name === 'Заметка мастера'), 'must preserve manual attributes')
+})
+
+test('extractInfoboxes also parses classic <table class="infobox"> markup', () => {
+  const site = {
+    siteName: 'Test Wiki', lang: 'en', server: 'https://test.fandom.com', articlePath: '/wiki/$1',
+    apiUrl: 'https://test.fandom.com/api.php', mainPage: 'Home', articlesCount: 1,
+    categoryPrefixes: ['Category'], filePrefixes: ['File'], templatePrefixes: ['Template'],
+  }
+  const root = parseHtmlFragment(`
+    <table class="wikitable infobox">
+      <tr><th colspan="2">Waterdeep</th></tr>
+      <tr><td colspan="2"><img width="250" height="250" src="https://static.wikia.nocookie.net/fr/images/1/11/Waterdeep.png/revision/latest/scale-to-width-down/250?cb=1" /></td></tr>
+      <tr><th>Type</th><td>City-state</td></tr>
+      <tr><th>Region</th><td><a href="/wiki/Sword_Coast">Sword Coast</a></td></tr>
+    </table>
+    <p>City of Splendors.</p>
+  `)
+  const box = extractInfoboxes(root, site)
+  assert.ok(box)
+  assert.equal(box.title, 'Waterdeep')
+  assert.ok(box.primaryImage?.name === 'Waterdeep.png')
+  assert.equal(box.rows.length, 2)
+  assert.equal(box.rows[1].links[0].title, 'Sword Coast')
 })
 
 console.log(`\n${passed} passed, ${failed} failed`)

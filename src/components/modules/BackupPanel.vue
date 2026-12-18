@@ -10,6 +10,7 @@ import {
 } from '@/data/backup'
 import { importKanka, inspectKanka, type KankaInspection, type KankaReport } from '@/data/kanka'
 import { typeDef } from '@/model/entityTypes'
+import FandomImportPanel from './FandomImportPanel.vue'
 
 const world = useWorld()
 const allowed = computed(() => world.isMaster)
@@ -27,7 +28,11 @@ const mb = (bytes: number) => `${(bytes / 1024 / 1024).toFixed(1)} МБ`
 const pct = (p: PortProgress | null) => (p && p.total > 0 ? Math.min(100, Math.round((p.done / p.total) * 100)) : 0)
 
 // ---------- leaving the page mid-operation ----------
-const busy = ref<null | 'export' | 'restore' | 'kanka'>(null)
+const busy = ref<null | 'export' | 'restore' | 'kanka' | 'fandom'>(null)
+function onFandomBusy(active: boolean) {
+  if (active) busy.value = 'fandom'
+  else if (busy.value === 'fandom') busy.value = null
+}
 function onBeforeUnload(e: BeforeUnloadEvent) {
   if (!busy.value) return
   e.preventDefault()
@@ -438,6 +443,9 @@ async function doKanka() {
         </div>
         <p v-if="kError" class="result err small"><Icon name="triangle-alert" :size="16" /> {{ kError }}</p>
       </section>
+
+      <!-- ================= Fandom Wiki ================= -->
+      <FandomImportPanel :external-busy="!!busy && busy !== 'fandom'" @busy-change="onFandomBusy" />
     </template>
   </div>
 </template>
