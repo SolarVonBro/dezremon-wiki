@@ -72,6 +72,7 @@ const {
 } = await import('../src/data/fandom/convert.ts')
 const { downloadFandomImageBlob, parseFandomUrl, parsePageListInput } = await import('../src/data/fandom/api.ts')
 const { parseHtmlFragment } = await import('../src/data/fandom/htmlTree.ts')
+const { campaignTagIdFor, planCampaignTagReconcile } = await import('../src/data/campaignTags.ts')
 
 let passed = 0
 let failed = 0
@@ -2066,6 +2067,45 @@ test('extractInfoboxes also parses classic <table class="infobox"> markup', () =
   assert.ok(box.primaryImage?.name === 'Waterdeep.png')
   assert.equal(box.rows.length, 2)
   assert.equal(box.rows[1].links[0].title, 'Sword Coast')
+})
+
+test('planCampaignTagReconcile merges duplicate members+public campaign tags, migrates tagIds, and respects trashed tags', () => {
+  assert.equal(campaignTagIdFor('camp1'), 'tag-camp-camp1')
+  const camps = [
+    { id: 'c1', name: 'Лавина', tagId: 't_pub', status: 'active' },
+    { id: 'c2', name: 'Тени', tagId: 't_trashed', status: 'active' },
+    { id: 'c3', name: 'Новый', tagId: null, status: 'planning' },
+  ]
+  const mkTag = (id, cid, vis, createdAt, deleted = false) => ({
+    id, type: 'tag', name: '⚔ ' + cid, kind: '', parentId: null, imageId: null, headerImageId: null,
+    tagIds: [], aliases: [], fields: { campaignId: cid }, attributes: [], links: [], excerpt: '', tooltip: '',
+    mentions: [], editorUids: [], hasSecrets: false, bodyRev: 0, isTemplate: false, deleted, deletedAt: deleted ? 500 : null,
+    visibility: vis, allowedUids: [], createdBy: 'u1', createdAt, updatedAt: createdAt, updatedBy: 'u1',
+  })
+  const allTags = [
+    mkTag('t_mem', 'c1', 'members', 100),
+    mkTag('t_pub', 'c1', 'public', 200),
+    mkTag('t_trashed', 'c2', 'members', 100, true),
+  ]
+  const allEntities = [
+    { id: 'e1', type: 'character', tagIds: ['t_mem'], deleted: false },
+    { id: 'e2', type: 'character', tagIds: ['t_mem'], deleted: false },
+    { id: 'e3', type: 'location', tagIds: ['t_pub', 'other'], deleted: false },
+    { id: 'e4', type: 'note', tagIds: ['t_mem', 't_pub'], deleted: false },
+  ]
+
+  const plan = planCampaignTagReconcile(camps, allTags, allEntities)
+  // c1: keeps t_mem (used on 3 articles + older), removes t_pub, updates campaign.tagId, migrates e3 & e4 cleanly
+  assert.equal(plan.merges.length, 1)
+  assert.equal(plan.merges[0].keep.id, 't_mem')
+  assert.deepEqual(plan.merges[0].remove.map((r) => r.id), ['t_pub'])
+  assert.equal(plan.merges[0].updateCampaignTagId, true)
+  assert.deepEqual(plan.merges[0].entityPatches, [
+    { entityId: 'e3', tagIds: ['t_mem', 'other'] },
+    { entityId: 'e4', tagIds: ['t_mem'] },
+  ])
+  // c2 has a trashed tag -> must NOT recreate; only c3 is genuinely missing
+  assert.deepEqual(plan.missingTagCampaignIds, ['c3'])
 })
 
 console.log(`\n${passed} passed, ${failed} failed`)

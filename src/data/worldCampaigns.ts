@@ -8,7 +8,7 @@ import { db } from '@/firebase'
 import { useWorld } from '@/stores/world'
 import { characterIdsOf } from './access'
 import { addParticipants, createCampaign, deleteCampaign, newCampaignId, normalizeCampaign, updateCampaign, watchWorldCampaigns } from './campaigns'
-import { campaignTagColour, campaignTagName, isCampaignTag, isQuotedName, plainCampaignName } from './campaignTags'
+import { campaignTagColour, campaignTagIdFor, campaignTagName, isCampaignTag, isQuotedName, plainCampaignName, planCampaignTagReconcile } from './campaignTags'
 import { plural } from './util'
 import { createRoom, updateRoom } from './rooms'
 import { ensureImageAccess, uploadImage } from './images'
@@ -58,7 +58,12 @@ export async function createWorldCampaign(user: UserLike, data: { name: string; 
   const world = useWorld()
   if (!world.wid || !world.world) throw new Error('Мир не открыт')
   const cid = newCampaignId()
-  const tagId = await world.createEntity('tag', campaignTagName(data.name), { fields: { colour: campaignTagColour(data.name), campaignId: cid, campaignStatus: data.status }, ...tagVisibility() })
+  const tagId = await world.createEntity('tag', campaignTagName(data.name), {
+    id: campaignTagIdFor(cid),
+    tagIds: [],
+    fields: { colour: campaignTagColour(data.name), campaignId: cid, campaignStatus: data.status },
+    ...tagVisibility(),
+  })
   await createCampaign(user, { ...data, worldId: world.wid, worldName: world.world.name, tagId }, cid)
   await createCampaignRoom(user, cid, data.name)
   return cid
@@ -138,62 +143,150 @@ function playersOfTag(tagId: string) {
   return out
 }
 
+const checkedWorlds = new Set<string>()
+const inFlightChecks = new Map<string, Promise<string>>()
+
 /**
- * Once per visit of the world's owner: tags written in quotes (the old way to mark a campaign) become campaigns
- * (with the members whose characters carry the tag as players, those characters as theirs), and campaigns of the
- * world without a tag get one. Campaign tags are renamed to «⚔ name». Returns a summary or '' if nothing changed.
+ * Once per session for the world's owner (authoritative Firestore check, never trusting partial/guest caches):
+ *  - Cleans up duplicate campaign tags (e.g. an older `members` tag + a mistakenly created `public` copy), migrating
+ *    any article tagIds onto the canonical tag before removing the empty duplicate.
+ *  - Converts legacy quoted tags («"Вторая Лавина"») into campaigns only when no campaign with that name exists yet.
+ *  - Creates missing campaign tags with a deterministic ID (`tag-camp-<cid>`) only when Firestore has zero tags for
+ *    that campaign (including in Trash).
  */
 export async function ensureCampaignTags(user: UserLike): Promise<string> {
   const world = useWorld()
   const w = world.wid
-  if (!w || !world.world || world.world.ownerId !== user.uid) return ''
-  const snap = await getDocs(query(collection(db, 'campaigns'), where('worldId', '==', w)))
-  const camps = snap.docs.map((d) => normalizeCampaign(d.id, d.data()))
-  const tags = () => [...world.entities.values()].filter((e) => e.type === 'tag' && !e.isTemplate && !e.deleted)
-  let newCampaigns = 0, newTags = 0
-  const link = async (t: Entity, c: Pick<Campaign, 'id' | 'name' | 'tagId' | 'status'>) => {
-    await world.updateEntity(t.id, { name: campaignTagName(c.name), fields: { ...t.fields, campaignId: c.id, campaignStatus: c.status } })
-    if (c.tagId !== t.id) await updateCampaign(c.id, { tagId: t.id })
-  }
+  if (!w || !world.world || world.world.ownerId !== user.uid || !world.isOwner || world.preview || world.status !== 'ready') return ''
+  if (checkedWorlds.has(w)) return ''
+  const existing = inFlightChecks.get(w)
+  if (existing) return existing
 
-  // 1) «"Вторая Лавина"» → the campaign «Вторая Лавина» (an existing one of that name takes the tag)
-  for (const t of tags()) {
-    if (isCampaignTag(t) || !isQuotedName(t.name)) continue
-    const name = plainCampaignName(t.name)
-    if (!name) continue
-    let c: Pick<Campaign, 'id' | 'name' | 'tagId' | 'status'> | undefined = camps.find((x) => !x.tagId && x.name.trim().toLowerCase() === name.toLowerCase())
-    if (!c) {
-      const cid = `${w}_${t.id}`
-      const had = await getDoc(doc(db, 'campaigns', cid)).then((s) => s.exists()).catch(() => false)
-      if (!had) {
-        await createCampaign(user, { name, description: '', worldId: w, worldName: world.world.name, status: 'active', schedule: '', cover: null, tagId: t.id }, cid)
-        await addParticipants(cid, playersOfTag(t.id).filter((p) => p.uid !== user.uid))
-        await createCampaignRoom(user, cid, name)
-        newCampaigns++
+  const worldName = world.world.name
+  const run = (async () => {
+    try {
+      // Read both campaigns and ALL tags (including members/master/deleted) directly from Firestore so a partial,
+      // guest-filtered, or mid-resync `world.entities` cache can NEVER trigger duplicate tag creation.
+      const [campSnap, tagSnap] = await Promise.all([
+        getDocs(query(collection(db, 'campaigns'), where('worldId', '==', w))),
+        getDocs(query(collection(db, 'worlds', w, 'entities'), where('type', '==', 'tag'))),
+      ])
+      if (world.wid !== w || !world.isOwner) return ''
+
+      const camps = campSnap.docs.map((d) => normalizeCampaign(d.id, d.data()))
+      const serverTags: Entity[] = tagSnap.docs.map((d) => ({
+        kind: '', parentId: null, imageId: null, headerImageId: null, tagIds: [], aliases: [], fields: {}, attributes: [],
+        links: [], excerpt: '', tooltip: '', mentions: [], editorUids: [], allowedUids: [], hasSecrets: false, bodyRev: 0,
+        isTemplate: false, deleted: false, deletedAt: null, ...(d.data() as Partial<Entity>), id: d.id,
+      }) as Entity)
+      // Wait if local entity sync hasn't populated while Firestore clearly has tags (e.g. during restartSync)
+      if (world.entities.size === 0 && serverTags.some((t) => !t.deleted)) return ''
+
+      let newCampaigns = 0, newTags = 0, dedupedTags = 0
+      const liveTags = () => serverTags.filter((e) => !e.isTemplate && !e.deleted)
+
+      const link = async (t: Entity, c: Pick<Campaign, 'id' | 'name' | 'tagId' | 'status'>) => {
+        const nextName = campaignTagName(c.name)
+        const nextFields = { ...t.fields, campaignId: c.id, campaignStatus: c.status }
+        await world.updateEntity(t.id, { name: nextName, fields: nextFields })
+        t.name = nextName
+        t.fields = nextFields
+        if (c.tagId !== t.id) {
+          await updateCampaign(c.id, { tagId: t.id })
+          c.tagId = t.id
+        }
       }
-      c = { id: cid, name, tagId: t.id, status: 'active' }
-    }
-    await link(t, c)
-  }
 
-  // 2) campaigns without a tag: a tag of the same name becomes theirs, otherwise a new one
-  for (const c of camps) {
-    const all = tags()
-    if (all.some((t) => t.fields?.campaignId === c.id)) {
-      const t = all.find((x) => x.fields?.campaignId === c.id)!
-      if (c.tagId !== t.id) await updateCampaign(c.id, { tagId: t.id })
-      // the copy of the status on the tag (games whose status changed before the copy existed)
-      if (t.fields?.campaignStatus !== c.status) await world.updateEntity(t.id, { fields: { ...t.fields, campaignStatus: c.status } })
-      continue
+      // 1) Deduplicate any campaign that currently has 2+ live tags (e.g. members + public copies)
+      const plan = planCampaignTagReconcile(camps, serverTags, [...world.entities.values()])
+      for (const m of plan.merges) {
+        if (!world.getAny(m.keep.id)) continue
+        const c = camps.find((x) => x.id === m.campaignId)
+        if (m.entityPatches.length) {
+          const patchById = new Map(m.entityPatches.map((p) => [p.entityId, p.tagIds]))
+          await world.bulkUpdateEntities(
+            m.entityPatches.map((p) => p.entityId),
+            (e) => {
+              const next = patchById.get(e.id)
+              return next ? { tagIds: next } : null
+            },
+          )
+        }
+        if (c && (m.updateCampaignTagId || m.keep.fields?.campaignId !== c.id || m.keep.fields?.campaignStatus !== c.status)) {
+          await link(m.keep, c)
+        }
+        for (const dup of m.remove) {
+          if (world.campaignTagPref.tagId === dup.id) world.campaignTagPref.tagId = m.keep.id
+          if (!dup.bodyRev && !dup.imageId) await world.purgeEntity(dup.id)
+          else await world.deleteEntity(dup.id)
+          dup.deleted = true
+          dedupedTags++
+        }
+      }
+
+      // 2) Legacy «"Вторая Лавина"» → campaign (skip if a campaign with that name already exists!)
+      for (const t of liveTags()) {
+        if (isCampaignTag(t) || !isQuotedName(t.name)) continue
+        const name = plainCampaignName(t.name)
+        if (!name) continue
+        const existingCamp = camps.find((x) => x.name.trim().toLowerCase() === name.toLowerCase())
+        if (existingCamp) {
+          // Only link if that campaign doesn't already have a tag in Firestore
+          const hasTag = serverTags.some((st) => st.fields?.campaignId === existingCamp.id || (!!existingCamp.tagId && st.id === existingCamp.tagId))
+          if (!hasTag) await link(t, existingCamp)
+          continue
+        }
+        const cid = `${w}_${t.id}`
+        const had = await getDoc(doc(db, 'campaigns', cid)).then((s) => s.exists()).catch(() => false)
+        if (!had) {
+          await createCampaign(user, { name, description: '', worldId: w, worldName, status: 'active', schedule: '', cover: null, tagId: t.id }, cid)
+          await addParticipants(cid, playersOfTag(t.id).filter((p) => p.uid !== user.uid))
+          await createCampaignRoom(user, cid, name)
+          newCampaigns++
+        }
+        const created = { id: cid, name, tagId: t.id, status: 'active' as CampaignStatus }
+        camps.push(normalizeCampaign(cid, created))
+        await link(t, created)
+      }
+
+      // 3) Campaigns with no tag anywhere in Firestore (neither live nor in trash) get one with a deterministic ID
+      const missingSet = new Set(planCampaignTagReconcile(camps, serverTags, []).missingTagCampaignIds)
+      for (const c of camps) {
+        const liveMatch = liveTags().find((t) => t.fields?.campaignId === c.id || (!!c.tagId && t.id === c.tagId))
+        if (liveMatch) {
+          if (c.tagId !== liveMatch.id) await updateCampaign(c.id, { tagId: liveMatch.id })
+          if (liveMatch.fields?.campaignStatus !== c.status || liveMatch.fields?.campaignId !== c.id) {
+            await world.updateEntity(liveMatch.id, { fields: { ...liveMatch.fields, campaignId: c.id, campaignStatus: c.status } })
+          }
+          continue
+        }
+        // If a tag exists in Trash for this campaign, do NOT recreate it
+        if (!missingSet.has(c.id)) continue
+
+        const same = liveTags().find((t) => !isCampaignTag(t) && plainCampaignName(t.name).toLowerCase() === c.name.trim().toLowerCase())
+        if (same) { await link(same, c); continue }
+
+        const tagId = await world.createEntity('tag', campaignTagName(c.name), {
+          id: campaignTagIdFor(c.id),
+          tagIds: [],
+          fields: { colour: campaignTagColour(c.name), campaignId: c.id, campaignStatus: c.status },
+          ...tagVisibility(),
+        })
+        await updateCampaign(c.id, { tagId })
+        newTags++
+      }
+
+      checkedWorlds.add(w)
+      const parts = []
+      if (dedupedTags) parts.push(`удалено дублей тегов игр: ${dedupedTags}`)
+      if (newCampaigns) parts.push(`создано ${newCampaigns} ${plural(newCampaigns, 'игра', 'игры', 'игр')}`)
+      if (newTags) parts.push(`создано ${newTags} ${plural(newTags, 'тег', 'тега', 'тегов')} для игр`)
+      return parts.length ? parts.join(', ').replace(/^./, (ch) => ch.toUpperCase()) : ''
+    } finally {
+      inFlightChecks.delete(w)
     }
-    const same = all.find((t) => !isCampaignTag(t) && plainCampaignName(t.name).toLowerCase() === c.name.trim().toLowerCase())
-    if (same) { await link(same, c); continue }
-    const tagId = await world.createEntity('tag', campaignTagName(c.name), { fields: { colour: campaignTagColour(c.name), campaignId: c.id, campaignStatus: c.status }, ...tagVisibility() })
-    await updateCampaign(c.id, { tagId })
-    newTags++
-  }
-  const parts = []
-  if (newCampaigns) parts.push(`${newCampaigns} ${plural(newCampaigns, 'игра', 'игры', 'игр')} из тегов в кавычках`)
-  if (newTags) parts.push(`${newTags} ${plural(newTags, 'тег', 'тега', 'тегов')} для игр`)
-  return parts.length ? 'Создано: ' + parts.join(', ') : ''
+  })()
+
+  inFlightChecks.set(w, run)
+  return run
 }

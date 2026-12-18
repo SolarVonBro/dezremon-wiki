@@ -485,7 +485,7 @@ export const useWorld = defineStore('world', () => {
 
   /** `campaignTagId`: the campaign tag to put on it (null — none); left out — the one switched on above the lists. */
   function newEntityData(type: string, name: string, extra: Partial<Entity> = {}, campaignTagId?: string | null): Entity {
-    const autoTags = tags.value.filter((t) => t.fields?.isAutoApplied).map((t) => t.id)
+    const autoTags = type === 'tag' ? [] : tags.value.filter((t) => t.fields?.isAutoApplied).map((t) => t.id)
     const tmplAttrs: Attribute[] = []
     for (const t of byType.value.get('attribute_template') ?? []) {
       if (t.fields?.autoType === type) for (const at of t.attributes) tmplAttrs.push({ ...at, id: randomId(8) })

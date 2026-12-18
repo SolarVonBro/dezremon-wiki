@@ -61,11 +61,9 @@ watch(() => [world.wid, world.uid, world.role, world.status, world.adminView] as
   else if (st !== 'loading') followWorldCampaigns(null, null, false)
 }, { immediate: true })
 onBeforeUnmount(() => followWorldCampaigns(null, null, false))
-// the owner's first visit after the update: tags in quotes become campaigns, campaigns get their tags
-const campaignsChecked = new Set<string>()
-watch(() => [world.wid, world.status, world.world?.ownerId] as const, ([w, st, owner]) => {
-  if (!w || st !== 'ready' || !session.user || owner !== session.user.uid || campaignsChecked.has(w)) return
-  campaignsChecked.add(w)
+// the owner's first visit: reconcile/deduplicate campaign tags directly against Firestore
+watch(() => [world.wid, world.status, world.world?.ownerId, world.isOwner] as const, ([w, st, owner, isOwn]) => {
+  if (!w || st !== 'ready' || !isOwn || !session.user || owner !== session.user.uid) return
   void ensureCampaignTags(session.me!).then((msg) => { if (msg) toast.success(msg) }).catch((e) => console.warn('campaign tags', e))
 }, { immediate: true })
 const autoTag = computed(() => (world.autoCampaignTagId ? world.get(world.autoCampaignTagId) ?? null : null))
