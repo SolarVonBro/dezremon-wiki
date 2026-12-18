@@ -102,7 +102,7 @@ async function doConnect() {
     site.value = res.site
     allCategories.value = []
     selectedCats.value = []
-    commonTagName.value = res.site.siteName
+    commonTagName.value = ''
 
     if (res.initialPage) {
       scopeMode.value = 'pages'
@@ -890,8 +890,8 @@ async function doImport() {
             </select>
           </label>
           <label class="field small">
-            <span>Общий тег для всех статей (пусто = без тега)</span>
-            <input v-model="commonTagName" class="input input-sm" placeholder="Например: Ведьмак" :disabled="isBusy" />
+            <span>Общий тег для всех статей (необязательно)</span>
+            <input v-model="commonTagName" class="input input-sm" :placeholder="site ? `Без тега (напр.: ${site.siteName})` : 'Без тега'" :disabled="isBusy" />
           </label>
         </div>
 
