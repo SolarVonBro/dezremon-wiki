@@ -5,11 +5,12 @@ import JSZip from 'jszip'
 import { Bytes, GeoPoint, Timestamp, collection, doc, getDoc, getDocs, increment } from 'firebase/firestore'
 import { auth, db } from '@/firebase'
 import { cache } from '@/data/cache'
+import { isServiceAdmin } from '@/data/admin'
 import { characterIdsOf, coll, docRef, isMasterRole, visibleQueries, type Access } from '@/data/access'
 import { now, slugify } from '@/data/util'
 import type { Attribute, Entity, ImageMeta, Member, World } from '@/model/types'
 import {
-  BACKUP_FORMAT, BACKUP_VERSION, IMAGE_CHUNK, MASTER_ONLY_COLLECTIONS, NON_CONTENT_COLLECTIONS, WORLD_COLLECTIONS,
+  ADMIN_ONLY_COLLECTIONS, BACKUP_FORMAT, BACKUP_VERSION, IMAGE_CHUNK, MASTER_ONLY_COLLECTIONS, NON_CONTENT_COLLECTIONS, WORLD_COLLECTIONS,
   chunkCountOf, decodeValue, docsOfCollectionFile, encodeValue, extFromMime, firestoreErrorText, mapPool, stableStringify,
   validateManifest, type BackupImageFile, type BackupManifest, type DecodeFactories, type ProgressFn, type WorldFile,
 } from './backup/format'
@@ -101,7 +102,12 @@ export async function exportWorldDetailed(src: ExportSource, onProgress: Progres
   const worldData = ws.data() as Omit<World, 'id'>
   const worldName = worldData.name || 'Мир'
 
-  const names = WORLD_COLLECTIONS.filter((n) => (master || !MASTER_ONLY_COLLECTIONS.has(n)) && (opts.revisions !== false || n !== 'revisions'))
+  const admin = isServiceAdmin(a.uid)
+  const names = WORLD_COLLECTIONS.filter(
+    (n) => (master || !MASTER_ONLY_COLLECTIONS.has(n))
+      && (admin || !ADMIN_ONLY_COLLECTIONS.has(n))
+      && (opts.revisions !== false || n !== 'revisions'),
+  )
   const data: Record<string, Map<string, any>> = {}
   const counts: Record<string, number> = {}
   for (const [i, name] of names.entries()) {
@@ -445,8 +451,10 @@ export async function restoreWorld(
     }
     report.wid = wid
 
+    const isAdm = isServiceAdmin(user.uid)
     const stale: Array<ReturnType<typeof docRef>> = []
     for (const name of contentCollections(b, skip)) {
+      if (ADMIN_ONLY_COLLECTIONS.has(name) && !isAdm) continue
       phase = `Запись: ${name}`
       const docs = b.collections.get(name)!
       let have: Map<string, string> | null = null

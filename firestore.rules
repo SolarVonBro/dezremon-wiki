@@ -291,6 +291,11 @@ service cloud.firestore {
         allow write: if isMaster(w);
       }
 
+      // Admin-only Pathfinder 2e NPC Studio statblocks (completely hidden from regular users & players)
+      match /pf2eNpcs/{id} {
+        allow read, write: if isAdmin();
+      }
+
       // Rows hanging off an entity. `parent` names the field that points at the owning entity.
       match /{coll}/{id} {
         function parentField() {

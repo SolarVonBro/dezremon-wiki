@@ -41,6 +41,12 @@ export const INDEX_EXEMPT: Record<string, string[]> = {
   serviceImages: ['thumb', 'name'],
   serviceImageChunks: ['data'],
   serviceSecrets: ['botToken'],
+  pf2eNpcs: [
+    'attributes', 'perception', 'languages', 'skills', 'lores', 'ac', 'hp', 'saves',
+    'immunities', 'resistances', 'weaknesses', 'speed', 'strikes', 'abilities',
+    'spellcasting', 'equipment', 'publicNotes', 'privateNotes', 'blurb', 'traits',
+    'tokenConfig', 'foundrySync', 'agentMeta',
+  ],
 }
 
 /** Composite indexes per collection (keep in sync with firestore.indexes.json). */
@@ -143,11 +149,15 @@ export async function measureWorld(wid: string, onProgress: (done: number, total
   for (let i = 0; i < names.length; i++) {
     const name = names[i]
     onProgress(i, names.length + 2, name)
-    const snap = await getDocs(coll(wid, name))
+    const snap = await getDocs(coll(wid, name)).catch(() => null)
     let bytes = 0
-    snap.forEach((d) => { bytes += documentStorage(name, ['worlds', wid, name, d.id], d.data()) })
-    byCollection[name] = { docs: snap.size, bytes }
-    if (name === 'images') images = snap.docs.map((d) => ({ ...(d.data() as ImageMeta), id: d.id })).filter((m) => !m.deleted)
+    if (snap) {
+      snap.forEach((d) => { bytes += documentStorage(name, ['worlds', wid, name, d.id], d.data()) })
+      byCollection[name] = { docs: snap.size, bytes }
+      if (name === 'images') images = snap.docs.map((d) => ({ ...(d.data() as ImageMeta), id: d.id })).filter((m) => !m.deleted)
+    } else {
+      byCollection[name] = { docs: 0, bytes: 0 }
+    }
   }
   // Image bytes: chunk documents rebuilt from metadata instead of downloading them.
   onProgress(names.length, names.length + 2, 'imageChunks')

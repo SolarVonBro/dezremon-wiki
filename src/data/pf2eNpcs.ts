@@ -1,0 +1,302 @@
+// Admin-only Firestore persistence for Pathfinder 2e NPC Studio (`worlds/{wid}/pf2eNpcs/{id}`)
+// and bidirectional linking with regular Wiki `character` entities (visibility = 'master' by default).
+import {
+  collection,
+  deleteDoc,
+  doc,
+  getDoc,
+  getDocs,
+  onSnapshot,
+  query,
+  setDoc,
+  where,
+  writeBatch,
+  type Unsubscribe,
+} from 'firebase/firestore'
+import { db } from '@/firebase'
+import { coll, docRef, type Access } from './access'
+import { uploadImage } from './images'
+import { mentionIds } from './html'
+import { clean, excerptOf, now } from './util'
+import type { Entity } from '@/model/types'
+import { createDefaultPf2eNpc, normalizePf2eNpc, type Pf2eNpc } from '@/model/pf2eNpc'
+
+const npcColl = (wid: string) => collection(db, 'worlds', wid, 'pf2eNpcs')
+const npcDoc = (wid: string, id: string) => doc(db, 'worlds', wid, 'pf2eNpcs', id)
+
+export function watchWorldPf2eNpcs(wid: string, cb: (rows: Pf2eNpc[]) => void, onError?: (err: unknown) => void): Unsubscribe {
+  return onSnapshot(
+    npcColl(wid),
+    (snap) => {
+      const list = snap.docs
+        .map((d) => normalizePf2eNpc({ ...(d.data() as Partial<Pf2eNpc>), id: d.id, worldId: wid }))
+        .sort((a, b) => (b.updatedAt ?? 0) - (a.updatedAt ?? 0))
+      cb(list)
+    },
+    (err) => {
+      console.error('[pf2eNpcs] watch failed:', err)
+      onError?.(err)
+      cb([])
+    },
+  )
+}
+
+export async function getPf2eNpc(wid: string, id: string): Promise<Pf2eNpc | null> {
+  const snap = await getDoc(npcDoc(wid, id))
+  if (!snap.exists()) return null
+  return normalizePf2eNpc({ ...(snap.data() as Partial<Pf2eNpc>), id: snap.id, worldId: wid })
+}
+
+/** Finds a PF2e NPC linked to a specific character entity id (admin-only). */
+export async function findPf2eNpcByEntityId(wid: string, entityId: string): Promise<Pf2eNpc | null> {
+  const snap = await getDocs(query(npcColl(wid), where('entityId', '==', entityId)))
+  if (snap.empty) return null
+  const d = snap.docs[0]
+  return normalizePf2eNpc({ ...(d.data() as Partial<Pf2eNpc>), id: d.id, worldId: wid })
+}
+
+export async function savePf2eNpc(wid: string, npc: Pf2eNpc, uid: string): Promise<Pf2eNpc> {
+  const t = now()
+  const next: Pf2eNpc = {
+    ...npc,
+    worldId: wid,
+    updatedAt: t,
+    updatedBy: uid,
+    createdAt: npc.createdAt || t,
+    createdBy: npc.createdBy || uid,
+  }
+  await setDoc(npcDoc(wid, next.id), clean(next))
+  return next
+}
+
+export async function deletePf2eNpc(wid: string, id: string): Promise<void> {
+  await deleteDoc(npcDoc(wid, id))
+}
+
+/** Lists active `character` entities of a world (for linking an existing character to a PF2e NPC statblock). */
+export async function listWorldCharacters(wid: string): Promise<Entity[]> {
+  const snap = await getDocs(query(coll(wid, 'entities'), where('type', '==', 'character')))
+  return snap.docs
+    .map((d) => ({ ...(d.data() as Entity), id: d.id }))
+    .filter((e) => !e.deleted && !e.isTemplate)
+    .sort((a, b) => a.name.localeCompare(b.name, 'ru'))
+}
+
+/** Finds the world's auto-maintained NPC tag id (`fields.charType === 'npc'`), if present. */
+async function findWorldNpcTagId(wid: string): Promise<string | null> {
+  const snap = await getDocs(query(coll(wid, 'entities'), where('type', '==', 'tag')))
+  for (const d of snap.docs) {
+    const data = d.data() as Partial<Entity>
+    if (!data.deleted && !data.isTemplate && data.fields?.charType === 'npc') return d.id
+  }
+  return null
+}
+
+function plainToHtml(text: string): string {
+  const trimmed = (text || '').trim()
+  if (!trimmed) return ''
+  if (/<[a-z][\s\S]*>/i.test(trimmed)) return trimmed
+  return trimmed
+    .split(/\n{2,}/)
+    .map((p) => `<p>${p.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/\n/g, '<br>')}</p>`)
+    .join('')
+}
+
+/**
+ * Creates a brand-new PF2e NPC record AND simultaneously creates a linked regular `character` entity
+ * in the selected world with default visibility `master` (GM-only) and `kind: 'NPC'`.
+ */
+export async function createPf2eNpcWithCharacter(opts: {
+  wid: string
+  uid: string
+  name?: string
+  level?: number
+  existingEntityId?: string | null
+  initialPatch?: Partial<Pf2eNpc>
+}): Promise<Pf2eNpc> {
+  const t = now()
+  const npcId = doc(npcColl(opts.wid)).id
+  let entityId = opts.existingEntityId ?? null
+  let existingPortrait: string | null = null
+
+  if (entityId) {
+    const existingSnap = await getDoc(docRef(opts.wid, 'entities', entityId)).catch(() => null)
+    if (existingSnap?.exists()) {
+      const ed = existingSnap.data() as Partial<Entity>
+      existingPortrait = ed.imageId ?? null
+    }
+  }
+
+  const base = createDefaultPf2eNpc({
+    id: npcId,
+    worldId: opts.wid,
+    uid: opts.uid,
+    name: opts.name,
+    level: opts.level,
+    entityId,
+  })
+  const npc = normalizePf2eNpc({
+    ...base,
+    ...(opts.initialPatch || {}),
+    id: npcId,
+    worldId: opts.wid,
+    portraitImageId: opts.initialPatch?.portraitImageId ?? existingPortrait ?? null,
+    createdAt: t,
+    updatedAt: t,
+    createdBy: opts.uid,
+    updatedBy: opts.uid,
+  })
+
+  const batch = writeBatch(db)
+
+  if (!entityId) {
+    entityId = doc(coll(opts.wid, 'entities')).id
+    npc.entityId = entityId
+    const npcTagId = await findWorldNpcTagId(opts.wid).catch(() => null)
+    const bodyHtml = plainToHtml(npc.publicNotes)
+    const hasSecrets = Boolean(npc.privateNotes.trim())
+    const fields: Record<string, any> = {}
+    if (npc.blurb.trim()) fields.title = npc.blurb.trim()
+
+    const entity: Entity = {
+      id: entityId,
+      type: 'character',
+      name: npc.name.trim() || 'Новый NPC',
+      kind: 'NPC',
+      parentId: null,
+      imageId: npc.portraitImageId,
+      headerImageId: null,
+      backgroundImageId: null,
+      tagIds: npcTagId ? [npcTagId] : [],
+      aliases: npc.nameEn ? [npc.nameEn] : [],
+      attributes: [],
+      links: [],
+      mentions: mentionIds(bodyHtml),
+      excerpt: excerptOf(bodyHtml),
+      tooltip: npc.blurb.trim() || '',
+      bodyRev: bodyHtml || hasSecrets ? 1 : 0,
+      hasSecrets,
+      isTemplate: false,
+      fields,
+      visibility: 'master',
+      allowedUids: [],
+      editorUids: [],
+      deleted: false,
+      deletedAt: null,
+      createdAt: t,
+      updatedAt: t,
+      createdBy: opts.uid,
+      updatedBy: opts.uid,
+    }
+
+    batch.set(docRef(opts.wid, 'entities', entityId), clean(entity))
+    batch.set(docRef(opts.wid, 'bodies', entityId), {
+      html: bodyHtml,
+      rev: entity.bodyRev,
+      visibility: 'master',
+      allowedUids: [],
+      createdBy: opts.uid,
+      updatedAt: t,
+      updatedBy: opts.uid,
+    })
+    if (hasSecrets) {
+      batch.set(docRef(opts.wid, 'secrets', entityId), {
+        html: bodyHtml,
+        attributes: [],
+        gmNotes: npc.privateNotes,
+        rev: entity.bodyRev,
+        updatedAt: t,
+        updatedBy: opts.uid,
+      })
+    }
+  }
+
+  batch.set(npcDoc(opts.wid, npc.id), clean(npc))
+  await batch.commit()
+  return npc
+}
+
+/**
+ * Syncs core metadata (name, blurb/title, portrait image, public/private notes) from the PF2e NPC
+ * into its linked `character` entity, preserving the character's existing visibility and other wiki fields.
+ */
+export async function syncNpcToLinkedCharacter(
+  wid: string,
+  uid: string,
+  npc: Pf2eNpc,
+  opts: { syncNotes?: boolean } = {},
+): Promise<boolean> {
+  if (!npc.entityId) return false
+  const eRef = docRef(wid, 'entities', npc.entityId)
+  const snap = await getDoc(eRef).catch(() => null)
+  if (!snap?.exists()) return false
+  const prev = snap.data() as Entity
+  const t = now()
+  const patch: Record<string, any> = {
+    name: npc.name.trim() || prev.name,
+    imageId: npc.portraitImageId ?? prev.imageId ?? null,
+    updatedAt: t,
+    updatedBy: uid,
+  }
+  const fields = { ...(prev.fields || {}) }
+  if (npc.blurb.trim()) fields.title = npc.blurb.trim()
+  patch.fields = fields
+  if (npc.blurb.trim() && !prev.tooltip) patch.tooltip = npc.blurb.trim()
+
+  const batch = writeBatch(db)
+  if (opts.syncNotes) {
+    const bodyHtml = plainToHtml(npc.publicNotes)
+    const nextRev = (prev.bodyRev ?? 0) + 1
+    patch.excerpt = excerptOf(bodyHtml)
+    patch.mentions = mentionIds(bodyHtml)
+    patch.bodyRev = nextRev
+    if (npc.privateNotes.trim()) patch.hasSecrets = true
+    batch.set(
+      docRef(wid, 'bodies', npc.entityId),
+      {
+        html: bodyHtml,
+        rev: nextRev,
+        visibility: prev.visibility,
+        allowedUids: prev.allowedUids ?? [],
+        createdBy: prev.createdBy,
+        updatedAt: t,
+        updatedBy: uid,
+      },
+      { merge: true },
+    )
+    if (npc.privateNotes.trim()) {
+      batch.set(
+        docRef(wid, 'secrets', npc.entityId),
+        {
+          gmNotes: npc.privateNotes,
+          rev: nextRev,
+          updatedAt: t,
+          updatedBy: uid,
+        },
+        { merge: true },
+      )
+    }
+  }
+  batch.update(eRef, clean(patch))
+  await batch.commit()
+  return true
+}
+
+/** Uploads a portrait or token image into the world's `images` collection with `master` visibility by default. */
+export async function uploadNpcImage(
+  wid: string,
+  uid: string,
+  file: Blob,
+  kind: 'portrait' | 'token',
+  npcName: string,
+): Promise<string> {
+  const access: Access = { wid, uid, role: 'owner' }
+  const folder = kind === 'token' ? 'pf2e-tokens' : 'pf2e-portraits'
+  const meta = await uploadImage(access, file, {
+    name: `${npcName || 'NPC'} (${kind === 'token' ? 'токен' : 'портрет'})`,
+    folder,
+    visibility: 'master',
+    allowedUids: [],
+  })
+  return meta.id
+}

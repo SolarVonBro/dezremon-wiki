@@ -32,6 +32,7 @@ export const router = createRouter({
         { path: 'r/:rid', name: 'room', component: () => import('@/views/RoomView.vue') },
         { path: 'tools', name: 'tools', component: () => import('@/views/ToolsView.vue') },
         { path: 'tools/stats', name: 'toolStats', component: () => import('@/views/ToolsStatsView.vue') },
+        { path: 'tools/pf2e-npc/:wid?/:npcId?', name: 'toolPf2eNpc', component: () => import('@/views/ToolsPf2eNpcView.vue') },
         { path: 'tools/pf2e/spell/:id', name: 'toolPf2eSpell', component: () => import('@/views/ToolsPf2eSpellView.vue') },
         { path: 'tools/pf2e/item/:id', name: 'toolPf2eItem', component: () => import('@/views/ToolsPf2eItemView.vue') },
         { path: 'tools/pf2e/c/:cid', name: 'toolPf2eChar', component: () => import('@/views/ToolsPf2eCharView.vue') },

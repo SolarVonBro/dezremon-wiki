@@ -1269,6 +1269,144 @@
       "fieldPath": "botToken",
       "ttl": false,
       "indexes": []
+    },
+    {
+      "collectionGroup": "pf2eNpcs",
+      "fieldPath": "attributes",
+      "ttl": false,
+      "indexes": []
+    },
+    {
+      "collectionGroup": "pf2eNpcs",
+      "fieldPath": "perception",
+      "ttl": false,
+      "indexes": []
+    },
+    {
+      "collectionGroup": "pf2eNpcs",
+      "fieldPath": "languages",
+      "ttl": false,
+      "indexes": []
+    },
+    {
+      "collectionGroup": "pf2eNpcs",
+      "fieldPath": "skills",
+      "ttl": false,
+      "indexes": []
+    },
+    {
+      "collectionGroup": "pf2eNpcs",
+      "fieldPath": "lores",
+      "ttl": false,
+      "indexes": []
+    },
+    {
+      "collectionGroup": "pf2eNpcs",
+      "fieldPath": "ac",
+      "ttl": false,
+      "indexes": []
+    },
+    {
+      "collectionGroup": "pf2eNpcs",
+      "fieldPath": "hp",
+      "ttl": false,
+      "indexes": []
+    },
+    {
+      "collectionGroup": "pf2eNpcs",
+      "fieldPath": "saves",
+      "ttl": false,
+      "indexes": []
+    },
+    {
+      "collectionGroup": "pf2eNpcs",
+      "fieldPath": "immunities",
+      "ttl": false,
+      "indexes": []
+    },
+    {
+      "collectionGroup": "pf2eNpcs",
+      "fieldPath": "resistances",
+      "ttl": false,
+      "indexes": []
+    },
+    {
+      "collectionGroup": "pf2eNpcs",
+      "fieldPath": "weaknesses",
+      "ttl": false,
+      "indexes": []
+    },
+    {
+      "collectionGroup": "pf2eNpcs",
+      "fieldPath": "speed",
+      "ttl": false,
+      "indexes": []
+    },
+    {
+      "collectionGroup": "pf2eNpcs",
+      "fieldPath": "strikes",
+      "ttl": false,
+      "indexes": []
+    },
+    {
+      "collectionGroup": "pf2eNpcs",
+      "fieldPath": "abilities",
+      "ttl": false,
+      "indexes": []
+    },
+    {
+      "collectionGroup": "pf2eNpcs",
+      "fieldPath": "spellcasting",
+      "ttl": false,
+      "indexes": []
+    },
+    {
+      "collectionGroup": "pf2eNpcs",
+      "fieldPath": "equipment",
+      "ttl": false,
+      "indexes": []
+    },
+    {
+      "collectionGroup": "pf2eNpcs",
+      "fieldPath": "publicNotes",
+      "ttl": false,
+      "indexes": []
+    },
+    {
+      "collectionGroup": "pf2eNpcs",
+      "fieldPath": "privateNotes",
+      "ttl": false,
+      "indexes": []
+    },
+    {
+      "collectionGroup": "pf2eNpcs",
+      "fieldPath": "blurb",
+      "ttl": false,
+      "indexes": []
+    },
+    {
+      "collectionGroup": "pf2eNpcs",
+      "fieldPath": "traits",
+      "ttl": false,
+      "indexes": []
+    },
+    {
+      "collectionGroup": "pf2eNpcs",
+      "fieldPath": "tokenConfig",
+      "ttl": false,
+      "indexes": []
+    },
+    {
+      "collectionGroup": "pf2eNpcs",
+      "fieldPath": "foundrySync",
+      "ttl": false,
+      "indexes": []
+    },
+    {
+      "collectionGroup": "pf2eNpcs",
+      "fieldPath": "agentMeta",
+      "ttl": false,
+      "indexes": []
     }
   ]
 }

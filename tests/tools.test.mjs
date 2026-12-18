@@ -40,6 +40,11 @@ const {
   isDistinctNewsSummary, parseTelegramTopicLink, splitTelegramText, validateTelegramConfig,
 } = await import('../src/data/telegram.ts')
 const { buildFoundryConnectionKey } = await import('../src/data/foundryToken.ts')
+const { createDefaultPf2eNpc, normalizePf2eNpc } = await import('../src/model/pf2eNpc.ts')
+const {
+  GM_CORE_TABLES, buildRoleBaseline, clampNpcLevel, complexityBudgetForLevel,
+  getLevelBenchmarks, rateHpStat, rateNumericStat,
+} = await import('../src/data/pf2eNpcTables.ts')
 const {
   EXCLUDED_ENTITY_TYPES, isEntityTypeAllowed, parseConnectionKey, parseWorldId, resolveEnabledTypes,
 } = await import('../foundry-module/dezremon-wiki-sync/scripts/constants.mjs')
@@ -1067,6 +1072,76 @@ test('Apply-to-Foundry visibility separation (PF2e NPC, Player PC, Master-only b
   assert.ok(first.includes('<p>Заметка ГМ</p>') && first.includes('v1'))
   const second = mergeSyncedHtml(first, '<div class="dw-entry dw-synced-block" data-dw-synced-entity="cPub">v2</div>', 'cPub', 'merge')
   assert.ok(second.includes('<p>Заметка ГМ</p>') && second.includes('v2') && !second.includes('v1'))
+})
+
+console.log('\n12. PF2e 6.12.4 NPC Studio (GM Core Tables, Reference Datasets & Admin Security)')
+test('GM Core tables (-1..25), tier classification, role baselines, complexity budget & NPC model', () => {
+  assert.equal(GM_CORE_TABLES.armorClass.length, 27)
+  assert.equal(GM_CORE_TABLES.hitPoints.length, 27)
+  assert.equal(clampNpcLevel(-10), -1)
+  assert.equal(clampNpcLevel(99), 25)
+
+  const b1 = getLevelBenchmarks(1)
+  assert.equal(b1.level, 1)
+  assert.equal(b1.armorClass.high, 16)
+  assert.equal(b1.strikeAttack.high, 9)
+  assert.equal(b1.difficultyClass.high, 17)
+  assert.equal(rateNumericStat(1, 'armorClass', 16), 'high')
+  assert.equal(rateNumericStat(1, 'armorClass', 19), 'extreme')
+  assert.equal(rateNumericStat(1, 'armorClass', 25), 'above')
+  assert.equal(rateHpStat(1, 25), 'high')
+  assert.equal(rateHpStat(1, 20), 'moderate')
+  assert.equal(rateHpStat(1, 15), 'low')
+
+  const soldier = buildRoleBaseline(1, 'soldier')
+  assert.equal(soldier.ac.value, 16)
+  assert.equal(soldier.saves.fortitude.value, 10)
+  const caster = buildRoleBaseline(5, 'caster')
+  assert.ok(caster.saves.will.value > caster.saves.fortitude.value)
+
+  const bud1 = complexityBudgetForLevel(1, false)
+  assert.equal(bud1.maxAbilities, 2)
+  assert.equal(bud1.maxReactions, 1)
+  assert.equal(bud1.allowAura, false)
+  const budBoss = complexityBudgetForLevel(12, true)
+  assert.equal(budBoss.allowAura, true)
+  assert.ok(budBoss.maxAbilities >= 5)
+
+  const npc = normalizePf2eNpc(createDefaultPf2eNpc({ id: 'n1', worldId: 'w1', uid: 'u1', name: 'Капитан', level: 1 }))
+  assert.equal(npc.name, 'Капитан')
+  assert.equal(npc.level, 1)
+  assert.ok(Array.isArray(npc.traits) && npc.traits.includes('humanoid'))
+})
+
+test('Static PF2e 6.12.4 NPC datasets (meta, glossary UUIDs, NPC Core/Monster Core) & admin-only Firestore rules', () => {
+  const dir = path.join(process.cwd(), 'public/data/pf2e')
+  const meta = JSON.parse(fs.readFileSync(path.join(dir, 'npc-meta.json'), 'utf8'))
+  const glossary = JSON.parse(fs.readFileSync(path.join(dir, 'npc-glossary.json'), 'utf8'))
+  const refs = JSON.parse(fs.readFileSync(path.join(dir, 'npc-references.json'), 'utf8'))
+
+  assert.equal(meta.pf2eVersion, '6.12.4')
+  assert.ok(meta.creatureTraits.length >= 100)
+  assert.ok(meta.weaponTraits.length >= 100)
+  assert.equal(meta.skills.length, 16)
+
+  assert.ok(glossary.abilities.length >= 800)
+  assert.ok(glossary.conditions.length >= 40)
+  const sb = glossary.abilities.find((a) => a.slug === 'shield-block' && a.source === 'glossary')
+  assert.ok(sb && sb.uuid.startsWith('Compendium.pf2e.bestiary-ability-glossary-srd.Item.'))
+  assert.ok(/[а-яёА-ЯЁ]/.test(sb.nameRu))
+  const rs = glossary.abilities.find((a) => a.slug === 'reactive-strike' && a.source === 'glossary')
+  assert.ok(rs && rs.uuid.startsWith('Compendium.pf2e.bestiary-ability-glossary-srd.Item.'))
+
+  assert.ok(refs.npcs.length >= 700)
+  assert.ok(refs.npcs.some((n) => n.source === 'NPC Core'))
+  assert.ok(refs.npcs.some((n) => n.source === 'Monster Core'))
+
+  // Security check: pf2eNpcs must be strictly admin-only in firestore.rules and exempt from heavy indexes
+  const rulesText = fs.readFileSync(path.join(process.cwd(), 'firestore.rules'), 'utf8')
+  assert.ok(/match \/pf2eNpcs\/\{id\}\s*\{\s*allow read, write: if isAdmin\(\);\s*\}/.test(rulesText), 'pf2eNpcs must be admin-only in firestore.rules')
+  const idxJson = JSON.parse(fs.readFileSync(path.join(process.cwd(), 'firestore.indexes.json'), 'utf8'))
+  const npcOverrides = idxJson.fieldOverrides.filter((f) => f.collectionGroup === 'pf2eNpcs')
+  assert.ok(npcOverrides.length >= 15, 'pf2eNpcs heavy fields must be exempt in firestore.indexes.json')
 })
 
 console.log(`\n${passed} passed, ${failed} failed`)

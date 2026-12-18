@@ -2,6 +2,8 @@
 import { computed, defineAsyncComponent, onBeforeUnmount, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useWorld } from '@/stores/world'
+import { useSession } from '@/stores/session'
+import { isServiceAdmin } from '@/data/admin'
 import { typeDef } from '@/model/entityTypes'
 import { cache } from '@/data/cache'
 import { useAutosave } from '@/composables/useAutosave'
@@ -39,10 +41,13 @@ const RemindersPanel = defineAsyncComponent(() => import('@/components/modules/R
 const TimelineViewer = defineAsyncComponent(() => import('@/components/modules/TimelineViewer.vue'))
 const FamilyTree = defineAsyncComponent(() => import('@/components/modules/FamilyTree.vue'))
 const CommentsSection = defineAsyncComponent(() => import('@/components/entity/CommentsSection.vue'))
+const Pf2eNpcLinkPanel = defineAsyncComponent(() => import('@/components/pf2eNpc/Pf2eNpcLinkPanel.vue'))
 
 const route = useRoute()
 const router = useRouter()
 const world = useWorld()
+const session = useSession()
+const isAdmin = computed(() => isServiceAdmin(session.user?.uid))
 
 // The layout re-mounts this view for every article (keyed by eid), so the id is fixed for the
 // lifetime of the instance. It must NOT follow the route: the final autosave runs on unmount,
@@ -244,6 +249,7 @@ watch(() => entity.value?.name, (n) => { if (n) document.title = `${n} — ${wor
       <aside class="entity-side">
         <FactsPanel :entity="entity" :editing="editing" />
         <CharacterPlayerPanel v-if="entity.type === 'character'" :entity="entity" />
+        <Pf2eNpcLinkPanel v-if="isAdmin && entity.type === 'character' && world.wid" :wid="world.wid" :entity="entity" />
         <GmNotesPanel :entity="entity" :editing="editing" />
         <PinnedAttributes :entity="entity" />
         <div v-if="headings.length > 2 && !editing" class="card card-pad toc">

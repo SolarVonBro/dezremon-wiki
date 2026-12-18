@@ -1,7 +1,8 @@
 <script setup lang="ts">
-import { onBeforeUnmount, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useSession } from '@/stores/session'
+import { isServiceAdmin } from '@/data/admin'
 import { watchStatSets } from '@/data/statSets'
 import { watchPf2eCharacters } from '@/data/pf2eCharacters'
 import { plural } from '@/data/util'
@@ -10,6 +11,7 @@ import Icon from '@/components/common/Icon.vue'
 const session = useSession()
 const route = useRoute()
 const router = useRouter()
+const isAdmin = computed(() => isServiceAdmin(session.user?.uid))
 
 // Temporarily hidden from the Tools hub (routes & data stay intact for future return)
 const SHOW_PF2E_TOOL = false
@@ -53,6 +55,22 @@ onBeforeUnmount(() => stops.forEach((s) => s()))
             ручной ввод, бонусы от расы, черт и классов, Здравомыслие и Честь, итоговая сводка и быстрое копирование.
           </p>
           <span class="tc-cta">Открыть калькулятор <Icon name="arrow-right" :size="14" /></span>
+        </div>
+      </RouterLink>
+
+      <RouterLink v-if="isAdmin" class="tool-card" :to="{ name: 'toolPf2eNpc' }">
+        <div class="tc-icon tc-icon-pf"><Icon name="swords" :size="30" /></div>
+        <div class="tc-body">
+          <div class="row gap-sm wrap">
+            <h2 class="tc-title">Конструктор NPC (PF2e)</h2>
+            <span class="badge">PF2e 6.12.4</span>
+            <span class="badge"><Icon name="lock" :size="11" /> Админ</span>
+          </div>
+          <p class="muted small tc-desc">
+            Полноценный редактор NPC по актуальным правилам Pathfinder 2e Remaster с таблицами GM Core,
+            глоссарием официальных способностей (UUID), шаблонами из NPC Core / Monster Core, портретом, токеном и связкой с сущностями мира.
+          </p>
+          <span class="tc-cta">Открыть конструктор NPC <Icon name="arrow-right" :size="14" /></span>
         </div>
       </RouterLink>
 

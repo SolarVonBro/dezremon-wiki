@@ -17,11 +17,14 @@ export const BACKUP_VERSION = 1
 export const WORLD_COLLECTIONS = [
   'entities', 'bodies', 'secrets', 'posts', 'relations', 'orgMembers', 'inventory', 'entityAbilities', 'questElements',
   'reminders', 'timelineEras', 'timelineElements', 'mapLayers', 'mapGroups', 'mapMarkers', 'messages', 'comments', 'images',
-  'revisions', 'bookmarks', 'members', 'invites',
+  'revisions', 'bookmarks', 'pf2eNpcs', 'members', 'invites',
 ] as const
 
 /** Readable only by masters: a player's export skips them. */
-export const MASTER_ONLY_COLLECTIONS = new Set<string>(['secrets', 'revisions', 'members', 'invites'])
+export const MASTER_ONLY_COLLECTIONS = new Set<string>(['secrets', 'revisions', 'pf2eNpcs', 'members', 'invites'])
+
+/** Readable and writable only by service administrators (hidden from regular users & non-admin masters). */
+export const ADMIN_ONLY_COLLECTIONS = new Set<string>(['pf2eNpcs'])
 
 /** Never written back by restoreWorld as regular content (handled separately or not at all). */
 export const NON_CONTENT_COLLECTIONS = new Set<string>(['members', 'invites', 'users', 'imageChunks', 'bans', 'joinRequests'])
