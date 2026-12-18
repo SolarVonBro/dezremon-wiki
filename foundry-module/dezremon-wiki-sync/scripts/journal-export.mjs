@@ -8,7 +8,7 @@ import { ensureEntityImagesPublic, getRevealedIds } from './storage.mjs'
 const FLAG_SCOPE = MODULE_ID
 
 function maxFolderDepth() {
-  return Number(globalThis.CONST?.FOLDER_MAX_DEPTH) || 3
+  return Number((typeof CONST !== 'undefined' ? CONST : globalThis.CONST)?.FOLDER_MAX_DEPTH) || 3
 }
 
 function findFolder(name, parentId, flagKey) {

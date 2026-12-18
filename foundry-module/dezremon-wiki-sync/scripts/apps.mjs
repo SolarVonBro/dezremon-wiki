@@ -184,7 +184,7 @@ export async function postEntityToChat(entityId, { whisper = false } = {}) {
 
 export class DezremonEntityWindow extends Application {
   constructor({ entityId, sharedPayload = null, forcePlayerView = false } = {}) {
-    const rid = globalThis.foundry?.utils?.randomID?.() || Math.random().toString(36).slice(2, 10)
+    const rid = (typeof foundry !== 'undefined' ? foundry?.utils?.randomID?.() : null) || Math.random().toString(36).slice(2, 10)
     super({ id: `dw-entity-${entityId || rid}` })
     this.entityId = entityId
     this.sharedPayload = sharedPayload

@@ -109,7 +109,10 @@ export async function getLocalImageUrl(worldId, imageId) {
 // ---------- Foundry FilePicker helpers ----------
 
 function fpClass() {
-  return globalThis.foundry?.applications?.apps?.FilePicker?.implementation || globalThis.FilePicker
+  const v13 = typeof foundry !== 'undefined' ? foundry?.applications?.apps?.FilePicker?.implementation : null
+  if (v13) return v13
+  if (typeof FilePicker !== 'undefined') return FilePicker
+  throw new Error('Foundry FilePicker недоступен.')
 }
 
 async function ensureFoundryDir(relPath) {

@@ -17,6 +17,18 @@ export interface ReleaseNote {
 
 export const RELEASES: readonly ReleaseNote[] = [
   {
+    version: '1.5.2',
+    date: '2026-12-18',
+    kind: 'patch',
+    title: 'Исправлен доступ к FilePicker в Foundry VTT v12 (модуль v1.0.2)',
+    short: [
+      'Исправлена ошибка «Cannot read properties of undefined (reading "browse")» при синхронизации мира в Foundry VTT v12',
+    ],
+    long: [
+      'В модуле Foundry VTT (v1.0.2) исправлено обращение к глобальному классу FilePicker (а также CONST и foundry): в Foundry v12 они объявлены в лексической глобальной области, а не на globalThis, из-за чего globalThis.FilePicker возвращал undefined.',
+    ],
+  },
+  {
     version: '1.5.1',
     date: '2026-12-18',
     kind: 'patch',
