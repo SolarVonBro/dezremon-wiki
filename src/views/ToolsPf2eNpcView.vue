@@ -209,7 +209,7 @@ async function onSave() {
     draft.value = JSON.parse(JSON.stringify(saved))
     dirty.value = false
     if (saved.entityId) {
-      await syncNpcToLinkedCharacter(selectedWid.value, uid.value, saved, { syncNotes: false }).catch(() => {})
+      await syncNpcToLinkedCharacter(selectedWid.value, uid.value, saved, { syncNotes: 'ifEmpty' }).catch(() => {})
       worldChars.value = await listWorldCharacters(selectedWid.value).catch(() => worldChars.value)
     }
     toast.success('NPC сохранён')

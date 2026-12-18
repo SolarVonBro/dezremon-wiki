@@ -368,10 +368,10 @@ export async function createPf2eNpcWithCharacter(opts: {
     entityId = doc(coll(opts.wid, 'entities')).id
     npc.entityId = entityId
     const npcTagId = await findWorldNpcTagId(opts.wid).catch(() => null)
-    const bodyHtml = plainToHtml(npc.publicNotes)
+    const bodyText = npc.publicNotes.trim() || npc.blurb.trim()
+    const bodyHtml = plainToHtml(bodyText)
     const hasSecrets = Boolean(npc.privateNotes.trim())
     const fields: Record<string, any> = {}
-    if (npc.blurb.trim()) fields.title = npc.blurb.trim()
 
     const entity: Entity = {
       id: entityId,
@@ -388,7 +388,7 @@ export async function createPf2eNpcWithCharacter(opts: {
       links: [],
       mentions: mentionIds(bodyHtml),
       excerpt: excerptOf(bodyHtml),
-      tooltip: npc.blurb.trim() || '',
+      tooltip: npc.blurb.trim().slice(0, 140) || '',
       bodyRev: bodyHtml || hasSecrets ? 1 : 0,
       hasSecrets,
       isTemplate: false,
@@ -439,7 +439,7 @@ export async function syncNpcToLinkedCharacter(
   wid: string,
   uid: string,
   npc: Pf2eNpc,
-  opts: { syncNotes?: boolean } = {},
+  opts: { syncNotes?: boolean | 'ifEmpty' } = {},
 ): Promise<boolean> {
   if (!npc.entityId) return false
   const eRef = docRef(wid, 'entities', npc.entityId)
@@ -453,19 +453,22 @@ export async function syncNpcToLinkedCharacter(
     updatedAt: t,
     updatedBy: uid,
   }
-  const fields = { ...(prev.fields || {}) }
-  if (npc.blurb.trim()) fields.title = npc.blurb.trim()
-  patch.fields = fields
-  if (npc.blurb.trim() && !prev.tooltip) patch.tooltip = npc.blurb.trim()
+  if (npc.blurb.trim() && !prev.tooltip) patch.tooltip = npc.blurb.trim().slice(0, 140)
+
+  const bodyText = npc.publicNotes.trim() || npc.blurb.trim()
+  const shouldWriteBody =
+    opts.syncNotes === true
+    || (opts.syncNotes === 'ifEmpty' && !prev.excerpt?.trim() && (!prev.bodyRev || prev.bodyRev === 0) && Boolean(bodyText))
+  const shouldWriteSecrets =
+    (opts.syncNotes === true || (opts.syncNotes === 'ifEmpty' && !prev.hasSecrets)) && Boolean(npc.privateNotes.trim())
 
   const batch = writeBatch(db)
-  if (opts.syncNotes) {
-    const bodyHtml = plainToHtml(npc.publicNotes)
+  if (shouldWriteBody) {
+    const bodyHtml = plainToHtml(bodyText)
     const nextRev = (prev.bodyRev ?? 0) + 1
     patch.excerpt = excerptOf(bodyHtml)
     patch.mentions = mentionIds(bodyHtml)
     patch.bodyRev = nextRev
-    if (npc.privateNotes.trim()) patch.hasSecrets = true
     batch.set(
       docRef(wid, 'bodies', npc.entityId),
       {
@@ -479,18 +482,19 @@ export async function syncNpcToLinkedCharacter(
       },
       { merge: true },
     )
-    if (npc.privateNotes.trim()) {
-      batch.set(
-        docRef(wid, 'secrets', npc.entityId),
-        {
-          gmNotes: npc.privateNotes,
-          rev: nextRev,
-          updatedAt: t,
-          updatedBy: uid,
-        },
-        { merge: true },
-      )
-    }
+  }
+  if (shouldWriteSecrets) {
+    patch.hasSecrets = true
+    batch.set(
+      docRef(wid, 'secrets', npc.entityId),
+      {
+        gmNotes: npc.privateNotes.trim(),
+        rev: patch.bodyRev ?? prev.bodyRev ?? 1,
+        updatedAt: t,
+        updatedBy: uid,
+      },
+      { merge: true },
+    )
   }
   batch.update(eRef, clean(patch))
   await batch.commit()

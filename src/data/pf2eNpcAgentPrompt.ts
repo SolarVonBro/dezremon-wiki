@@ -79,7 +79,7 @@ export const DEFAULT_PF2E_NPC_SYSTEM_PROMPT = `Ты — ведущий гейм�
   "npc": {
     "name": "Имя на русском",
     "nameEn": "Optional English Name",
-    "blurb": "Краткая роль / подзаголовок на русском",
+    "blurb": "Короткая роль в 2–4 слова (например: Капитан городской стражи)",
     "level": 1,
     "size": "med",
     "rarity": "common",
