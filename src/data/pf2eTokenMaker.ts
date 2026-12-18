@@ -892,6 +892,47 @@ export function clearSessionManualMask(session: TokenSession): void {
   session.manualMask.fill(0)
 }
 
+/** Compact run-length encoding for sparse manual Restore (+1) / Erase (-1) mask overrides. Returns null if empty. */
+export function encodeManualMaskRle(mask: Int8Array): string | null {
+  let hasAny = false
+  for (let i = 0; i < mask.length; i++) {
+    if (mask[i] !== 0) { hasAny = true; break }
+  }
+  if (!hasAny) return null
+  const runs: string[] = []
+  let cur = mask[0]
+  let len = 1
+  for (let i = 1; i < mask.length; i++) {
+    if (mask[i] === cur) {
+      len++
+    } else {
+      runs.push(`${cur}:${len}`)
+      cur = mask[i]
+      len = 1
+    }
+  }
+  runs.push(`${cur}:${len}`)
+  return runs.join(',')
+}
+
+/** Decodes an RLE manual brush mask back into an Int8Array of `expectedLen` (or null on mismatch/empty). */
+export function decodeManualMaskRle(rle: string | null | undefined, expectedLen: number): Int8Array | null {
+  if (!rle || typeof rle !== 'string' || expectedLen <= 0) return null
+  const out = new Int8Array(expectedLen)
+  let pos = 0
+  for (const part of rle.split(',')) {
+    const colon = part.indexOf(':')
+    if (colon <= 0) return null
+    const v = Number(part.slice(0, colon))
+    const count = Number(part.slice(colon + 1))
+    if (!Number.isInteger(count) || count <= 0 || pos + count > expectedLen) return null
+    const clamped = v > 0 ? 1 : v < 0 ? -1 : 0
+    if (clamped !== 0) out.fill(clamped, pos, pos + count)
+    pos += count
+  }
+  return pos === expectedLen ? out : null
+}
+
 function resolveDrawRect(session: TokenSession, opts: TokenMakerOptions) {
   const f = session.autoFrame
   const zoom = Math.max(0.4, Math.min(3.5, opts.zoom || 1))

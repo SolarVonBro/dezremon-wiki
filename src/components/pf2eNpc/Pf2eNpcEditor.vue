@@ -7,6 +7,7 @@ import type {
   Pf2eNpcEquipment,
   Pf2eNpcSpellcasting,
   Pf2eNpcStrike,
+  Pf2eTokenMakerSavedState,
 } from '@/model/pf2eNpc'
 import type { Entity } from '@/model/types'
 import { signedMod, type Pf2eNpcMeta } from '@/data/pf2eNpcCatalog'
@@ -64,6 +65,7 @@ const autoTokenOnPortrait = ref(true)
 const tokenMakerOpen = ref(false)
 const showCharLinker = ref(false)
 const ruleErrors = ref<Record<string, string>>({})
+const auraRuleErrors = ref<Record<string, string>>({})
 const openRuleBox = ref<Record<string, boolean>>({})
 
 const benchmarks = computed(() => getLevelBenchmarks(props.npc.level))
@@ -124,10 +126,13 @@ async function onPickImage(kind: 'portrait' | 'token', ev: Event) {
         d.portraitImageId = imageId
         if (generatedTokenId) {
           d.tokenImageId = generatedTokenId
-          d.tokenConfig = { ...(d.tokenConfig || {}), ringEnabled: false }
+          d.tokenConfig = { ...(d.tokenConfig || {}), ringEnabled: false, makerOptions: null }
+        } else {
+          d.tokenConfig = { ...(d.tokenConfig || {}), makerOptions: null }
         }
       } else {
         d.tokenImageId = imageId
+        d.tokenConfig = { ...(d.tokenConfig || {}), makerOptions: null }
       }
     })
     toast.success(
@@ -157,7 +162,7 @@ async function onQuickGenerateToken() {
     const tokenId = await uploadNpcImage(props.npc.worldId, props.uid, tokenBlob, 'token', props.npc.name)
     mutate((d) => {
       d.tokenImageId = tokenId
-      d.tokenConfig = { ...(d.tokenConfig || {}), ringEnabled: false }
+      d.tokenConfig = { ...(d.tokenConfig || {}), ringEnabled: false, makerOptions: null }
     })
     toast.success('Токен сгенерирован из портрета (не забудьте сохранить NPC)')
   } catch (e: any) {
@@ -167,16 +172,16 @@ async function onQuickGenerateToken() {
   }
 }
 
-async function onApplyTokenMaker(tokenBlob: Blob) {
+async function onApplyTokenMaker(tokenBlob: Blob, savedState: Pf2eTokenMakerSavedState | null) {
   uploading.value = 'genToken'
   try {
     const tokenId = await uploadNpcImage(props.npc.worldId, props.uid, tokenBlob, 'token', props.npc.name)
     mutate((d) => {
       d.tokenImageId = tokenId
-      d.tokenConfig = { ...(d.tokenConfig || {}), ringEnabled: false }
+      d.tokenConfig = { ...(d.tokenConfig || {}), ringEnabled: false, makerOptions: savedState }
     })
     tokenMakerOpen.value = false
-    toast.success('Токен сохранён в слот NPC (нажмите «Сохранить» для записи в базу)')
+    toast.success('Токен и его настройки сохранены в слот NPC (нажмите «Сохранить» для записи в базу)')
   } catch (e: any) {
     toast.error('Ошибка сохранения токена: ' + (e?.message ?? e))
   } finally {
@@ -281,11 +286,45 @@ function toggleAura(idx: number) {
       ab.aura = null
       ab.traits = ab.traits.filter((t) => t !== 'aura')
     } else {
-      ab.aura = { radius: 10, traits: ['aura'], dc: benchmarks.value.difficultyClass.high ?? 17, save: 'will' }
+      ab.aura = {
+        radius: 10,
+        traits: [],
+        dc: benchmarks.value.difficultyClass.high ?? 17,
+        save: 'will',
+        affects: 'enemies',
+        events: ['enter'],
+        includesSelf: false,
+        removeOnExit: true,
+        effectName: `Эффект: ${ab.name || 'Аура'}`,
+        effectRules: [],
+      }
       if (!ab.traits.includes('aura')) ab.traits.push('aura')
     }
     ab.customized = true
   })
+}
+
+function updateAuraEffectRulesJson(abIdx: number, text: string) {
+  const id = props.npc.abilities[abIdx]?.id || String(abIdx)
+  if (!text.trim()) {
+    delete auraRuleErrors.value[id]
+    mutate((d) => {
+      if (d.abilities[abIdx]?.aura) d.abilities[abIdx].aura!.effectRules = []
+      d.abilities[abIdx].customized = true
+    })
+    return
+  }
+  try {
+    const parsed = JSON.parse(text)
+    if (!Array.isArray(parsed)) throw new Error('Должен быть JSON-массив [...]')
+    delete auraRuleErrors.value[id]
+    mutate((d) => {
+      if (d.abilities[abIdx]?.aura) d.abilities[abIdx].aura!.effectRules = parsed
+      d.abilities[abIdx].customized = true
+    })
+  } catch (e: any) {
+    auraRuleErrors.value[id] = e?.message ?? 'Некорректный JSON'
+  }
 }
 
 const ENRICHER_SNIPPETS = [
@@ -600,7 +639,7 @@ function rateClass(r: ReturnType<typeof rateNumericStat>) {
                   <Icon name="upload" :size="13" />
                   <input type="file" accept="image/*" hidden :disabled="!!uploading" @change="onPickImage('token', $event)" />
                 </label>
-                <button v-if="npc.tokenImageId" type="button" class="btn btn-sm btn-danger-soft" title="Убрать токен" @click="mutate((d) => (d.tokenImageId = null))">
+                <button v-if="npc.tokenImageId" type="button" class="btn btn-sm btn-danger-soft" title="Убрать токен" @click="mutate((d) => { d.tokenImageId = null; d.tokenConfig = { ...(d.tokenConfig || {}), makerOptions: null } })">
                   <Icon name="trash2" :size="13" />
                 </button>
               </div>
@@ -1009,18 +1048,63 @@ function rateClass(r: ReturnType<typeof rateNumericStat>) {
           <button type="button" class="btn btn-sm" style="margin-left: auto" @click="mutate((d) => (d.abilities[idx].compendiumUuid = null))">Отвязать UUID</button>
         </div>
 
-        <div v-if="ab.aura" class="aura-box row gap-xs wrap">
-          <span class="lbl">Радиус ауры (фт):</span>
-          <input type="number" class="input input-sm" style="width: 72px" step="5" min="5" :value="ab.aura.radius" @change="mutate((d) => { if (d.abilities[idx].aura) d.abilities[idx].aura!.radius = Number(($event.target as HTMLInputElement).value) || 10 })" />
-          <span class="lbl">Спасбросок:</span>
-          <select class="input input-sm" style="width: 115px" :value="ab.aura.save || ''" @change="mutate((d) => { if (d.abilities[idx].aura) d.abilities[idx].aura!.save = ($event.target as HTMLSelectElement).value as any })">
-            <option value="">без спаса</option>
-            <option value="fortitude">Стойкость</option>
-            <option value="reflex">Реакция</option>
-            <option value="will">Воля</option>
-          </select>
-          <span class="lbl">КС:</span>
-          <input type="number" class="input input-sm" style="width: 68px" :value="ab.aura.dc ?? ''" @change="mutate((d) => { if (d.abilities[idx].aura) d.abilities[idx].aura!.dc = ($event.target as HTMLInputElement).value ? Number(($event.target as HTMLInputElement).value) : null })" />
+        <div v-if="ab.aura" class="aura-box stack-xs">
+          <div class="row gap-xs wrap">
+            <span class="lbl">Радиус (фт):</span>
+            <input type="number" class="input input-sm" style="width: 68px" step="5" min="5" :value="ab.aura.radius" @change="mutate((d) => { if (d.abilities[idx].aura) d.abilities[idx].aura!.radius = Number(($event.target as HTMLInputElement).value) || 10 })" />
+            <span class="lbl">Цель:</span>
+            <select class="input input-sm" style="width: 112px" :value="ab.aura.affects || 'enemies'" @change="mutate((d) => { if (d.abilities[idx].aura) { const v = ($event.target as HTMLSelectElement).value as any; d.abilities[idx].aura!.affects = v; d.abilities[idx].aura!.includesSelf = v === 'allies' } })">
+              <option value="enemies">Враги</option>
+              <option value="allies">Союзники</option>
+              <option value="all">Все</option>
+            </select>
+            <span class="lbl">Спас:</span>
+            <select class="input input-sm" style="width: 110px" :value="ab.aura.save || ''" @change="mutate((d) => { if (d.abilities[idx].aura) d.abilities[idx].aura!.save = ($event.target as HTMLSelectElement).value as any })">
+              <option value="">без спаса</option>
+              <option value="fortitude">Стойкость</option>
+              <option value="reflex">Реакция</option>
+              <option value="will">Воля</option>
+            </select>
+            <span class="lbl">КС:</span>
+            <input type="number" class="input input-sm" style="width: 64px" :value="ab.aura.dc ?? ''" @change="mutate((d) => { if (d.abilities[idx].aura) d.abilities[idx].aura!.dc = ($event.target as HTMLInputElement).value ? Number(($event.target as HTMLInputElement).value) : null })" />
+            <label class="check small" style="margin-left: auto">
+              <input type="checkbox" :checked="ab.aura.removeOnExit !== false" @change="mutate((d) => { if (d.abilities[idx].aura) d.abilities[idx].aura!.removeOnExit = ($event.target as HTMLInputElement).checked })" />
+              <span>Снимать при выходе</span>
+            </label>
+          </div>
+          <div class="row gap-xs wrap">
+            <span class="lbl">Эффект ауры:</span>
+            <input
+              class="input input-sm grow"
+              :value="ab.aura.effectName || ''"
+              :placeholder="`Эффект: ${ab.name || 'Аура'}`"
+              @input="mutate((d) => { if (d.abilities[idx].aura) d.abilities[idx].aura!.effectName = ($event.target as HTMLInputElement).value })"
+            />
+            <span v-if="ab.aura.effectUuid" class="badge" style="color: #36c97d" :title="ab.aura.effectUuid">UUID эффекта</span>
+            <span v-else class="badge" title="Импортёр автоматически создаст предмет effect в Foundry и привяжет его к этой ауре">Авто-эффект Foundry ({{ ab.aura.effectRules?.length || 0 }} правил)</span>
+          </div>
+          <div v-if="openRuleBox[ab.id]">
+            <span class="lbl">Rule Elements эффекта ауры (выполняются на целях внутри ауры):</span>
+            <textarea
+              class="input"
+              style="font-family: monospace; font-size: 11.5px; margin-top: 3px"
+              rows="3"
+              :value="ab.aura.effectRules?.length ? JSON.stringify(ab.aura.effectRules, null, 2) : ''"
+              placeholder='[{"key": "FlatModifier", "selector": "will", "value": -1, "type": "status"}]'
+              @change="updateAuraEffectRulesJson(idx, ($event.target as HTMLTextAreaElement).value)"
+            />
+            <div v-if="auraRuleErrors[ab.id]" class="small" style="color: var(--danger); margin-top: 3px">{{ auraRuleErrors[ab.id] }}</div>
+          </div>
+        </div>
+
+        <div v-if="ab.customEffect" class="row gap-xs wrap small" style="padding: 5px 8px; border-radius: 7px; background: color-mix(in srgb, #36c97d 10%, var(--surface)); border: 1px dashed color-mix(in srgb, #36c97d 45%, var(--border))">
+          <Icon name="sparkles" :size="12" style="color: #36c97d" />
+          <b>Эффект Foundry:</b>
+          <span>{{ ab.customEffect.name }}</span>
+          <span class="muted">({{ ab.customEffect.durationValue ? `${ab.customEffect.durationValue} ` : '' }}{{ ab.customEffect.durationUnit || 'rounds' }}, правил: {{ ab.customEffect.rules?.length || 0 }})</span>
+          <button type="button" class="btn btn-sm" style="margin-left: auto" title="Убрать привязанный эффект" @click="mutate((d) => { d.abilities[idx].customEffect = null })">
+            <Icon name="x" :size="12" />
+          </button>
         </div>
 
         <Pf2eNpcTraitSelect
@@ -1198,6 +1282,7 @@ function rateClass(r: ReturnType<typeof rateNumericStat>) {
       :uid="uid"
       :npc-name="npc.name"
       :portrait-image-id="npc.portraitImageId"
+      :initial-options="npc.tokenConfig?.makerOptions ?? null"
       @close="tokenMakerOpen = false"
       @apply="onApplyTokenMaker"
     />

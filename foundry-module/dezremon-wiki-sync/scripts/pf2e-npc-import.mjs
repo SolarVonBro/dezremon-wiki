@@ -93,52 +93,194 @@ function defaultIconForEquip(itemType) {
   return map[itemType] || map.equipment
 }
 
-/** Synthesizes valid Foundry PF2e 6.12.4 Rule Elements for an ability (Aura + custom validated rules). */
-export function buildAbilityRuleElements(ab) {
-  const rules = Array.isArray(ab.rules)
-    ? ab.rules.filter((r) => r && typeof r === 'object' && typeof r.key === 'string').map((r) => ({ ...r }))
-    : []
+const VALID_MODIFIER_TYPES = new Set(['untyped', 'status', 'circumstance', 'item', 'ability', 'proficiency'])
+const VALID_AURA_AFFECTS = new Set(['enemies', 'allies', 'all'])
+const VALID_AURA_EVENTS = new Set(['enter', 'turn-start', 'turn-end'])
+const VALID_DURATION_UNITS = new Set(['unlimited', 'encounter', 'rounds', 'minutes', 'hours', 'days'])
+const SAVE_LABELS_RU = { fortitude: 'Стойкости', reflex: 'Реакции', will: 'Воли' }
 
-  if (ab.aura && Number(ab.aura.radius) > 0) {
-    const radius = Math.max(5, Math.round(Number(ab.aura.radius)))
-    const auraTraits = Array.isArray(ab.aura.traits) && ab.aura.traits.length
-      ? ab.aura.traits.filter((t) => t && t !== 'aura')
-      : (Array.isArray(ab.traits) ? ab.traits.filter((t) => t && t !== 'aura') : [])
-    const existingIdx = rules.findIndex((r) => r.key === 'Aura')
+function isConditionCompendiumUuid(uuid) {
+  return typeof uuid === 'string' && /^Compendium\.pf2e\.conditionitems\.Item\./i.test(uuid.trim())
+}
+
+/**
+ * Sanitizes Foundry PF2e 6.12.4 Rule Elements so malformed fields from LLM/manual JSON
+ * never cause Foundry validation errors on import.
+ */
+export function sanitizeRuleElements(rawRules) {
+  if (!Array.isArray(rawRules)) return []
+  const out = []
+  for (const raw of rawRules) {
+    if (!raw || typeof raw !== 'object' || typeof raw.key !== 'string' || !raw.key.trim()) continue
+    const r = structuredClone(raw)
+    r.key = r.key.trim()
+
+    if (r.key === 'FlatModifier') {
+      const hasSel = typeof r.selector === 'string' ? r.selector.trim().length > 0 : Array.isArray(r.selector) && r.selector.length > 0
+      if (!hasSel) continue
+      if (r.type && !VALID_MODIFIER_TYPES.has(r.type)) r.type = 'status'
+      if (r.type !== 'ability' && r.value === undefined) continue
+    } else if (r.key === 'DamageDice') {
+      const hasSel = typeof r.selector === 'string' ? r.selector.trim().length > 0 : Array.isArray(r.selector) && r.selector.length > 0
+      if (!hasSel) r.selector = 'strike-damage'
+    } else if (r.key === 'Note') {
+      const hasSel = typeof r.selector === 'string' ? r.selector.trim().length > 0 : Array.isArray(r.selector) && r.selector.length > 0
+      if (!hasSel) r.selector = 'all'
+      if (typeof r.text !== 'string' || !r.text.trim()) continue
+    } else if (r.key === 'GrantItem') {
+      if (typeof r.uuid !== 'string' || !r.uuid.trim()) continue
+      // PF2e 6.12.4 validateJoint rejects reevaluateOnUpdate=true with an empty predicate
+      if (r.reevaluateOnUpdate && (!Array.isArray(r.predicate) || !r.predicate.length)) {
+        delete r.reevaluateOnUpdate
+      }
+    } else if (r.key === 'FastHealing') {
+      if (r.value === undefined) continue
+      if (r.type === 'regeneration') {
+        delete r.details
+      } else {
+        delete r.deactivatedBy
+      }
+    }
+    out.push(r)
+  }
+  return out
+}
+
+/**
+ * Builds a complete, schema-valid Foundry PF2e 6.12.4 `Item` of type `effect`
+ * for either an Aura effect or a standalone draggable ability effect (stance/buff/debuff/poison).
+ */
+export function buildFoundryEffectItemData(
+  spec,
+  { npc, ab, effectKey, effectKind = 'aura', iconPath = '' } = {},
+) {
+  const unit = VALID_DURATION_UNITS.has(spec?.durationUnit) ? spec.durationUnit : 'unlimited'
+  const isUnlimited = unit === 'unlimited' || unit === 'encounter'
+  const durValue = isUnlimited ? -1 : Math.max(1, Math.round(Number(spec?.durationValue) || 1))
+  const traits = Array.isArray(spec?.traits)
+    ? [...new Set(spec.traits.map((t) => String(t).trim().toLowerCase()).filter((t) => t && t !== 'aura'))]
+    : (Array.isArray(ab?.traits) ? [...new Set(ab.traits.map((t) => String(t).trim().toLowerCase()).filter((t) => t && t !== 'aura'))] : [])
+
+  const name = String(spec?.name || `Эффект: ${ab?.name || 'Способность'}`).trim()
+  const descHtml = plainTextToFoundryHtml(spec?.description || '')
+  const rules = sanitizeRuleElements(spec?.rules)
+
+  return {
+    name,
+    type: 'effect',
+    img: iconPath || 'systems/pf2e/icons/default-icons/effect.svg',
+    system: {
+      badge: null,
+      context: null,
+      description: { value: descHtml, gm: '' },
+      duration: {
+        expiry: isUnlimited ? null : 'turn-start',
+        sustained: false,
+        unit,
+        value: durValue,
+      },
+      level: { value: Math.max(-1, Math.min(25, Math.round(Number(npc?.level) || 0))) },
+      publication: { license: 'ORC', remaster: true, title: 'Dezremon Wiki' },
+      rules,
+      slug: slugifyAscii(spec?.slug || spec?.nameEn || `effect-${ab?.slug || ab?.nameEn || ab?.name || 'npc'}`),
+      start: { initiative: null, value: 0 },
+      tokenIcon: { show: spec?.tokenIcon !== false },
+      traits: { value: traits },
+      unidentified: false,
+      _migration: { version: PF2E_MIGRATION_VERSION, previous: null },
+    },
+    effects: [],
+    flags: {
+      [MODULE_ID]: {
+        npcId: npc?.id || null,
+        entityId: npc?.entityId || null,
+        worldId: npc?.worldId || null,
+        abilityKey: ab?.slug || ab?.id || slugifyAscii(ab?.name || ''),
+        effectKey: effectKey || slugifyAscii(name),
+        effectKind,
+      },
+    },
+    _stats: {
+      systemId: 'pf2e',
+      systemVersion: PF2E_SYSTEM_VERSION,
+      compendiumSource: null,
+    },
+  }
+}
+
+/** Synthesizes valid Foundry PF2e 6.12.4 Rule Elements for an ability (Aura + linked effects + sanitized custom rules). */
+export function buildAbilityRuleElements(ab, { resolvedAuraEffects = null } = {}) {
+  const rules = sanitizeRuleElements(ab.rules)
+
+  const existingIdx = rules.findIndex((r) => r.key === 'Aura')
+  const existingAura = existingIdx >= 0 ? rules[existingIdx] : null
+  const radiusRaw = ab.aura && Number(ab.aura.radius) > 0
+    ? Number(ab.aura.radius)
+    : (existingAura && Number(existingAura.radius) > 0 ? Number(existingAura.radius) : 0)
+
+  if (radiusRaw > 0) {
+    const radius = Math.max(5, Math.round(radiusRaw / 5) * 5)
+    const auraTraits = Array.isArray(ab.aura?.traits) && ab.aura.traits.length
+      ? ab.aura.traits.map((t) => String(t).trim().toLowerCase()).filter((t) => t && t !== 'aura')
+      : (Array.isArray(existingAura?.traits) && existingAura.traits.length
+          ? existingAura.traits.map((t) => String(t).trim().toLowerCase()).filter((t) => t && t !== 'aura')
+          : (Array.isArray(ab.traits) ? ab.traits.map((t) => String(t).trim().toLowerCase()).filter((t) => t && t !== 'aura') : []))
+
     const auraRule = {
+      ...(existingAura || {}),
       key: 'Aura',
       radius,
-      slug: ab.slug || slugifyAscii(ab.nameEn || ab.name),
-      traits: auraTraits,
+      slug: existingAura?.slug || ab.slug || slugifyAscii(ab.nameEn || ab.name),
+      traits: [...new Set(auraTraits)],
     }
-    if (existingIdx >= 0) {
-      rules[existingIdx] = { ...rules[existingIdx], ...auraRule }
-    } else {
-      rules.unshift(auraRule)
+
+    if (Array.isArray(resolvedAuraEffects) && resolvedAuraEffects.length) {
+      auraRule.effects = resolvedAuraEffects
+    } else if (Array.isArray(auraRule.effects)) {
+      // Never emit conditionitems UUIDs directly inside Aura.effects — PF2e 6.12.4 rejects them!
+      auraRule.effects = auraRule.effects.filter((e) => e && typeof e.uuid === 'string' && !isConditionCompendiumUuid(e.uuid))
     }
+
+    if (typeof ab.aura?.color === 'string' && /^#[0-9a-f]{6}$/i.test(ab.aura.color.trim())) {
+      const hex = ab.aura.color.trim()
+      auraRule.appearance = {
+        border: { color: hex, alpha: 0.75 },
+        highlight: { color: hex, alpha: 0.2 },
+      }
+    }
+
+    if (existingIdx >= 0) rules[existingIdx] = auraRule
+    else rules.unshift(auraRule)
   }
 
   return rules
 }
 
-function buildAbilityDescriptionHtml(ab) {
+function buildAbilityDescriptionHtml(ab, { linkedEffects = [] } = {}) {
   let text = String(ab.description || '').trim()
   if (ab.aura && Number(ab.aura.radius) > 0) {
-    const hasDist = /фт|feet|ft/i.test(text)
+    const hasDist = /фт|фут|feet|ft/i.test(text)
     const hasCheck = /@Check\[/i.test(text)
     const prefixParts = []
     if (!hasDist) prefixParts.push(`${Math.round(Number(ab.aura.radius))} футов`)
     if (!hasCheck && ab.aura.save && Number(ab.aura.dc) > 0) {
-      prefixParts.push(`@Check[${ab.aura.save}|dc:${Math.round(Number(ab.aura.dc))}]`)
+      const traitPart = (ab.aura.traits || ab.traits || []).filter((t) => t && t !== 'aura').join(',')
+      prefixParts.push(`@Check[${ab.aura.save}|dc:${Math.round(Number(ab.aura.dc))}${traitPart ? `|traits:${traitPart}` : ''}]`)
     }
     if (prefixParts.length) {
       text = `${prefixParts.join(', ')}\n\n${text}`.trim()
     }
   }
-  return plainTextToFoundryHtml(text)
+  let html = plainTextToFoundryHtml(text)
+  for (const le of linkedEffects) {
+    if (!le?.uuid || html.includes(le.uuid)) continue
+    const label = escapeHtml(le.name || 'Эффект')
+    html += `\n<p><strong>Эффект:</strong> @UUID[${le.uuid}]{${label}}</p>`
+  }
+  return html
 }
 
-function buildCustomActionItem(ab, sort) {
+function buildCustomActionItem(ab, sort, { resolvedAuraEffects = null, linkedEffects = [] } = {}) {
   const traits = Array.isArray(ab.traits) ? [...new Set(ab.traits.map((t) => String(t).trim().toLowerCase()).filter(Boolean))] : []
   if (ab.aura && !traits.includes('aura')) traits.push('aura')
   const actionType = ['passive', 'reaction', 'free', 'action'].includes(ab.actionType) ? ab.actionType : 'passive'
@@ -154,9 +296,9 @@ function buildCustomActionItem(ab, sort) {
       actionType: { value: actionType },
       actions: { value: actions },
       category: ['interaction', 'defensive', 'offensive'].includes(ab.category) ? ab.category : 'offensive',
-      description: { value: buildAbilityDescriptionHtml(ab), gm: '' },
+      description: { value: buildAbilityDescriptionHtml(ab, { linkedEffects }), gm: '' },
       publication: { license: 'ORC', remaster: true, title: 'Dezremon Wiki' },
-      rules: buildAbilityRuleElements(ab),
+      rules: buildAbilityRuleElements(ab, { resolvedAuraEffects }),
       slug: ab.slug || null,
       traits: { rarity: 'common', value: traits },
       _migration: { version: PF2E_MIGRATION_VERSION, previous: null },
@@ -168,6 +310,48 @@ function buildCustomActionItem(ab, sort) {
       compendiumSource: ab.compendiumUuid || null,
     },
   }
+}
+
+/** Merges extra custom rules onto a resolved compendium item without duplicating Aura/Sneak Attack DamageDice/FlatModifier. */
+function mergeRuleElements(baseRules, extraRules, ab) {
+  const merged = Array.isArray(baseRules) ? structuredClone(baseRules) : []
+
+  // Auto-patch official glossary Sneak Attack's placeholder `0d6` from description when no custom DamageDice was supplied
+  const hasCustomDamageDice = extraRules.some((r) => r?.key === 'DamageDice')
+  if (!hasCustomDamageDice && (ab?.slug === 'sneak-attack' || /sneak.?attack/i.test(ab?.nameEn || ''))) {
+    const m = String(ab?.description || '').match(/(\d+)\s*[dк](\d+)/i)
+    if (m) {
+      const diceNumber = Math.max(1, Number(m[1]))
+      const dieSize = `d${Number(m[2])}`
+      const dd = merged.find((r) => r?.key === 'DamageDice' && r?.category === 'precision')
+      if (dd) {
+        dd.diceNumber = diceNumber
+        dd.dieSize = dieSize
+      }
+    }
+  }
+
+  for (const r of extraRules) {
+    if (r.key === 'Aura') {
+      const idx = merged.findIndex((x) => x?.key === 'Aura')
+      if (idx >= 0) merged[idx] = { ...merged[idx], ...r }
+      else merged.unshift(r)
+    } else if (r.key === 'DamageDice') {
+      const idx = merged.findIndex(
+        (x) => x?.key === 'DamageDice'
+          && ((r.slug && x.slug === r.slug) || (r.category && x.category === r.category)),
+      )
+      if (idx >= 0) merged[idx] = { ...merged[idx], ...r }
+      else merged.push(r)
+    } else if (r.key === 'FlatModifier' && r.slug) {
+      const idx = merged.findIndex((x) => x?.key === 'FlatModifier' && x.slug === r.slug)
+      if (idx >= 0) merged[idx] = { ...merged[idx], ...r }
+      else merged.push(r)
+    } else {
+      merged.push(r)
+    }
+  }
+  return merged
 }
 
 function buildStrikeItem(st, sort) {
@@ -319,6 +503,7 @@ export async function compilePf2eNpcToFoundryActor(
     wikiPublicHtml = '',
     wikiPrivateHtml = '',
     resolveCompendiumItem = null,
+    ensureWorldEffectItem = null,
   } = {},
 ) {
   const size = ['tiny', 'sm', 'med', 'lg', 'huge', 'grg'].includes(npc.size) ? npc.size : 'med'
@@ -359,6 +544,7 @@ export async function compilePf2eNpcToFoundryActor(
     resolvedSpells: 0,
     resolvedEquipment: 0,
     auras: 0,
+    worldEffects: 0,
   }
 
   // 1. Strikes (melee & ranged)
@@ -371,10 +557,171 @@ export async function compilePf2eNpcToFoundryActor(
     items.push(buildLoreItem(lore, nextSort()))
   }
 
-  // 3. Abilities & Auras
-  for (const ab of npc.abilities || []) {
+  // 3. Abilities, Auras & Automated World Effects
+  const effectIconPath = tokenPath || portraitPath || 'systems/pf2e/icons/default-icons/effect.svg'
+  for (let abIdx = 0; abIdx < (npc.abilities || []).length; abIdx++) {
+    const ab = npc.abilities[abIdx]
     const sort = nextSort()
-    if (ab.aura && Number(ab.aura.radius) > 0) stats.auras++
+    const rawAuraRule = Array.isArray(ab.rules) ? ab.rules.find((r) => r?.key === 'Aura') : null
+    const hasAura = Boolean((ab.aura && Number(ab.aura.radius) > 0) || (rawAuraRule && Number(rawAuraRule.radius) > 0))
+    if (hasAura) stats.auras++
+
+    const linkedEffects = []
+    let resolvedAuraEffects = null
+
+    // 3a. Resolve or synthesize a real PF2e `effect` Item for EVERY Aura so Foundry's Aura tab is never empty!
+    if (hasAura) {
+      const auraSpec = ab.aura || {}
+      const affects = VALID_AURA_AFFECTS.has(auraSpec.affects)
+        ? auraSpec.affects
+        : (VALID_AURA_AFFECTS.has(rawAuraRule?.effects?.[0]?.affects) ? rawAuraRule.effects[0].affects : 'enemies')
+      const rawEvents = Array.isArray(auraSpec.events) && auraSpec.events.length
+        ? auraSpec.events
+        : (Array.isArray(rawAuraRule?.effects?.[0]?.events) ? rawAuraRule.effects[0].events : ['enter'])
+      const events = rawEvents.filter((ev) => VALID_AURA_EVENTS.has(ev))
+      if (!events.length) events.push('enter')
+      const includesSelf = typeof auraSpec.includesSelf === 'boolean'
+        ? auraSpec.includesSelf
+        : (typeof rawAuraRule?.effects?.[0]?.includesSelf === 'boolean' ? rawAuraRule.effects[0].includesSelf : affects === 'allies')
+      const removeOnExit = typeof auraSpec.removeOnExit === 'boolean'
+        ? auraSpec.removeOnExit
+        : (typeof rawAuraRule?.effects?.[0]?.removeOnExit === 'boolean' ? rawAuraRule.effects[0].removeOnExit : true)
+
+      const candidateUuids = []
+      if (typeof auraSpec.effectUuid === 'string' && auraSpec.effectUuid.trim()) {
+        candidateUuids.push(auraSpec.effectUuid.trim())
+      }
+      if (Array.isArray(rawAuraRule?.effects)) {
+        for (const ef of rawAuraRule.effects) {
+          if (typeof ef?.uuid === 'string' && ef.uuid.trim() && !candidateUuids.includes(ef.uuid.trim())) {
+            candidateUuids.push(ef.uuid.trim())
+          }
+        }
+      }
+
+      const validCompendiumAuraEffects = []
+      const convertedConditionRules = []
+
+      for (const candUuid of candidateUuids) {
+        if (isConditionCompendiumUuid(candUuid)) {
+          // PF2e 6.12.4 rejects conditionitems inside Aura.effects — auto-wrap into GrantItem inside a real effect Item!
+          convertedConditionRules.push({ key: 'GrantItem', uuid: candUuid, inMemoryOnly: true })
+          continue
+        }
+        if (typeof resolveCompendiumItem === 'function') {
+          const doc = await resolveCompendiumItem(candUuid, 'effect', '').catch(() => null)
+          if (doc && (doc.type === 'effect' || doc.type === 'affliction')) {
+            validCompendiumAuraEffects.push({
+              uuid: candUuid,
+              affects,
+              events,
+              includesSelf,
+              removeOnExit,
+            })
+            linkedEffects.push({ uuid: candUuid, name: doc.name || auraSpec.effectName || `Эффект: ${ab.name}` })
+          }
+        } else if (/^Compendium\.pf2e\.[\w-]+effects\.Item\./i.test(candUuid)) {
+          // Pure JSON export (outside live Foundry): trust verified compendium effect UUIDs
+          validCompendiumAuraEffects.push({
+            uuid: candUuid,
+            affects,
+            events,
+            includesSelf,
+            removeOnExit,
+          })
+        }
+      }
+
+      const customRules = [
+        ...sanitizeRuleElements(auraSpec.effectRules),
+        ...convertedConditionRules,
+      ]
+
+      // If no compendium effect was resolved (or the NPC has custom aura effectRules), synthesize a real World `effect` Item!
+      const needWorldAuraEffect = !validCompendiumAuraEffects.length || customRules.length > 0
+      if (needWorldAuraEffect && typeof ensureWorldEffectItem === 'function') {
+        const effName = String(auraSpec.effectName || `Эффект: ${ab.name || 'Аура'}`).trim()
+        const auraTraits = (auraSpec.traits || ab.traits || []).filter((t) => t && t !== 'aura')
+        let effDesc = String(auraSpec.effectDescription || ab.description || '').trim()
+        if (auraSpec.save && Number(auraSpec.dc) > 0 && !/@Check\[/i.test(effDesc)) {
+          const traitPart = auraTraits.join(',')
+          effDesc = `Спасбросок @Check[${auraSpec.save}|dc:${Math.round(Number(auraSpec.dc))}${traitPart ? `|traits:${traitPart}` : ''}] (${SAVE_LABELS_RU[auraSpec.save] || auraSpec.save}).\n\n${effDesc}`.trim()
+        }
+
+        // Guarantee the effect ALWAYS does something visible/actionable in Foundry even for pure save-based auras
+        const finalEffRules = [...customRules]
+        if (!finalEffRules.length) {
+          const saveInline = auraSpec.save && Number(auraSpec.dc) > 0
+            ? `@Check[${auraSpec.save}|dc:${Math.round(Number(auraSpec.dc))}${auraTraits.length ? `|traits:${auraTraits.join(',')}` : ''}]`
+            : ''
+          const noteText = saveInline
+            ? `<p>Вы находитесь в ауре <strong>${escapeHtml(ab.name || 'Аура')}</strong> (${Math.round(Number(auraSpec.radius || rawAuraRule?.radius || 10))} фт): пройдите спасбросок ${saveInline}.</p>`
+            : `<p>Вы находитесь под воздействием ауры <strong>${escapeHtml(ab.name || 'Аура')}</strong>.</p>`
+          finalEffRules.push({
+            key: 'Note',
+            selector: ['all'],
+            title: effName,
+            text: noteText,
+          })
+        }
+
+        const effectKey = `aura-${ab.slug || ab.id || abIdx}`
+        const effItemData = buildFoundryEffectItemData(
+          {
+            name: effName,
+            slug: `effect-${ab.slug || slugifyAscii(ab.nameEn || ab.name)}`,
+            description: effDesc,
+            durationUnit: 'unlimited',
+            traits: auraTraits,
+            tokenIcon: true,
+            rules: finalEffRules,
+          },
+          { npc, ab, effectKey, effectKind: 'aura', iconPath: effectIconPath },
+        )
+        const worldUuid = await ensureWorldEffectItem(effItemData, effectKey).catch(() => null)
+        if (worldUuid) {
+          stats.worldEffects++
+          validCompendiumAuraEffects.push({
+            uuid: worldUuid,
+            affects,
+            events,
+            includesSelf,
+            removeOnExit,
+          })
+          linkedEffects.push({ uuid: worldUuid, name: effName })
+        }
+      }
+
+      if (validCompendiumAuraEffects.length) {
+        resolvedAuraEffects = validCompendiumAuraEffects
+      }
+    }
+
+    // 3b. Standalone draggable World `effect` Item for stances, buffs, debuffs, curses, marks & poisons
+    if (ab.customEffect && typeof ab.customEffect === 'object' && typeof ensureWorldEffectItem === 'function') {
+      const ce = ab.customEffect
+      const effName = String(ce.name || `Эффект: ${ab.name || 'Способность'}`).trim()
+      const effectKey = `ability-${ab.slug || ab.id || abIdx}`
+      const effItemData = buildFoundryEffectItemData(
+        {
+          name: effName,
+          slug: `effect-${ab.slug || slugifyAscii(ab.nameEn || ab.name)}`,
+          description: ce.description || ab.description || '',
+          durationValue: ce.durationValue,
+          durationUnit: ce.durationUnit || 'rounds',
+          traits: ce.traits || ab.traits || [],
+          tokenIcon: ce.tokenIcon !== false,
+          rules: ce.rules || [],
+        },
+        { npc, ab, effectKey, effectKind: 'ability', iconPath: effectIconPath },
+      )
+      const worldUuid = await ensureWorldEffectItem(effItemData, effectKey).catch(() => null)
+      if (worldUuid) {
+        stats.worldEffects++
+        linkedEffects.push({ uuid: worldUuid, name: effName })
+      }
+    }
+
     let resolvedObj = null
     if (ab.compendiumUuid && typeof resolveCompendiumItem === 'function') {
       resolvedObj = await resolveCompendiumItem(ab.compendiumUuid, 'action', ab.nameEn || ab.name).catch(() => null)
@@ -385,36 +732,31 @@ export async function compilePf2eNpcToFoundryActor(
       itemData._id = makeFoundryId(`abr-${ab.id || ab.name}-${sort}`)
       itemData.sort = sort
       itemData._stats = { ...(itemData._stats || {}), compendiumSource: ab.compendiumUuid }
-      // Overlay custom tweaks when customized OR aura parameters were specified
-      if (ab.customized) {
-        if (ab.name?.trim()) itemData.name = ab.name.trim()
-        if (ab.description?.trim()) {
-          itemData.system = itemData.system || {}
-          itemData.system.description = { ...(itemData.system.description || {}), value: buildAbilityDescriptionHtml(ab) }
+      itemData.system = itemData.system || {}
+      // Overlay custom tweaks when customized OR when we synthesized linked aura/ability effects
+      if (ab.customized || linkedEffects.length) {
+        if (ab.customized && ab.name?.trim()) itemData.name = ab.name.trim()
+        if (ab.customized && ab.description?.trim()) {
+          itemData.system.description = { ...(itemData.system.description || {}), value: buildAbilityDescriptionHtml(ab, { linkedEffects }) }
+        } else if (linkedEffects.length) {
+          let curDesc = String(itemData.system.description?.value || '')
+          for (const le of linkedEffects) {
+            if (!le?.uuid || curDesc.includes(le.uuid)) continue
+            curDesc += `\n<p><strong>Эффект:</strong> @UUID[${le.uuid}]{${escapeHtml(le.name || 'Эффект')}}</p>`
+          }
+          itemData.system.description = { ...(itemData.system.description || {}), value: curDesc }
         }
-        if (ab.category) itemData.system.category = ab.category
-        if (Array.isArray(ab.traits) && ab.traits.length) {
+        if (ab.customized && ab.category) itemData.system.category = ab.category
+        if (ab.customized && Array.isArray(ab.traits) && ab.traits.length) {
           itemData.system.traits = { ...(itemData.system.traits || { rarity: 'common' }), value: [...new Set(ab.traits)] }
         }
       }
-      const extraRules = buildAbilityRuleElements(ab)
-      if (extraRules.length) {
-        const baseRules = Array.isArray(itemData.system?.rules) ? [...itemData.system.rules] : []
-        for (const r of extraRules) {
-          if (r.key === 'Aura') {
-            const idx = baseRules.findIndex((x) => x?.key === 'Aura')
-            if (idx >= 0) baseRules[idx] = { ...baseRules[idx], ...r }
-            else baseRules.unshift(r)
-          } else {
-            baseRules.push(r)
-          }
-        }
-        itemData.system.rules = baseRules
-      }
+      const extraRules = buildAbilityRuleElements(ab, { resolvedAuraEffects })
+      itemData.system.rules = mergeRuleElements(itemData.system.rules, extraRules, ab)
       items.push(itemData)
     } else {
       stats.customAbilities++
-      items.push(buildCustomActionItem(ab, sort))
+      items.push(buildCustomActionItem(ab, sort, { resolvedAuraEffects, linkedEffects }))
     }
   }
 
@@ -699,6 +1041,7 @@ async function liveResolveCompendiumItem(uuid, fallbackKind, nameQuery) {
   if (!nameQuery || typeof game === 'undefined' || !game?.packs) return null
   const packMap = {
     action: ['pf2e.bestiary-ability-glossary-srd', 'pf2e.actionspf2e', 'pf2e.bestiary-family-ability-glossary'],
+    effect: ['pf2e.bestiary-effects', 'pf2e.other-effects', 'pf2e.spell-effects', 'pf2e.feat-effects'],
     spell: ['pf2e.spells-srd'],
     equipment: ['pf2e.equipment-srd'],
   }
@@ -722,6 +1065,41 @@ async function ensureActorFolder(folderName) {
   const existing = game.folders.find((f) => f.type === 'Actor' && f.name === folderName && !f.folder)
   if (existing) return existing
   return Folder.create({ name: folderName, type: 'Actor', color: '#8b2e2e' })
+}
+
+async function ensureItemFolder(folderName) {
+  const existing = game.folders.find((f) => f.type === 'Item' && f.name === folderName && !f.folder)
+  if (existing) return existing
+  return Folder.create({ name: folderName, type: 'Item', color: '#5b3a82' })
+}
+
+/**
+ * Creates or updates a World `effect` Item in the `Эффекты NPC (Вики)` folder
+ * so PF2e 6.12.4 Auras (`fromUuidSync("Item.<id>")`) and draggable ability effects work natively.
+ */
+async function liveEnsureWorldEffectItem(effectItemData, effectKey, npcId, activeKeys) {
+  if (typeof game === 'undefined' || !game?.items || typeof Item === 'undefined') return null
+  activeKeys.add(effectKey)
+  const folder = await ensureItemFolder('Эффекты NPC (Вики)')
+  const existing = npcId
+    ? game.items.find(
+        (it) => it.type === 'effect'
+          && it.getFlag?.(MODULE_ID, 'npcId') === npcId
+          && it.getFlag?.(MODULE_ID, 'effectKey') === effectKey,
+      )
+    : null
+  if (existing) {
+    await existing.update({
+      ...effectItemData,
+      folder: existing.folder?.id || folder.id,
+    })
+    return existing.uuid
+  }
+  const created = await Item.create({
+    ...effectItemData,
+    folder: folder.id,
+  })
+  return created?.uuid || null
 }
 
 export function findImportedFoundryActor(npcId, entityId = null) {
@@ -770,13 +1148,30 @@ export async function importPf2eNpcIntoFoundry(
   const wikiPublicHtml = linkedEnt ? String(dataset.bodiesById?.[linkedEnt.id] || '') : ''
   const wikiPrivateHtml = linkedEnt ? String(dataset.secretsById?.[linkedEnt.id]?.gmNotes || '') : ''
 
+  const activeEffectKeys = new Set()
   const { actorData, stats } = await compilePf2eNpcToFoundryActor(npc, {
     portraitPath,
     tokenPath,
     wikiPublicHtml,
     wikiPrivateHtml,
     resolveCompendiumItem: liveResolveCompendiumItem,
+    ensureWorldEffectItem: (effectItemData, effectKey) =>
+      liveEnsureWorldEffectItem(effectItemData, effectKey, npc.id || null, activeEffectKeys),
   })
+
+  // Clean up orphaned World Effects belonging to this NPC if an aura/ability was removed
+  if (npc.id && game?.items) {
+    const staleIds = game.items
+      .filter(
+        (it) => it.type === 'effect'
+          && it.getFlag?.(MODULE_ID, 'npcId') === npc.id
+          && !activeEffectKeys.has(it.getFlag?.(MODULE_ID, 'effectKey')),
+      )
+      .map((it) => it.id)
+    if (staleIds.length) {
+      await Item.deleteDocuments(staleIds).catch(() => {})
+    }
+  }
 
   const targetFolderName = folderName || `Вики: ${dataset.world?.name || 'NPC PF2e'}`
   const folder = await ensureActorFolder(targetFolderName)

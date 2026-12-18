@@ -75,9 +75,30 @@ export interface Pf2eNpcAuraSpec {
   traits?: string[]
   dc?: number | null
   save?: Pf2eSaveKey | ''
+  /** Who receives the aura's Foundry effect: 'enemies' | 'allies' | 'all' (default 'enemies'). */
+  affects?: 'enemies' | 'allies' | 'all'
+  /** Trigger events for the Foundry Aura Rule Element (default ['enter']). */
+  events?: Array<'enter' | 'turn-start' | 'turn-end'>
+  includesSelf?: boolean
+  removeOnExit?: boolean
+  /** Optional official Foundry PF2e compendium effect UUID (must be type 'effect' or 'affliction'). */
+  effectUuid?: string | null
   effectName?: string
   effectDescription?: string
   effectRules?: Record<string, unknown>[]
+  /** Optional hex color (#rrggbb) for the Foundry aura ring visual. */
+  color?: string
+}
+
+export interface Pf2eNpcCustomEffectSpec {
+  name: string
+  description?: string
+  durationValue?: number
+  durationUnit?: 'unlimited' | 'encounter' | 'rounds' | 'minutes' | 'hours' | 'days'
+  traits?: string[]
+  tokenIcon?: boolean
+  /** Foundry PF2e Rule Elements executed on the actor carrying this effect. */
+  rules?: Record<string, unknown>[]
 }
 
 export interface Pf2eNpcAbility {
@@ -94,8 +115,10 @@ export interface Pf2eNpcAbility {
   compendiumUuid?: string | null
   /** True when name/description/DC/rules were customized on top of a compendium ability. */
   customized?: boolean
-  /** Optional structured aura config compiled into Foundry PF2e Aura Rule Element + embedded effect. */
+  /** Optional structured aura config compiled into Foundry PF2e Aura Rule Element + linked World Effect item. */
   aura?: Pf2eNpcAuraSpec | null
+  /** Optional standalone draggable Foundry Effect item (stance, buff, debuff, curse, poison) auto-linked in description. */
+  customEffect?: Pf2eNpcCustomEffectSpec | null
   /** Raw Foundry PF2e Rule Elements JSON for custom automation. */
   rules?: Record<string, unknown>[]
 }
@@ -135,11 +158,29 @@ export interface Pf2eNpcEquipment {
   notes?: string
 }
 
+export interface Pf2eTokenMakerSavedState {
+  backdropMode: 'auto' | 'dark' | 'original' | 'color'
+  backdropColor: string
+  ringTint: string | null
+  sensitivity: number
+  popoutHorizon: number
+  popoutShadow: boolean
+  zoom: number
+  offsetX: number
+  offsetY: number
+  /** Compact RLE-encoded manual Restore/Erase brush mask (if edited manually). */
+  manualMaskRle?: string | null
+  manualMaskW?: number
+  manualMaskH?: number
+}
+
 export interface Pf2eNpcTokenConfig {
   scale?: number
   ringEnabled?: boolean
   ringColor?: string
   disposition?: -1 | 0 | 1
+  /** Saved Token Studio parameters so reopening the token editor restores exact user tweaks. */
+  makerOptions?: Pf2eTokenMakerSavedState | null
 }
 
 export interface Pf2eNpcFoundrySync {

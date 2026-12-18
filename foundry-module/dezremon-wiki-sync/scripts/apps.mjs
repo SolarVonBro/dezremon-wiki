@@ -69,6 +69,7 @@ function formatNpcImportNotice(npc, res) {
   if (res.stats?.resolvedAbilities) parts.push(`компенд. спос.: ${res.stats.resolvedAbilities}`)
   if (res.stats?.customAbilities) parts.push(`уник. спос.: ${res.stats.customAbilities}`)
   if (res.stats?.auras) parts.push(`аур: ${res.stats.auras}`)
+  if (res.stats?.worldEffects) parts.push(`эффектов: ${res.stats.worldEffects}`)
   if (res.stats?.resolvedSpells) parts.push(`закл.: ${res.stats.resolvedSpells}`)
   if (res.stats?.resolvedEquipment) parts.push(`снаряж.: ${res.stats.resolvedEquipment}`)
   const suffix = parts.length ? ` (${parts.join(', ')})` : ''

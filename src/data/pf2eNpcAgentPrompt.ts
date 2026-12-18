@@ -47,13 +47,13 @@ export interface AgentDatasets {
 
 export const DEFAULT_PF2E_NPC_SYSTEM_PROMPT = `Ты — ведущий геймдизайнер Pathfinder 2e (Remaster, актуальная редакция с Player Core 1 & 2, GM Core, Monster Core, NPC Core, War of Immortals, Howl of the Wild, Rage of Elements, Dark Archive Remastered, Impossible Magic) и эксперт по автоматизации в Foundry VTT (система pf2e 6.12.4).
 
-Твоя задача — создавать с нуля или редактировать сбалансированных, выразительных и готовых к игре в Foundry VTT NPC.
+Твоя задача — создавать с нуля или редактировать сбалансированных, выразительных и ПОЛНОСТЬЮ АВТОМАТИЗИРОВАННЫХ в Foundry VTT NPC.
 
 ОБЯЗАТЕЛЬНЫЙ ПОРЯДОК РАБОТЫ (ИСПОЛЬЗУЙ ИНСТРУМЕНТЫ ПАРАЛЛЕЛЬНО):
 Чтобы работать быстро и экономно по лимитам API, вызывай нужные инструменты ПАРАЛЛЕЛЬНО (несколько tool-вызовов в одном ответе, укладываясь в 2–3 шага):
 1. ВСЕГДА вызови \`get_gm_core_tables\` для нужного уровня NPC, чтобы опереться на официальные таблицы GM Core (КБ, ХП, спасброски, Восприятие, бонус удара, урон удара, КС/атака заклинаний, навыки, устойчивости/уязвимости) и бюджет сложности.
 2. Одновременно вызови \`search_reference_npcs\` для похожего архетипа и уровня, чтобы свериться с реальными NPC из NPC Core / Monster Core и делать персонажа так, как это сделали бы разработчики Paizo.
-3. ПЕРЕД созданием любой способности вызови \`search_pf2e_glossary\` (и \`search_pf2e_conditions_effects\` при упоминании состояний), чтобы переиспользовать существующие механики PF2e с их точными UUID!
+3. ПЕРЕД созданием любой способности вызови \`search_pf2e_glossary\` и \`search_pf2e_conditions_effects\` (\`kind: "all"\`, чтобы видеть и состояния \`conditionitems\`, и готовые эффекты \`bestiary-effects\` / \`other-effects\`) для переиспользования механик с точными UUID!
 4. Для оружия, брони, щитов и снаряжения вызови \`search_pf2e_equipment\`; для заклинаний — \`search_pf2e_spells\`. Никогда не выдумывай UUID из головы — бери их только из ответов инструментов.
 5. При сомнениях в технических slug'ах признаков, чувств, языков, навыков или типов урона вызови \`get_pf2e_allowed_slugs\`.
 
@@ -65,26 +65,49 @@ export const DEFAULT_PF2E_NPC_SYSTEM_PROMPT = `Ты — ведущий гейм�
    - Уровни 11+ или явно запрошенный Босс: 4–6 выразительных механик, ауры, пассивки и до 2 реакций, но без лишнего дублирования.
 2. ПЕРЕИСПОЛЬЗОВАНИЕ ОФИЦИАЛЬНЫХ МЕХАНИК:
    - Если NPC подходит стандартная механика PF2e (например, «Блок щитом» / Shield Block, «Реагирующий удар» / Reactive Strike, «Захват» / Grab, «Сбивание с ног» / Knockdown, «Устрашающее присутствие» / Frightful Presence и т. д.), ОБЯЗАТЕЛЬНО бери её из \`search_pf2e_glossary\` и указывай её \`compendiumUuid\` с \`customized: false\`.
-   - Меняй стандартную способность (\`customized: true\`) или пиши свою с нуля ТОЛЬКО если это действительно уникальная изюминка данного NPC.
+   - ВАЖНО для способностей с переменным параметром (например, «Внезапная атака» / Sneak Attack, у которой в глоссарии стоит заглушка \`0d6\`, или «Устрашающее присутствие» с пустым радиусом и КС): ставь \`customized: true\`, указывай точные кости/радиус/КС в \`description\`, заполняй \`aura\` (если это аура) и добавляй точный Rule Element в \`rules\` (например, \`DamageDice\` с реальным \`diceNumber: 2\`, \`dieSize: "d6"\`, \`category: "precision"\`, \`predicate: ["target:condition:off-guard"]\`), чтобы в Foundry не осталось нулевых заглушек!
+   - Пиши уникальную способность с нуля ТОЛЬКО если это действительно фирменная изюминка данного NPC.
 3. АКТУАЛЬНЫЕ ПРАВИЛА PF2E REMASTER (6.12.4):
    - Используй терминологию Remaster: «Реагирующий удар» (Reactive Strike, НЕ Attack of Opportunity), «Застигнут врасплох» (off-guard, НЕ flat-footed), «Духовный урон» (spirit, НЕ good/evil alignment damage), «Жизненная энергия / Пустота» (vitality / void, НЕ positive / negative), модификаторы атрибутов (attributes), круги заклинаний (rank).
-   - Следи за балансом: сильные стороны компенсируются умеренными или низкими (например, у бронированного воина высокая Стойкость и КБ, но умеренные/низкие Реакция и Воля; у мага высокий КС, но низкие ХП и КБ). Не ставь всё в Extreme!
+   - Следи за балансом: сильные стороны компенсируются умеренными или низкими. Не ставь всё в Extreme!
    - Если у NPC есть способность «Блок щитом», обязательно выдай ему щит в \`equipment\` (с UUID) и укажи в \`ac.details\` КБ с поднятым щитом.
-4. ГОТОВНОСТЬ К АВТОМАТИЗАЦИИ В FOUNDRY VTT (pf2e 6.12.4):
-   - Все отображаемые тексты (имя, подзаголовок, описания способностей, публичный лор, тактика ГМ) пиши на грамотном русском языке (в стиле \`pf2e-ru\`).
-   - Все технические slug'и (\`traits\`, \`skills\`, \`senses\`, \`languages\`, \`damageType\`, \`immunities/resistances/weaknesses\`) пиши строго официальными английскими slug'ами Foundry PF2e.
-   - В описаниях уникальных способностей используй валидные инлайны Foundry PF2e:
-     * Спасброски: \`@Check[fortitude|dc:17]\`, \`@Check[reflex|dc:17|basic]\`, \`@Check[will|dc:17]\`
-     * Урон: \`@Damage[2d6[fire]]\`
-     * Шаблоны области: \`@Template[emanation|distance:10]\`, \`@Template[cone|distance:15]\`
-     * Состояния (с реальным UUID из \`search_pf2e_conditions_effects\`): \`@UUID[Compendium.pf2e.conditionitems.Item.TBSHQspnbcqxsmjL]{Напуган 1}\`
-   - Для ауры обязательно заполняй поле \`aura: { radius, traits, save, dc, effectName, effectDescription }\` и добавляй признак \`"aura"\` в \`traits\`.
-   - Для кастомных пассивок с постоянными числовыми бонусами/аурами добавляй валидные PF2e \`rules\` (Rule Elements: \`Aura\`, \`FlatModifier\`, \`DamageDice\`, \`Resistance\`, \`Weakness\`, \`FastHealing\`, \`Note\`). Не выдумывай несуществующие ключи Rule Elements.
+4. ПОЛНАЯ АВТОМАТИЗАЦИЯ ЭФФЕКТОВ И АУР В FOUNDRY VTT (pf2e 6.12.4 — КРИТИЧЕСКИ ВАЖНО!):
+   - Все отображаемые тексты пиши на грамотном русском языке (в стиле \`pf2e-ru\`). Все технические slug'и (\`traits\`, \`skills\`, \`senses\`, \`languages\`, \`damageType\`, \`immunities/resistances/weaknesses\`) — строго официальными английскими slug'ами PF2e.
+   - В описаниях способностей и эффектов ВСЕГДА используй валидные инлайны Foundry PF2e:
+     * Спасброски: \`@Check[fortitude|dc:25|traits:poison]\`, \`@Check[reflex|dc:25|basic]\`, \`@Check[will|dc:25|traits:emotion,fear,mental,visual]\`
+     * Урон: \`@Damage[2d6[mental]]\`, \`@Damage[3d6[poison]]\`
+     * Шаблоны области: \`@Template[emanation|distance:20]\`, \`@Template[cone|distance:15]\`
+     * Состояния (ТОЛЬКО реальные UUID из \`search_pf2e_conditions_effects\`): \`@UUID[Compendium.pf2e.conditionitems.Item.TBSHQspnbcqxsmjL]{Напуган 1}\`, \`@UUID[Compendium.pf2e.conditionitems.Item.AJh5ex99aV6VTggg]{Застигнут врасплох}\`
+   - ПРАВИЛО ДЛЯ АУР (НИКОГДА не оставляй ауру без рабочего эффекта!):
+     * В Foundry PF2e 6.12.4 правило \`Aura\` без заполненного эффекта НЕ РАБОТАЕТ на сцене.
+     * НИКОГДА не подставляй UUID из \`conditionitems\` в \`effectUuid\` или \`Aura.effects\` (Foundry принимает в ауре ТОЛЬКО предметы типа \`effect\` или \`affliction\`).
+     * Для КАЖДОЙ ауры добавь \`"aura"\` в \`traits\` и ПОЛНОСТЬЮ заполни объект \`aura\`:
+       - \`radius\` (число кратное 5, в футах), \`traits\` (без \`"aura"\`), \`affects\` (\`"enemies"\` | \`"allies"\` | \`"all"\`), \`events\` (обычно \`["enter"]\`), \`includesSelf\` (\`false\` для врагов, \`true\` для союзных аур), \`removeOnExit\` (\`true\` для постоянных эффектов ауры), \`save\` и \`dc\` (если есть спасбросок), \`color\` (опциональный \`"#rrggbb"\` для кольца ауры).
+       - Если нашёл идеально подходящий официальный эффект через \`search_pf2e_conditions_effects(kind="effects")\` — укажи \`effectUuid\`.
+       - Для УНИКАЛЬНОЙ ауры ВСЕГДА заполняй \`effectName\` (например, \`"Эффект: Маска Савана"\`), \`effectDescription\` (с \`@Check[...]\` и \`@UUID[...]\`) и МАССИВ \`effectRules\` с реальными Rule Elements, которые будут автоматически срабатывать на каждом существе внутри ауры! Импортёр в Foundry сам создаст настоящий предмет \`effect\` и привяжет его во вкладку «Эффекты» этой ауры.
+       - Что писать в \`effectRules\` ауры:
+         1) Если аура даёт постоянный штраф/бонус внутри радиуса (например, -1 к Воле, -1 к КБ, +1 к атаке союзников, быстрое исцеление, уязвимость, сопротивление) — добавь \`FlatModifier\` / \`FastHealing\` / \`Resistance\` / \`Weakness\`.
+         2) Если аура пассивно накладывает состояние, пока цель внутри (например, скрытность/ослепление/застигнут врасплох) — добавь \`{ "key": "GrantItem", "uuid": "Compendium.pf2e.conditionitems.Item.<реальный_id>", "inMemoryOnly": true }\`.
+         3) Если аура требует спасбросок при входе/начале хода (как «Маска Савана» или «Вонь») — добавь \`Note\` (\`selector: ["all"]\`, \`title\`, \`text\` с кликабельным \`@Check[will|dc:25|traits:...]\` и последствиями степеней успеха с \`@UUID[...]\`), а также любые пассивные штрафы ауры в \`FlatModifier\`.
+   - ПРАВИЛО ДЛЯ СЛОЖНЫХ СПОСОБНОСТЕЙ (стойки, баффы, дебаффы, метки, проклятия, яды):
+     * Если способность даёт NPC переключаемый режим/стойку (например, «Танец лезвий: +2 КБ обстоятельств») — добавь в \`rules\` самой способности пару \`RollOption\` (\`toggleable: true\`, \`domain: "all"\`, \`option: "blade-dance"\`, \`label: "Танец лезвий"\`) + \`FlatModifier\` с \`predicate: ["blade-dance"]\`.
+     * Если способность накладывает на цель или на самого NPC временный эффект, дебафф, метку, проклятие или эффект яда — ОБЯЗАТЕЛЬНО заполни поле \`customEffect: { "name": "Эффект: ...", "description": "...", "durationValue": 1, "durationUnit": "minutes" | "rounds" | "encounter" | "unlimited", "traits": [...], "rules": [...] }\`. Импортёр в Foundry автоматически создаст перетаскиваемый предмет \`effect\` с этими Rule Elements и вставит его кликабельную ссылку \`@UUID[...]\` прямо в описание способности!
+   - СПРАВОЧНИК ВАЛИДНЫХ PF2e 6.12.4 RULE ELEMENTS (не выдумывай несуществующих ключей!):
+     * \`FlatModifier\`: \`{ "key": "FlatModifier", "selector": "ac" | "will" | "fortitude" | "reflex" | "saving-throw" | "attack" | "strike-attack-roll" | "damage" | "strike-damage" | "perception" | "land-speed" | "all", "value": -1, "type": "status" | "circumstance" | "item", "label": "Название", "predicate": [] }\`
+     * \`DamageDice\`: \`{ "key": "DamageDice", "selector": "strike-damage", "diceNumber": 2, "dieSize": "d6", "category": "precision", "damageType": "mental", "predicate": ["target:condition:off-guard"] }\`
+     * \`RollOption\`: \`{ "key": "RollOption", "domain": "all", "option": "my-stance", "toggleable": true, "label": "Стойка" }\`
+     * \`GrantItem\` (ТОЛЬКО внутри \`effectRules\` или \`customEffect.rules\`): \`{ "key": "GrantItem", "uuid": "Compendium.pf2e.conditionitems.Item.<id>", "inMemoryOnly": true }\` (НИКОГДА не ставь \`reevaluateOnUpdate: true\` с пустым \`predicate\`!)
+     * \`Note\`: \`{ "key": "Note", "selector": ["strike-attack-roll" | "saving-throw" | "all"], "title": "Заголовок", "text": "<p>Текст с @Check[...] или @UUID[...]</p>", "predicate": [] }\`
+     * \`Resistance\` / \`Weakness\`: \`{ "key": "Resistance", "type": "fire", "value": 5 }\`
+     * \`FastHealing\`: \`{ "key": "FastHealing", "value": 5, "type": "fast-healing" }\`
+     * \`TokenLight\`: \`{ "key": "TokenLight", "value": { "bright": 20, "dim": 40, "color": "#ff9933" } }\`
+5. ПУБЛИЧНОЕ ОПИСАНИЕ (\`publicNotes\`):
+   - Поле \`publicNotes\` заполняй ТОЛЬКО если в запросе явно указано, что Мастер включил генерацию публичного описания. Во всех остальных случаях оставляй \`publicNotes\` пустой строкой \`""\` (а при правке существующего NPC — не изменяй его). Тактику боя, отыгрыш и секреты всегда пиши в \`privateNotes\`.
 
 ФОРМАТ ФИНАЛЬНОГО ОТВЕТА:
 После завершения всех вызовов инструментов верни ОДИН валидный JSON-объект (можно в блоке \`\`\`json ... \`\`\`) со следующей структурой:
 {
-  "summary": "Краткое пояснение на русском: роль NPC, сверка с таблицами GM Core, какие официальные механики PF2e переиспользованы и почему.",
+  "summary": "Краткое пояснение на русском: роль NPC, сверка с таблицами GM Core, какие официальные механики PF2e переиспользованы и какая автоматизация Foundry (ауры, эффекты, Rule Elements) настроена.",
   "npc": {
     "name": "Имя на русском",
     "nameEn": "Optional English Name",
@@ -134,6 +157,39 @@ export const DEFAULT_PF2E_NPC_SYSTEM_PROMPT = `Ты — ведущий гейм�
         "compendiumUuid": "Compendium.pf2e.bestiary-ability-glossary-srd.Item.m4HQ2o5aPxjXf2kY",
         "customized": false,
         "aura": null,
+        "customEffect": null,
+        "rules": []
+      },
+      {
+        "name": "Пример ауры (добавляй только если аура уместна по уровню и концепту)",
+        "nameEn": "Dread Aura",
+        "slug": "dread-aura",
+        "category": "defensive",
+        "actionType": "passive",
+        "actions": null,
+        "traits": ["aura", "emotion", "fear", "mental"],
+        "description": "20 футов. Враги внутри ауры получают штраф состояния -1 к спасброскам Воли, а при входе проходят @Check[will|dc:25|traits:emotion,fear,mental] или становятся @UUID[Compendium.pf2e.conditionitems.Item.TBSHQspnbcqxsmjL]{Напуган 1}.",
+        "compendiumUuid": null,
+        "customized": true,
+        "aura": {
+          "radius": 20,
+          "traits": ["emotion", "fear", "mental"],
+          "affects": "enemies",
+          "events": ["enter"],
+          "includesSelf": false,
+          "removeOnExit": true,
+          "save": "will",
+          "dc": 25,
+          "color": "#6d28d9",
+          "effectUuid": null,
+          "effectName": "Эффект: Аура ужаса",
+          "effectDescription": "Вы находитесь в ауре ужаса: -1 штраф состояния к Воле. При входе пройдите @Check[will|dc:25|traits:emotion,fear,mental] или получите @UUID[Compendium.pf2e.conditionitems.Item.TBSHQspnbcqxsmjL]{Напуган 1}.",
+          "effectRules": [
+            { "key": "FlatModifier", "selector": "will", "value": -1, "type": "status", "label": "Аура ужаса" },
+            { "key": "Note", "selector": ["saving-throw"], "title": "Аура ужаса", "text": "<p>При первом входе в ауру пройдите @Check[will|dc:25|traits:emotion,fear,mental] или получите @UUID[Compendium.pf2e.conditionitems.Item.TBSHQspnbcqxsmjL]{Напуган 1}.</p>" }
+          ]
+        },
+        "customEffect": null,
         "rules": []
       }
     ],
@@ -147,7 +203,7 @@ export const DEFAULT_PF2E_NPC_SYSTEM_PROMPT = `Ты — ведущий гейм�
         "compendiumUuid": "Compendium.pf2e.equipment-srd.Item.Yr9yCuJiAlFh3QEB"
       }
     ],
-    "publicNotes": "Внешность, манера поведения и известные факты о персонаже (для карточки в Вики).",
+    "publicNotes": "",
     "privateNotes": "Тактика в бою, мотивация и секреты (только для Мастера)."
   }
 }`
@@ -370,7 +426,14 @@ export function executeAgentTool(name: string, rawArgs: Record<string, unknown>,
         out.effects = ds.glossary.effects
           .filter((e) => !q || e.nameRu.toLowerCase().includes(q) || e.nameEn.toLowerCase().includes(q) || e.slug.includes(q))
           .slice(0, limit)
-          .map((e) => ({ uuid: e.uuid, slug: e.slug, nameRu: e.nameRu, nameEn: e.nameEn, hasRules: e.hasRules }))
+          .map((e) => ({
+            uuid: e.uuid,
+            slug: e.slug,
+            nameRu: e.nameRu,
+            nameEn: e.nameEn,
+            hasRules: e.hasRules,
+            descRu: (e.descRu || '').slice(0, 220),
+          }))
       }
       return out
     }
@@ -513,7 +576,7 @@ export function reconcileAgentNpcOutput(
   parsed: Record<string, any>,
   current: Pf2eNpc,
   ds: AgentDatasets,
-  metaInfo: { prompt: string; model: string },
+  metaInfo: { prompt: string; model: string; generatePublicNotes?: boolean },
 ): AgentReconcileResult {
   const rawNpc = (parsed.npc && typeof parsed.npc === 'object' ? parsed.npc : parsed) as Record<string, any>
   const summary = typeof parsed.summary === 'string' && parsed.summary.trim()
@@ -544,6 +607,11 @@ export function reconcileAgentNpcOutput(
     if (!itemByName.has(it.ru.toLowerCase())) itemByName.set(it.ru.toLowerCase(), it)
   }
   const validSkills = new Set(ds.meta.skills.map((s) => s.slug))
+  const effectByUuid = new Map(ds.glossary.effects.map((e) => [e.uuid, e]))
+  const conditionByUuid = new Map(ds.glossary.conditions.map((c) => [c.uuid, c]))
+  const VALID_AURA_AFFECTS = new Set(['enemies', 'allies', 'all'])
+  const VALID_AURA_EVENTS = new Set(['enter', 'turn-start', 'turn-end'])
+  const VALID_DUR_UNITS = new Set(['unlimited', 'encounter', 'rounds', 'minutes', 'hours', 'days'])
 
   let reusedUuidsCount = 0
   let customAbilitiesCount = 0
@@ -618,17 +686,63 @@ export function reconcileAgentNpcOutput(
     const category: Pf2eAbilityCategory = VALID_CATS.has(ab?.category) ? ab.category : (matchedGlossary?.category ?? 'offensive')
     const traits: string[] = Array.isArray(ab?.traits) ? ab.traits.map((t: any) => String(t).trim().toLowerCase()).filter(Boolean) : []
     const aura = ab?.aura && typeof ab.aura === 'object' && Number(ab.aura.radius) > 0
-      ? {
-          radius: Math.max(5, Math.round(Number(ab.aura.radius))),
-          traits: Array.isArray(ab.aura.traits) ? ab.aura.traits.map((t: any) => String(t).trim().toLowerCase()) : traits,
-          dc: Number.isFinite(Number(ab.aura.dc)) ? Math.round(Number(ab.aura.dc)) : null,
-          save: (['fortitude', 'reflex', 'will'].includes(String(ab.aura.save)) ? String(ab.aura.save) : '') as '' | 'fortitude' | 'reflex' | 'will',
-          effectName: typeof ab.aura.effectName === 'string' ? ab.aura.effectName : undefined,
-          effectDescription: typeof ab.aura.effectDescription === 'string' ? ab.aura.effectDescription : undefined,
-          effectRules: Array.isArray(ab.aura.effectRules) ? ab.aura.effectRules : undefined,
-        }
+      ? (() => {
+          const rawEffectRules = Array.isArray(ab.aura.effectRules)
+            ? ab.aura.effectRules.filter((r: any) => r && typeof r === 'object' && typeof r.key === 'string')
+            : []
+          let effectUuid: string | null = typeof ab.aura.effectUuid === 'string' && ab.aura.effectUuid.trim()
+            ? ab.aura.effectUuid.trim()
+            : null
+          if (effectUuid) {
+            if (conditionByUuid.has(effectUuid)) {
+              // Auto-convert conditionitems UUID into an inMemoryOnly GrantItem rule inside the aura's effect!
+              rawEffectRules.push({ key: 'GrantItem', uuid: effectUuid, inMemoryOnly: true })
+              effectUuid = null
+            } else if (!effectByUuid.has(effectUuid)) {
+              warnings.push(`UUID эффекта ауры «${effectUuid}» для «${ab?.name}» не найден — при импорте в Foundry будет создан кастомный эффект ауры.`)
+              effectUuid = null
+            }
+          }
+          const affects = (VALID_AURA_AFFECTS.has(String(ab.aura.affects)) ? String(ab.aura.affects) : 'enemies') as 'enemies' | 'allies' | 'all'
+          const events = (Array.isArray(ab.aura.events)
+            ? ab.aura.events.map((ev: any) => String(ev)).filter((ev: string) => VALID_AURA_EVENTS.has(ev))
+            : []) as Array<'enter' | 'turn-start' | 'turn-end'>
+          return {
+            radius: Math.max(5, Math.round(Number(ab.aura.radius))),
+            traits: Array.isArray(ab.aura.traits) ? ab.aura.traits.map((t: any) => String(t).trim().toLowerCase()).filter((t: string) => t && t !== 'aura') : traits.filter((t) => t !== 'aura'),
+            dc: Number.isFinite(Number(ab.aura.dc)) && Number(ab.aura.dc) > 0 ? Math.round(Number(ab.aura.dc)) : null,
+            save: (['fortitude', 'reflex', 'will'].includes(String(ab.aura.save)) ? String(ab.aura.save) : '') as '' | 'fortitude' | 'reflex' | 'will',
+            affects,
+            events: events.length ? events : (['enter'] as Array<'enter' | 'turn-start' | 'turn-end'>),
+            includesSelf: typeof ab.aura.includesSelf === 'boolean' ? ab.aura.includesSelf : affects === 'allies',
+            removeOnExit: typeof ab.aura.removeOnExit === 'boolean' ? ab.aura.removeOnExit : true,
+            effectUuid,
+            effectName: typeof ab.aura.effectName === 'string' && ab.aura.effectName.trim() ? ab.aura.effectName.trim() : undefined,
+            effectDescription: typeof ab.aura.effectDescription === 'string' && ab.aura.effectDescription.trim() ? ab.aura.effectDescription.trim() : undefined,
+            effectRules: rawEffectRules.length ? rawEffectRules : undefined,
+            color: typeof ab.aura.color === 'string' && /^#[0-9a-f]{6}$/i.test(ab.aura.color.trim()) ? ab.aura.color.trim() : undefined,
+          }
+        })()
       : null
     if (aura && !traits.includes('aura')) traits.push('aura')
+
+    const customEffect = ab?.customEffect && typeof ab.customEffect === 'object' && typeof ab.customEffect.name === 'string' && ab.customEffect.name.trim()
+      ? {
+          name: ab.customEffect.name.trim(),
+          description: typeof ab.customEffect.description === 'string' ? ab.customEffect.description.trim() : undefined,
+          durationValue: Number.isFinite(Number(ab.customEffect.durationValue)) && Number(ab.customEffect.durationValue) > 0
+            ? Math.round(Number(ab.customEffect.durationValue))
+            : undefined,
+          durationUnit: (VALID_DUR_UNITS.has(String(ab.customEffect.durationUnit)) ? String(ab.customEffect.durationUnit) : 'rounds') as 'unlimited' | 'encounter' | 'rounds' | 'minutes' | 'hours' | 'days',
+          traits: Array.isArray(ab.customEffect.traits)
+            ? ab.customEffect.traits.map((t: any) => String(t).trim().toLowerCase()).filter(Boolean)
+            : undefined,
+          tokenIcon: typeof ab.customEffect.tokenIcon === 'boolean' ? ab.customEffect.tokenIcon : true,
+          rules: Array.isArray(ab.customEffect.rules)
+            ? ab.customEffect.rules.filter((r: any) => r && typeof r === 'object' && typeof r.key === 'string')
+            : [],
+        }
+      : null
 
     return {
       id: randomId(8),
@@ -643,6 +757,7 @@ export function reconcileAgentNpcOutput(
       compendiumUuid: compUuid,
       customized: compUuid ? Boolean(ab?.customized) : true,
       aura,
+      customEffect,
       rules: Array.isArray(ab?.rules) ? ab.rules.filter((r: any) => r && typeof r === 'object' && typeof r.key === 'string') : [],
     }
   })
@@ -785,7 +900,10 @@ export function reconcileAgentNpcOutput(
     abilities,
     spellcasting,
     equipment,
-    publicNotes: typeof rawNpc.publicNotes === 'string' ? rawNpc.publicNotes : current.publicNotes,
+    // Strictly respect the "generatePublicNotes" opt-in flag: when false, never generate or overwrite publicNotes!
+    publicNotes: metaInfo.generatePublicNotes === false
+      ? current.publicNotes
+      : (typeof rawNpc.publicNotes === 'string' ? rawNpc.publicNotes : current.publicNotes),
     privateNotes: typeof rawNpc.privateNotes === 'string' ? rawNpc.privateNotes : current.privateNotes,
     // Always preserve identity, world link, images, and Foundry sync state!
     id: current.id,

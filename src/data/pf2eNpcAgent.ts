@@ -399,7 +399,7 @@ function formatContextEntitiesBlock(items: WikiEntityAgentContext[]): string {
 export function buildUserPromptMessage(opts: {
   mode: AgentRunMode
   userPrompt: string
-  extraInstruction?: string
+  generatePublicNotes?: boolean
   currentNpc: Pf2eNpc
   includeExistingData?: boolean
   wikiContext?: CharacterAgentContext | null
@@ -467,10 +467,16 @@ export function buildUserPromptMessage(opts: {
       `ВИЗУАЛЬНЫЙ АРТ NPC ПРИКРЕПЛЁН К ЭТОМУ СООБЩЕНИЮ. Внимательно изучи изображение перед подбором механик: обрати внимание на доспехи, щит, оружие, магические атрибуты, расу, телосложение, одежду и атмосферу — и отрази это в КБ, ударах, снаряжении, способностях, признаках и описании!`,
     )
   }
-  if (opts.extraInstruction?.trim()) {
-    parts.push(`ДОПОЛНИТЕЛЬНАЯ ИНСТРУКЦИЯ ТОЛЬКО ДЛЯ ЭТОГО ЗАПРОСА:\n${opts.extraInstruction.trim()}`)
+  if (opts.generatePublicNotes) {
+    parts.push(
+      `ПУБЛИЧНОЕ ОПИСАНИЕ (publicNotes): Мастер ВКЛЮЧИЛ генерацию публичного описания — напиши выразительную внешность, манеру поведения и общеизвестные факты об NPC в поле "publicNotes" (для статьи персонажа в Вики).`,
+    )
+  } else {
+    parts.push(
+      `ПУБЛИЧНОЕ ОПИСАНИЕ (publicNotes): НЕ генерируй и НЕ перезаписывай поле "publicNotes" — оставь его пустой строкой "" (а при редактировании существующего NPC верни его прежнее значение без изменений). Тактику боя, мотивацию и секреты пиши только в "privateNotes".`,
+    )
   }
-  parts.push('Напомню: сначала вызови нужные инструменты параллельно (get_gm_core_tables, search_reference_npcs, search_pf2e_glossary и т. д.), затем верни один валидный JSON { "summary": "...", "npc": { ... } }.')
+  parts.push('Напомню: сначала вызови нужные инструменты параллельно (get_gm_core_tables, search_reference_npcs, search_pf2e_glossary, search_pf2e_conditions_effects и т. д.), затем верни один валидный JSON { "summary": "...", "npc": { ... } }. Для каждой ауры обязательно задай рабочий эффект (aura.effectUuid или aura.effectName + aura.effectRules), а для стоек/дебаффов/ядов — rules или customEffect!')
   return parts.join('\n\n')
 }
 
@@ -617,7 +623,7 @@ export async function runPf2eNpcAgent(opts: {
   config: AgentConfig
   systemPrompt: string
   userPrompt: string
-  extraInstruction?: string
+  generatePublicNotes?: boolean
   mode: AgentRunMode
   currentNpc: Pf2eNpc
   uid?: string
@@ -700,10 +706,11 @@ export async function runPf2eNpcAgent(opts: {
   }
 
   const systemPrompt = (opts.systemPrompt || DEFAULT_PF2E_NPC_SYSTEM_PROMPT).trim()
+  const allowPublicNotes = Boolean(opts.generatePublicNotes)
   const userMessage = buildUserPromptMessage({
     mode: opts.mode,
     userPrompt: opts.userPrompt,
-    extraInstruction: opts.extraInstruction,
+    generatePublicNotes: allowPublicNotes,
     currentNpc: opts.currentNpc,
     includeExistingData: wantContext,
     wikiContext,
@@ -725,6 +732,7 @@ export async function runPf2eNpcAgent(opts: {
   const reconciled = reconcileAgentNpcOutput(parsed, opts.currentNpc, datasets, {
     prompt: opts.userPrompt.trim(),
     model: cfg.model.trim(),
+    generatePublicNotes: allowPublicNotes,
   })
 
   usage.durationMs = Date.now() - startedAt

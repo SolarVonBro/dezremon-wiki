@@ -7,6 +7,8 @@ import {
   RING_TINT_PRESETS,
   TOKEN_SIZE,
   clearSessionManualMask,
+  decodeManualMaskRle,
+  encodeManualMaskRle,
   exportTokenCanvasBlob,
   paintSessionMask,
   prepareTokenSession,
@@ -15,6 +17,7 @@ import {
   type TokenMakerOptions,
   type TokenSession,
 } from '@/data/pf2eTokenMaker'
+import type { Pf2eTokenMakerSavedState } from '@/model/pf2eNpc'
 import Icon from '@/components/common/Icon.vue'
 import { toast } from '@/components/common/toast'
 
@@ -25,11 +28,12 @@ const props = defineProps<{
   npcName: string
   portraitImageId: string | null
   initialFile?: File | null
+  initialOptions?: Pf2eTokenMakerSavedState | null
 }>()
 
 const emit = defineEmits<{
   (e: 'close'): void
-  (e: 'apply', tokenBlob: Blob): void
+  (e: 'apply', tokenBlob: Blob, savedState: Pf2eTokenMakerSavedState | null): void
 }>()
 
 type ToolMode = 'move' | 'restore' | 'erase'
@@ -44,6 +48,25 @@ const opts = ref<TokenMakerOptions>({ ...DEFAULT_TOKEN_OPTIONS })
 const tool = ref<ToolMode>('move')
 const brushSize = ref(24)
 const hasManualBrush = ref(false)
+const usedCustomLocalFile = ref(false)
+
+function hydrateSavedOptions(saved?: Pf2eTokenMakerSavedState | null): TokenMakerOptions {
+  if (!saved || typeof saved !== 'object') return { ...DEFAULT_TOKEN_OPTIONS }
+  const validBg = new Set<TokenBackdropMode>(['auto', 'dark', 'original', 'color'])
+  return {
+    backdropMode: validBg.has(saved.backdropMode) ? saved.backdropMode : DEFAULT_TOKEN_OPTIONS.backdropMode,
+    backdropColor: typeof saved.backdropColor === 'string' && saved.backdropColor.trim() ? saved.backdropColor : DEFAULT_TOKEN_OPTIONS.backdropColor,
+    ringTint: saved.ringTint === null || saved.ringTint === 'auto' || (typeof saved.ringTint === 'string' && saved.ringTint.startsWith('#'))
+      ? saved.ringTint
+      : DEFAULT_TOKEN_OPTIONS.ringTint,
+    sensitivity: Number.isFinite(Number(saved.sensitivity)) ? Math.max(10, Math.min(90, Math.round(Number(saved.sensitivity)))) : DEFAULT_TOKEN_OPTIONS.sensitivity,
+    popoutHorizon: Number.isFinite(Number(saved.popoutHorizon)) ? Math.max(0, Math.min(95, Math.round(Number(saved.popoutHorizon)))) : DEFAULT_TOKEN_OPTIONS.popoutHorizon,
+    popoutShadow: typeof saved.popoutShadow === 'boolean' ? saved.popoutShadow : DEFAULT_TOKEN_OPTIONS.popoutShadow,
+    zoom: Number.isFinite(Number(saved.zoom)) ? Math.max(0.55, Math.min(2.6, Number(saved.zoom))) : DEFAULT_TOKEN_OPTIONS.zoom,
+    offsetX: Number.isFinite(Number(saved.offsetX)) ? Math.round(Number(saved.offsetX)) : DEFAULT_TOKEN_OPTIONS.offsetX,
+    offsetY: Number.isFinite(Number(saved.offsetY)) ? Math.round(Number(saved.offsetY)) : DEFAULT_TOKEN_OPTIONS.offsetY,
+  }
+}
 
 let rafId = 0
 let dragging = false
@@ -62,14 +85,27 @@ function scheduleRender() {
   })
 }
 
-async function initFromBlob(blob: Blob) {
+async function initFromBlob(blob: Blob, savedState: Pf2eTokenMakerSavedState | null = null, isCustomFile = false) {
   loading.value = true
   loadError.value = null
   try {
-    opts.value = { ...DEFAULT_TOKEN_OPTIONS }
+    opts.value = hydrateSavedOptions(savedState)
     hasManualBrush.value = false
+    usedCustomLocalFile.value = isCustomFile
     tool.value = 'move'
-    session.value = await prepareTokenSession(blob, opts.value.sensitivity)
+    const sess = await prepareTokenSession(blob, opts.value.sensitivity)
+    if (
+      savedState?.manualMaskRle
+      && savedState.manualMaskW === sess.workW
+      && savedState.manualMaskH === sess.workH
+    ) {
+      const restored = decodeManualMaskRle(savedState.manualMaskRle, sess.workW * sess.workH)
+      if (restored) {
+        sess.manualMask.set(restored)
+        hasManualBrush.value = true
+      }
+    }
+    session.value = sess
     await nextTick()
     scheduleRender()
   } catch (e: any) {
@@ -85,7 +121,7 @@ watch(
   async (v) => {
     if (!v) return
     if (props.initialFile) {
-      await initFromBlob(props.initialFile)
+      await initFromBlob(props.initialFile, null, true)
       return
     }
     if (props.portraitImageId && props.wid) {
@@ -93,7 +129,7 @@ watch(
       loadError.value = null
       const blob = await imageBlob({ wid: props.wid, uid: props.uid, role: 'owner' }, props.portraitImageId).catch(() => null)
       if (blob) {
-        await initFromBlob(blob)
+        await initFromBlob(blob, props.initialOptions ?? null, false)
       } else {
         loading.value = false
         loadError.value = 'Не удалось загрузить портрет персонажа. Выберите изображение с компьютера.'
@@ -117,7 +153,7 @@ async function onPickLocalFile(ev: Event) {
     toast.error('Выберите изображение (PNG, JPG, WebP)')
     return
   }
-  await initFromBlob(f)
+  await initFromBlob(f, null, true)
 }
 
 function pointerToTokenCoords(ev: PointerEvent): { x: number; y: number } {
@@ -216,7 +252,23 @@ async function onApply() {
   try {
     renderTokenToCanvas(session.value, opts.value, canvasEl.value)
     const blob = await exportTokenCanvasBlob(canvasEl.value, 'webp')
-    emit('apply', blob)
+    const rle = encodeManualMaskRle(session.value.manualMask)
+    const savedState: Pf2eTokenMakerSavedState | null = usedCustomLocalFile.value
+      ? null
+      : {
+          backdropMode: opts.value.backdropMode,
+          backdropColor: opts.value.backdropColor,
+          ringTint: opts.value.ringTint,
+          sensitivity: opts.value.sensitivity,
+          popoutHorizon: opts.value.popoutHorizon,
+          popoutShadow: opts.value.popoutShadow,
+          zoom: opts.value.zoom,
+          offsetX: opts.value.offsetX,
+          offsetY: opts.value.offsetY,
+          manualMaskRle: rle,
+          ...(rle ? { manualMaskW: session.value.workW, manualMaskH: session.value.workH } : {}),
+        }
+    emit('apply', blob, savedState)
   } catch (e: any) {
     toast.error('Не удалось сохранить токен: ' + (e?.message ?? e))
   } finally {

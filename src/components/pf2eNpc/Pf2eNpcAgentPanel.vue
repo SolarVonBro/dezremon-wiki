@@ -69,8 +69,7 @@ const savingPrompt = ref(false)
 
 // Prompt, setting context entities & optional image attachment (when creating new NPC)
 const userPrompt = ref('')
-const extraInstruction = ref('')
-const showExtra = ref(false)
+const generatePublicNotes = ref(false)
 const includeArt = ref(true)
 const includeExistingData = ref(true)
 const contextEntityIds = ref<string[]>([])
@@ -329,7 +328,7 @@ async function onRun() {
       config: config.value,
       systemPrompt: defaultPrompt.value,
       userPrompt: userPrompt.value,
-      extraInstruction: extraInstruction.value,
+      generatePublicNotes: generatePublicNotes.value,
       mode: runMode,
       currentNpc: targetNpc,
       uid: props.uid,
@@ -524,23 +523,11 @@ const providerLabel = computed(() =>
         />
       </label>
 
-      <!-- Per-request extra instruction -->
-      <div>
-        <button type="button" class="extra-toggle" @click="showExtra = !showExtra">
-          <Icon :name="showExtra ? 'chevron-down' : 'chevron-right'" :size="13" />
-          <span>Доп. инструкция на этот запрос</span>
-          <span v-if="extraInstruction.trim()" class="mini-dot" />
-        </button>
-        <textarea
-          v-if="showExtra"
-          v-model="extraInstruction"
-          class="input"
-          style="margin-top: 5px; font-size: 12.5px"
-          rows="3"
-          :disabled="running"
-          placeholder="Разовые ограничения поверх базовой инструкции (например: это босс; без магии; упор на скрытность)…"
-        />
-      </div>
+      <!-- Public description opt-in checkbox (off by default) -->
+      <label class="check small pub-opt">
+        <input v-model="generatePublicNotes" type="checkbox" :disabled="running" />
+        <span>Сгенерировать публичное описание NPC (для статьи в Вики)</span>
+      </label>
 
       <!-- Run / Stop buttons -->
       <div class="run-row">
@@ -620,6 +607,10 @@ const providerLabel = computed(() =>
       <p class="muted small" style="margin: 0">
         Базовая системная инструкция отправляется при каждом запросе и синхронизируется в админ-настройках.
       </p>
+      <div v-if="defaultPrompt.trim() !== DEFAULT_PF2E_NPC_SYSTEM_PROMPT.trim()" class="warn-banner small">
+        <Icon name="sparkles" :size="14" />
+        <span class="grow">Используется сохранённый шаблон. Нажмите <b>Сброс</b>, чтобы подтянуть обновлённый промпт с инструкциями по автоматизации аур и эффектов Foundry.</span>
+      </div>
       <textarea
         v-model="defaultPrompt"
         class="input"
@@ -899,13 +890,12 @@ const providerLabel = computed(() =>
 
 .ag-prompt { font-size: 13.5px; line-height: 1.52; resize: vertical; min-height: 165px; }
 
-.extra-toggle {
-  display: inline-flex; align-items: center; gap: 4px;
-  padding: 2px 0; border: none; background: transparent;
-  color: var(--text-muted); font-size: 12px; cursor: pointer;
+.pub-opt {
+  padding: 6px 9px;
+  border-radius: 8px;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
 }
-.extra-toggle:hover { color: var(--text); }
-.mini-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--accent); }
 
 .run-row { display: flex; align-items: center; gap: 6px; }
 

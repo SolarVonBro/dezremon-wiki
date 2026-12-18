@@ -64,7 +64,7 @@ const {
   buildAbilityRuleElements, compilePf2eNpcToFoundryActor,
 } = await import('../foundry-module/dezremon-wiki-sync/scripts/pf2e-npc-import.mjs')
 const {
-  RING_CY, RING_OUTER_R, computeAutoTokenFrame, segmentPortraitMask,
+  RING_CY, RING_OUTER_R, computeAutoTokenFrame, decodeManualMaskRle, encodeManualMaskRle, segmentPortraitMask,
 } = await import('../src/data/pf2eTokenMaker.ts')
 
 let passed = 0
@@ -1399,7 +1399,7 @@ await testAsync('Stage 3: Foundry PF2e 6.12.4 Actor compiler (UUID resolution, A
   assert.ok(auraAb.system.traits.value.includes('aura'))
   assert.ok(auraAb.system.rules.some((r) => r.key === 'Aura' && r.radius === 15))
   assert.ok(auraAb.system.rules.some((r) => r.key === 'FlatModifier' && r.selector === 'will'))
-  assert.ok(auraAb.system.description.value.includes('@Check[will|dc:21]'))
+  assert.ok(auraAb.system.description.value.includes('@Check[will|dc:21|traits:emotion,mental]'))
   assert.equal(buildAbilityRuleElements(npc.abilities[1])[0].key, 'Aura')
 
   // Prepared spellcasting entry wired both cantrip slot0 & rank 1 slot1 with exact spell _ids
@@ -1571,6 +1571,160 @@ test('Zero-AI PF2e Token Maker: portrait segmentation, transparent PNG shortcut,
   assert.equal(segT.alreadyCutout, true)
   assert.equal(segT.alpha[0], 0)
   assert.equal(segT.alpha[30 * 60 + 30], 1)
+
+  // 4. Manual brush mask RLE round-trip for persisted Token Maker state
+  const emptyMask = new Int8Array(100)
+  assert.equal(encodeManualMaskRle(emptyMask), null)
+  const painted = new Int8Array(100)
+  painted.fill(1, 10, 25)
+  painted.fill(-1, 60, 72)
+  const rle = encodeManualMaskRle(painted)
+  assert.ok(typeof rle === 'string' && rle.length < 40)
+  const decoded = decodeManualMaskRle(rle, 100)
+  assert.ok(decoded && decoded.length === 100)
+  for (let i = 0; i < 100; i++) assert.equal(decoded[i], painted[i])
+  assert.equal(decodeManualMaskRle(rle, 99), null)
+})
+
+await testAsync('Foundry PF2e Aura World Effects, Custom Ability Effects, Sneak Attack auto-patch & Public Notes guard', async () => {
+  const dir = path.join(process.cwd(), 'public/data/pf2e')
+  const ds = {
+    meta: JSON.parse(fs.readFileSync(path.join(dir, 'npc-meta.json'), 'utf8')),
+    glossary: JSON.parse(fs.readFileSync(path.join(dir, 'npc-glossary.json'), 'utf8')),
+    references: [],
+    spells: [],
+    items: [],
+  }
+
+  // 1. Public notes guard: generatePublicNotes=false strictly drops LLM publicNotes on new NPC & preserves on edit
+  const blankNpc = createDefaultPf2eNpc({ id: 'n_blank', worldId: 'w_dez', uid: 'u_admin', name: 'Новый NPC', level: 7 })
+  const recNoPub = reconcileAgentNpcOutput(
+    {
+      summary: 'Тест',
+      npc: {
+        name: 'Фатима, Костяная Вуаль',
+        level: 7,
+        publicNotes: 'ИИ всё равно попытался написать публичный лор',
+        privateNotes: 'Тактика: держится в тени.',
+        abilities: [
+          {
+            name: 'Маска Савана',
+            nameEn: 'Shroud Mask',
+            slug: 'shroud-mask',
+            category: 'defensive',
+            actionType: 'passive',
+            traits: ['aura', 'emotion', 'fear', 'mental', 'visual'],
+            description: '20 футов. Враги проходят спасбросок Воли КС 25.',
+            aura: {
+              radius: 20,
+              traits: ['emotion', 'fear', 'mental', 'visual'],
+              affects: 'enemies',
+              events: ['enter'],
+              includesSelf: false,
+              removeOnExit: true,
+              save: 'will',
+              dc: 25,
+              effectUuid: 'Compendium.pf2e.conditionitems.Item.TBSHQspnbcqxsmjL',
+              effectName: 'Эффект: Маска Савана',
+              effectRules: [{ key: 'FlatModifier', selector: 'will', value: -1, type: 'status' }],
+            },
+          },
+          {
+            name: 'Внезапная атака',
+            nameEn: 'Sneak Attack',
+            slug: 'sneak-attack',
+            category: 'offensive',
+            actionType: 'passive',
+            compendiumUuid: 'Compendium.pf2e.bestiary-ability-glossary-srd.Item.AWvNPE4U0kEJSL1T',
+            customized: true,
+            description: 'Удары наносят дополнительные 2d6 точного урона застигнутым врасплох.',
+          },
+          {
+            name: 'Яд: Вуаль погребения',
+            slug: 'burial-veil-poison',
+            category: 'offensive',
+            actionType: 'passive',
+            traits: ['poison'],
+            description: 'Спасбросок Стойкости @Check[fortitude|dc:25|traits:poison].',
+            customEffect: {
+              name: 'Эффект: Вуаль погребения',
+              durationValue: 6,
+              durationUnit: 'rounds',
+              traits: ['poison'],
+              rules: [{ key: 'FlatModifier', selector: 'perception', value: -2, type: 'status' }],
+            },
+          },
+        ],
+      },
+    },
+    blankNpc,
+    ds,
+    { prompt: 'test', model: 'test', generatePublicNotes: false },
+  )
+  assert.equal(recNoPub.npc.publicNotes, '', 'publicNotes must remain empty when generatePublicNotes=false')
+  assert.equal(recNoPub.npc.privateNotes, 'Тактика: держится в тени.')
+  // Condition UUID mistakenly placed in aura.effectUuid must be converted into an inMemoryOnly GrantItem rule
+  const shroudAura = recNoPub.npc.abilities[0].aura
+  assert.equal(shroudAura.effectUuid, null)
+  assert.ok(shroudAura.effectRules.some((r) => r.key === 'GrantItem' && r.uuid === 'Compendium.pf2e.conditionitems.Item.TBSHQspnbcqxsmjL' && r.inMemoryOnly === true))
+  assert.ok(shroudAura.effectRules.some((r) => r.key === 'FlatModifier' && r.selector === 'will' && r.value === -1))
+
+  // When generatePublicNotes=true, publicNotes IS accepted
+  const recWithPub = reconcileAgentNpcOutput(
+    { summary: 'Ок', npc: { name: 'Фатима', level: 7, publicNotes: 'Публичный лор.' } },
+    blankNpc,
+    ds,
+    { prompt: 'test', model: 'test', generatePublicNotes: true },
+  )
+  assert.equal(recWithPub.npc.publicNotes, 'Публичный лор.')
+
+  // 2. Live Foundry compilation synthesizes World Effect items for Aura + Custom Ability Effect & patches Sneak Attack 0d6 -> 2d6
+  const createdWorldEffects = []
+  const mockSneakDoc = {
+    _id: 'sneakOrig1234567',
+    name: 'Внезапная атака',
+    type: 'action',
+    system: {
+      description: { value: '<p>0d6 precision</p>', gm: '' },
+      rules: [{ key: 'DamageDice', selector: 'strike-damage', diceNumber: 0, dieSize: 'd6', category: 'precision', predicate: ['target:condition:off-guard'] }],
+      traits: { rarity: 'common', value: [] },
+    },
+  }
+  const { actorData, stats } = await compilePf2eNpcToFoundryActor(recNoPub.npc, {
+    resolveCompendiumItem: async (uuid) => (uuid === 'Compendium.pf2e.bestiary-ability-glossary-srd.Item.AWvNPE4U0kEJSL1T' ? mockSneakDoc : null),
+    ensureWorldEffectItem: async (effData, key) => {
+      const id = `EffItem00000000${createdWorldEffects.length + 1}`
+      createdWorldEffects.push({ uuid: `Item.${id}`, key, data: effData })
+      return `Item.${id}`
+    },
+  })
+
+  assert.equal(stats.auras, 1)
+  assert.equal(stats.worldEffects, 2, 'must synthesize 1 Aura World Effect + 1 Custom Ability World Effect')
+  assert.equal(createdWorldEffects.length, 2)
+
+  // Aura Rule Element on Маска Савана has non-empty effects pointing to real Item.<id>
+  const maskItem = actorData.items.find((i) => i.name === 'Маска Савана')
+  const maskAuraRule = maskItem.system.rules.find((r) => r.key === 'Aura')
+  assert.ok(maskAuraRule && Array.isArray(maskAuraRule.effects) && maskAuraRule.effects.length === 1)
+  assert.equal(maskAuraRule.effects[0].uuid, createdWorldEffects[0].uuid)
+  assert.equal(maskAuraRule.effects[0].affects, 'enemies')
+  assert.equal(maskAuraRule.effects[0].removeOnExit, true)
+  assert.equal(createdWorldEffects[0].data.type, 'effect')
+  assert.ok(createdWorldEffects[0].data.system.rules.some((r) => r.key === 'FlatModifier' && r.selector === 'will'))
+  assert.ok(maskItem.system.description.value.includes(`@UUID[${createdWorldEffects[0].uuid}]`))
+
+  // Custom ability effect is linked via @UUID inside Яд: Вуаль погребения
+  const poisonItem = actorData.items.find((i) => i.name === 'Яд: Вуаль погребения')
+  assert.ok(poisonItem.system.description.value.includes(`@UUID[${createdWorldEffects[1].uuid}]`))
+  assert.equal(createdWorldEffects[1].data.system.duration.unit, 'rounds')
+  assert.equal(createdWorldEffects[1].data.system.duration.value, 6)
+
+  // Sneak Attack 0d6 placeholder auto-patched to 2d6!
+  const sneakItem = actorData.items.find((i) => i.name === 'Внезапная атака')
+  const sneakDice = sneakItem.system.rules.find((r) => r.key === 'DamageDice')
+  assert.equal(sneakDice.diceNumber, 2)
+  assert.equal(sneakDice.dieSize, 'd6')
 })
 
 console.log(`\n${passed} passed, ${failed} failed`)
