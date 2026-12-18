@@ -40,7 +40,7 @@ export const INDEX_EXEMPT: Record<string, string[]> = {
   serviceNews: ['html', 'summary', 'title', 'coverCrop'],
   serviceImages: ['thumb', 'name'],
   serviceImageChunks: ['data'],
-  serviceSecrets: ['botToken'],
+  serviceSecrets: ['botToken', 'defaultSystemPrompt'],
   pf2eNpcs: [
     'attributes', 'perception', 'languages', 'skills', 'lores', 'ac', 'hp', 'saves',
     'immunities', 'resistances', 'weaknesses', 'speed', 'strikes', 'abilities',

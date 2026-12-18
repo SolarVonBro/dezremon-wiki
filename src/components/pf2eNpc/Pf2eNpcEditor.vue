@@ -37,6 +37,7 @@ const props = defineProps<{
   worldCharacters: Entity[]
   saving: boolean
   dirty: boolean
+  canUndoAgent?: boolean
 }>()
 
 const emit = defineEmits<{
@@ -48,6 +49,8 @@ const emit = defineEmits<{
   (e: 'createCharacter'): void
   (e: 'openTables', table: TableKey): void
   (e: 'openBrowser', tab: BrowserTab, targetSpellEntryId?: string): void
+  (e: 'openAgent'): void
+  (e: 'undoAgent'): void
 }>()
 
 type EditorTab = 'basics' | 'stats' | 'skills' | 'strikes' | 'abilities' | 'spells' | 'gear' | 'lore'
@@ -293,6 +296,12 @@ function rateClass(r: ReturnType<typeof rateNumericStat>) {
       <div class="row gap-xs wrap grow">
         <button type="button" class="btn btn-primary btn-sm" :disabled="saving" @click="emit('save')">
           <Icon name="save" :size="14" /> {{ saving ? 'Сохранение…' : dirty ? 'Сохранить*' : 'Сохранено' }}
+        </button>
+        <button type="button" class="btn btn-sm btn-agent" @click="emit('openAgent')">
+          <Icon name="sparkles" :size="14" /> ИИ-агент
+        </button>
+        <button v-if="canUndoAgent" type="button" class="btn btn-sm" title="Вернуть NPC к состоянию до последнего запуска ИИ-агента" @click="emit('undoAgent')">
+          <Icon name="undo2" :size="14" /> Откатить ИИ
         </button>
         <button type="button" class="btn btn-sm" @click="emit('openTables', 'strikeAttack')">
           <Icon name="table" :size="14" /> Таблицы PF2e
@@ -1155,6 +1164,11 @@ function rateClass(r: ReturnType<typeof rateNumericStat>) {
 .input-sm { padding: 5px 8px; font-size: 12.5px; }
 .btn-danger-soft { color: #f87171; border-color: rgba(239, 68, 68, 0.35); }
 .btn-danger-soft:hover { background: rgba(239, 68, 68, 0.15); }
+.btn-agent {
+  background: linear-gradient(135deg, color-mix(in srgb, var(--accent) 82%, #7c3aed), color-mix(in srgb, var(--info) 75%, #2563eb));
+  color: #fff; border-color: transparent; font-weight: 700;
+}
+.btn-agent:hover { filter: brightness(1.08); }
 .stack-xs { display: flex; flex-direction: column; gap: 6px; }
 @media (max-width: 820px) {
   .grid-2, .grid-3, .art-grid, .skills-grid { grid-template-columns: 1fr; }

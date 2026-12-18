@@ -1271,6 +1271,12 @@
       "indexes": []
     },
     {
+      "collectionGroup": "serviceSecrets",
+      "fieldPath": "defaultSystemPrompt",
+      "ttl": false,
+      "indexes": []
+    },
+    {
       "collectionGroup": "pf2eNpcs",
       "fieldPath": "attributes",
       "ttl": false,

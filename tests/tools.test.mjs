@@ -46,6 +46,10 @@ const {
   getLevelBenchmarks, rateHpStat, rateNumericStat,
 } = await import('../src/data/pf2eNpcTables.ts')
 const {
+  DEFAULT_PF2E_NPC_SYSTEM_PROMPT, PF2E_AGENT_TOOL_DEFS,
+  executeAgentTool, extractAgentJson, reconcileAgentNpcOutput,
+} = await import('../src/data/pf2eNpcAgentPrompt.ts')
+const {
   EXCLUDED_ENTITY_TYPES, isEntityTypeAllowed, parseConnectionKey, parseWorldId, resolveEnabledTypes,
 } = await import('../foundry-module/dezremon-wiki-sync/scripts/constants.mjs')
 const { decodeFsFields } = await import('../foundry-module/dezremon-wiki-sync/scripts/firebase-rest.mjs')
@@ -1142,6 +1146,90 @@ test('Static PF2e 6.12.4 NPC datasets (meta, glossary UUIDs, NPC Core/Monster Co
   const idxJson = JSON.parse(fs.readFileSync(path.join(process.cwd(), 'firestore.indexes.json'), 'utf8'))
   const npcOverrides = idxJson.fieldOverrides.filter((f) => f.collectionGroup === 'pf2eNpcs')
   assert.ok(npcOverrides.length >= 15, 'pf2eNpcs heavy fields must be exempt in firestore.indexes.json')
+})
+
+test('PF2e NPC AI Agent tools, JSON extractor, and strict UUID reconciliation', () => {
+  const dir = path.join(process.cwd(), 'public/data/pf2e')
+  const ds = {
+    meta: JSON.parse(fs.readFileSync(path.join(dir, 'npc-meta.json'), 'utf8')),
+    glossary: JSON.parse(fs.readFileSync(path.join(dir, 'npc-glossary.json'), 'utf8')),
+    references: JSON.parse(fs.readFileSync(path.join(dir, 'npc-references.json'), 'utf8')).npcs,
+    spells: JSON.parse(fs.readFileSync(path.join(dir, 'spells-index.json'), 'utf8')),
+    items: JSON.parse(fs.readFileSync(path.join(dir, 'items-index.json'), 'utf8')),
+  }
+
+  assert.equal(PF2E_AGENT_TOOL_DEFS.length, 7)
+  assert.ok(DEFAULT_PF2E_NPC_SYSTEM_PROMPT.includes('get_gm_core_tables'))
+  assert.ok(DEFAULT_PF2E_NPC_SYSTEM_PROMPT.includes('search_pf2e_glossary'))
+
+  const tbl = executeAgentTool('get_gm_core_tables', { level: 1, isBoss: false }, ds)
+  assert.equal(tbl.level, 1)
+  assert.equal(tbl.benchmarks.armorClass.high, 16)
+  assert.equal(tbl.complexityBudget.maxAbilities, 2)
+
+  const gloss = executeAgentTool('search_pf2e_glossary', { query: 'shield block' }, ds)
+  assert.ok(gloss.count >= 1)
+  assert.equal(gloss.abilities[0].uuid, 'Compendium.pf2e.bestiary-ability-glossary-srd.Item.m4HQ2o5aPxjXf2kY')
+
+  const refs = executeAgentTool('search_reference_npcs', { query: 'guard', level: 1 }, ds)
+  assert.ok(refs.count >= 1)
+
+  const conds = executeAgentTool('search_pf2e_conditions_effects', { query: 'frightened', kind: 'conditions' }, ds)
+  assert.ok(conds.conditions.some((c) => c.slug === 'frightened'))
+
+  const sp = executeAgentTool('search_pf2e_spells', { query: 'command', rank: 1 }, ds)
+  assert.ok(sp.spells.some((s) => s.uuid === 'Compendium.pf2e.spells-srd.Item.aIHY2DArKFweIrpf'))
+
+  const eq = executeAgentTool('search_pf2e_equipment', { query: 'steel shield', itemType: 'shield' }, ds)
+  assert.ok(eq.items.some((i) => i.uuid === 'Compendium.pf2e.equipment-srd.Item.Yr9yCuJiAlFh3QEB'))
+
+  const slugs = executeAgentTool('get_pf2e_allowed_slugs', { kind: 'skills' }, ds)
+  assert.equal(slugs.count, 16)
+
+  // JSON extractor handles prose + fenced JSON
+  const extracted = extractAgentJson('Готово!\n```json\n{"summary":"Ок","npc":{"name":"Капитан","level":1}}\n```\nУдачи!')
+  assert.equal(extracted.npc.name, 'Капитан')
+
+  // Reconciliation: preserves links/images, recovers mangled UUID by slug, strips fake UUID with warning
+  const current = {
+    ...createDefaultPf2eNpc({ id: 'npc_42', worldId: 'w_demo', uid: 'u1', name: 'Старый', level: 1, entityId: 'ent_99' }),
+    portraitImageId: 'img_p1',
+    tokenImageId: 'img_t1',
+  }
+  const rec = reconcileAgentNpcOutput(
+    {
+      summary: 'Собран капитан рыцарей 1 ур.',
+      npc: {
+        name: 'Капитан рыцарей',
+        level: 1,
+        ac: { value: 16, details: '18 с поднятым щитом' },
+        hp: { max: 24, details: '' },
+        skills: { athletics: { base: 7 }, fake_skill: { base: 99 } },
+        strikes: [{ name: 'Длинный меч', type: 'melee', bonus: 9, traits: ['versatile-p'], damageRolls: [{ damage: '1d8+3', damageType: 'slashing' }] }],
+        abilities: [
+          { name: 'Блок щитом', nameEn: 'Shield Block', slug: 'shield-block', actionType: 'reaction', category: 'defensive', compendiumUuid: 'Compendium.pf2e.wrong.Item.FAKE' },
+          { name: 'Уникальный клич', actionType: 'action', actions: 1, category: 'offensive', compendiumUuid: 'Compendium.pf2e.nope.Item.NOPE', description: 'Клич.' },
+        ],
+        equipment: [{ name: 'Стальной щит', nameEn: 'Steel Shield', itemType: 'shield', quantity: 1 }],
+      },
+    },
+    current,
+    ds,
+    { prompt: 'Сделай капитана рыцарей 1-го уровня', model: 'gemini-4-neon' },
+  )
+  assert.equal(rec.npc.id, 'npc_42')
+  assert.equal(rec.npc.entityId, 'ent_99')
+  assert.equal(rec.npc.portraitImageId, 'img_p1')
+  assert.equal(rec.npc.tokenImageId, 'img_t1')
+  assert.equal(rec.npc.skills.fake_skill, undefined)
+  assert.equal(rec.npc.skills.athletics.base, 7)
+  // Shield Block UUID recovered automatically by slug!
+  assert.equal(rec.npc.abilities[0].compendiumUuid, 'Compendium.pf2e.bestiary-ability-glossary-srd.Item.m4HQ2o5aPxjXf2kY')
+  // Fake unknown UUID stripped to custom ability!
+  assert.equal(rec.npc.abilities[1].compendiumUuid, null)
+  // Equipment auto-resolved Steel Shield UUID by name!
+  assert.equal(rec.npc.equipment[0].compendiumUuid, 'Compendium.pf2e.equipment-srd.Item.Yr9yCuJiAlFh3QEB')
+  assert.ok(rec.warnings.length >= 2)
 })
 
 console.log(`\n${passed} passed, ${failed} failed`)

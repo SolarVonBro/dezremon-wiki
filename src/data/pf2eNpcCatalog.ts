@@ -7,7 +7,7 @@ import { ref } from 'vue'
 import type { Pf2eNpc, Pf2eNpcAbility, Pf2eNpcEquipment, Pf2eNpcSpellcasting, Pf2eNpcStrike } from '@/model/pf2eNpc'
 import { randomId } from './util'
 
-const BASE = import.meta.env.BASE_URL + 'data/pf2e/'
+const BASE = ((import.meta as any).env?.BASE_URL ?? '/') + 'data/pf2e/'
 
 export interface RuEnOption {
   slug: string

@@ -1,0 +1,590 @@
+// Client-side BYOK AI Agent engine for Pathfinder 2e NPC Studio (admin-only).
+// Supports:
+//   - Google Gemini native REST API (gemini-4-neon, gemini-4-hydrogen, gemini-4-carbon, gemini-2.5-pro, ...)
+//   - OpenRouter (OpenAI-compatible /chat/completions, works without VPN)
+//   - Any custom OpenAI-compatible proxy URL (e.g. Cloudflare Worker / self-hosted gateway)
+// Runs a real multi-turn tool-calling loop over the local PF2e 6.12.4 datasets.
+import { doc, getDoc, setDoc } from 'firebase/firestore'
+import { db } from '@/firebase'
+import type { Pf2eNpc } from '@/model/pf2eNpc'
+import { ensureNpcGlossary, ensureNpcMeta, ensureNpcReferences } from './pf2eNpcCatalog'
+import { ensurePf2eItems, ensurePf2eSpells } from './pf2eCatalog'
+import {
+  DEFAULT_PF2E_NPC_SYSTEM_PROMPT,
+  PF2E_AGENT_TOOL_DEFS,
+  executeAgentTool,
+  extractAgentJson,
+  reconcileAgentNpcOutput,
+  type AgentDatasets,
+  type AgentReconcileResult,
+} from './pf2eNpcAgentPrompt'
+
+export type AgentProvider = 'gemini' | 'openrouter' | 'custom'
+export type ThinkingPreset = 'auto' | 'low' | 'medium' | 'high'
+export type AgentRunMode = 'create' | 'edit'
+
+export interface AgentConfig {
+  provider: AgentProvider
+  apiKey: string
+  model: string
+  customBaseUrl: string
+  thinkingLevel: ThinkingPreset
+  temperature: number
+  maxToolRounds: number
+}
+
+export interface AgentStepLog {
+  id: string
+  kind: 'info' | 'tool' | 'result' | 'warn'
+  title: string
+  detail?: string
+  at: number
+}
+
+export interface AgentUsageStats {
+  inputTokens: number
+  outputTokens: number
+  rounds: number
+  toolCalls: number
+  durationMs: number
+}
+
+export interface AgentRunResult extends AgentReconcileResult {
+  usage: AgentUsageStats
+  steps: AgentStepLog[]
+}
+
+export const PROVIDER_MODEL_PRESETS: Record<AgentProvider, Array<{ id: string; label: string }>> = {
+  gemini: [
+    { id: 'gemini-4-neon', label: 'Gemini 4 Neon (рекомендуется)' },
+    { id: 'gemini-4-hydrogen', label: 'Gemini 4 Hydrogen (быстрый / дешёвый)' },
+    { id: 'gemini-4-carbon', label: 'Gemini 4 Carbon (макс. глубина)' },
+    { id: 'gemini-2.5-pro', label: 'Gemini 2.5 Pro' },
+    { id: 'gemini-2.5-flash', label: 'Gemini 2.5 Flash' },
+  ],
+  openrouter: [
+    { id: 'google/gemini-4-neon', label: 'google/gemini-4-neon' },
+    { id: 'google/gemini-2.5-pro', label: 'google/gemini-2.5-pro' },
+    { id: 'google/gemini-2.5-flash', label: 'google/gemini-2.5-flash' },
+    { id: 'anthropic/claude-sonnet-4.6', label: 'anthropic/claude-sonnet-4.6' },
+    { id: 'openai/gpt-5-mini', label: 'openai/gpt-5-mini' },
+  ],
+  custom: [
+    { id: 'gemini-4-neon', label: 'gemini-4-neon' },
+    { id: 'google/gemini-4-neon', label: 'google/gemini-4-neon' },
+  ],
+}
+
+export const DEFAULT_AGENT_CONFIG: AgentConfig = {
+  provider: 'gemini',
+  apiKey: '',
+  model: 'gemini-4-neon',
+  customBaseUrl: '',
+  thinkingLevel: 'auto',
+  temperature: 0.45,
+  maxToolRounds: 8,
+}
+
+const CONFIG_KEY = 'dw.pf2eNpcAgent.config.v1'
+const PROMPT_KEY = 'dw.pf2eNpcAgent.systemPrompt.v1'
+
+export function loadAgentConfig(): AgentConfig {
+  try {
+    const raw = JSON.parse(localStorage.getItem(CONFIG_KEY) || 'null')
+    if (!raw || typeof raw !== 'object') return { ...DEFAULT_AGENT_CONFIG }
+    return {
+      ...DEFAULT_AGENT_CONFIG,
+      ...raw,
+      provider: ['gemini', 'openrouter', 'custom'].includes(raw.provider) ? raw.provider : 'gemini',
+      thinkingLevel: ['auto', 'low', 'medium', 'high'].includes(raw.thinkingLevel) ? raw.thinkingLevel : 'auto',
+      temperature: typeof raw.temperature === 'number' && Number.isFinite(raw.temperature) ? Math.max(0, Math.min(1.5, raw.temperature)) : 0.45,
+      maxToolRounds: typeof raw.maxToolRounds === 'number' && Number.isFinite(raw.maxToolRounds) ? Math.max(2, Math.min(12, Math.round(raw.maxToolRounds))) : 8,
+    }
+  } catch {
+    return { ...DEFAULT_AGENT_CONFIG }
+  }
+}
+
+export function saveAgentConfig(cfg: AgentConfig): void {
+  try {
+    localStorage.setItem(CONFIG_KEY, JSON.stringify(cfg))
+  } catch { /* ignore private mode */ }
+}
+
+/** Loads custom default system prompt (prefers Firestore admin-only serviceSecrets, falls back to localStorage/default). */
+export async function loadDefaultSystemPrompt(): Promise<string> {
+  let local = ''
+  try { local = localStorage.getItem(PROMPT_KEY) || '' } catch { /* ignore */ }
+  try {
+    const snap = await getDoc(doc(db, 'serviceSecrets', 'pf2eNpcAgent'))
+    if (snap.exists()) {
+      const p = snap.data()?.defaultSystemPrompt
+      if (typeof p === 'string' && p.trim()) {
+        try { localStorage.setItem(PROMPT_KEY, p) } catch { /* ignore */ }
+        return p
+      }
+    }
+  } catch { /* fallback to local */ }
+  return local.trim() ? local : DEFAULT_PF2E_NPC_SYSTEM_PROMPT
+}
+
+export async function saveDefaultSystemPrompt(prompt: string): Promise<void> {
+  const clean = prompt.trim() || DEFAULT_PF2E_NPC_SYSTEM_PROMPT
+  try { localStorage.setItem(PROMPT_KEY, clean) } catch { /* ignore */ }
+  await setDoc(doc(db, 'serviceSecrets', 'pf2eNpcAgent'), { defaultSystemPrompt: clean, updatedAt: Date.now() }, { merge: true })
+}
+
+export function resolveOpenAiEndpoint(cfg: AgentConfig): string {
+  if (cfg.provider === 'openrouter') return 'https://openrouter.ai/api/v1/chat/completions'
+  const base = (cfg.customBaseUrl || '').trim().replace(/\/+$/, '')
+  if (!base) throw new Error('Укажите базовый URL вашего прокси-сервера')
+  if (/\/chat\/completions$/i.test(base)) return base
+  return `${base}/chat/completions`
+}
+
+export function resolveGeminiEndpoint(cfg: AgentConfig): string {
+  const model = (cfg.model || '').trim()
+  if (!model) throw new Error('Укажите ID модели (например, gemini-4-neon)')
+  const base = (cfg.customBaseUrl || '').trim().replace(/\/+$/, '') || 'https://generativelanguage.googleapis.com'
+  const cleanModel = model.replace(/^models\//, '')
+  return `${base}/v1beta/models/${encodeURIComponent(cleanModel)}:generateContent`
+}
+
+export function formatAgentApiError(status: number, rawBody: string, provider: AgentProvider): string {
+  let msg = rawBody
+  try {
+    const j = JSON.parse(rawBody)
+    msg = j?.error?.message || j?.message || rawBody
+  } catch { /* plain text */ }
+  const low = String(msg).toLowerCase()
+  if (low.includes('user location is not supported') || (status === 403 && provider === 'gemini')) {
+    return `Google Gemini API вернул 403 (региональное ограничение: "${msg}"). Используйте VPN, выберите провайдера OpenRouter или укажите URL своего прокси.`
+  }
+  if (status === 401 || low.includes('api key not valid') || low.includes('invalid api key') || low.includes('unauthorized')) {
+    return `Неверный API-ключ (${status}): ${msg}`
+  }
+  if (status === 404 || low.includes('is not found') || low.includes('not_found')) {
+    return `Модель не найдена (${status}): ${msg}. Проверьте ID модели (для Gemini API: gemini-4-neon; для OpenRouter: google/gemini-4-neon).`
+  }
+  if (status === 429 || low.includes('quota') || low.includes('rate limit') || low.includes('credit')) {
+    return `Превышен лимит или нет средств на балансе (${status}): ${msg}`
+  }
+  return `Ошибка API (${status}): ${String(msg).slice(0, 320)}`
+}
+
+export function buildUserPromptMessage(opts: {
+  mode: AgentRunMode
+  userPrompt: string
+  extraInstruction?: string
+  currentNpc: Pf2eNpc
+}): string {
+  const parts: string[] = []
+  if (opts.mode === 'create') {
+    parts.push(`РЕЖИМ: Создание нового NPC Pathfinder 2e с нуля.`)
+    parts.push(`ЗАПРОС МАСТЕРА:\n${opts.userPrompt.trim()}`)
+  } else {
+    parts.push(`РЕЖИМ: Редактирование существующего NPC Pathfinder 2e. Сохрани неизменённые части, обнови только то, что просит Мастер (и приведи затронутые числа к балансу GM Core, если изменился уровень или роль).`)
+    parts.push(`ЗАПРОС НА ПРАВКУ:\n${opts.userPrompt.trim()}`)
+    const snapshot = {
+      name: opts.currentNpc.name,
+      nameEn: opts.currentNpc.nameEn,
+      blurb: opts.currentNpc.blurb,
+      level: opts.currentNpc.level,
+      size: opts.currentNpc.size,
+      rarity: opts.currentNpc.rarity,
+      traits: opts.currentNpc.traits,
+      attributes: opts.currentNpc.attributes,
+      perception: opts.currentNpc.perception,
+      languages: opts.currentNpc.languages,
+      skills: opts.currentNpc.skills,
+      lores: opts.currentNpc.lores,
+      ac: opts.currentNpc.ac,
+      hp: opts.currentNpc.hp,
+      saves: opts.currentNpc.saves,
+      immunities: opts.currentNpc.immunities,
+      resistances: opts.currentNpc.resistances,
+      weaknesses: opts.currentNpc.weaknesses,
+      speed: opts.currentNpc.speed,
+      strikes: opts.currentNpc.strikes,
+      abilities: opts.currentNpc.abilities,
+      spellcasting: opts.currentNpc.spellcasting,
+      equipment: opts.currentNpc.equipment,
+      publicNotes: opts.currentNpc.publicNotes,
+      privateNotes: opts.currentNpc.privateNotes,
+    }
+    parts.push(`ТЕКУЩИЙ NPC (JSON):\n\`\`\`json\n${JSON.stringify(snapshot, null, 2)}\n\`\`\``)
+  }
+  if (opts.extraInstruction?.trim()) {
+    parts.push(`ДОПОЛНИТЕЛЬНАЯ ИНСТРУКЦИЯ ТОЛЬКО ДЛЯ ЭТОГО ЗАПРОСА:\n${opts.extraInstruction.trim()}`)
+  }
+  parts.push('Напомню: сначала вызови инструменты (get_gm_core_tables, search_reference_npcs, search_pf2e_glossary и т. д.), затем верни один валидный JSON { "summary": "...", "npc": { ... } }.')
+  return parts.join('\n\n')
+}
+
+export async function loadAllAgentDatasets(): Promise<AgentDatasets> {
+  const [meta, glossary, references, spells, items] = await Promise.all([
+    ensureNpcMeta(),
+    ensureNpcGlossary(),
+    ensureNpcReferences(),
+    ensurePf2eSpells(),
+    ensurePf2eItems(),
+  ])
+  return { meta, glossary, references, spells, items }
+}
+
+/** Quick connectivity check for the configured provider, API key, and model. */
+export async function testAgentConnection(cfg: AgentConfig): Promise<{ ok: boolean; reply: string; latencyMs: number }> {
+  const key = cfg.apiKey.trim()
+  if (!key) throw new Error('Введите API-ключ')
+  const t0 = Date.now()
+
+  if (cfg.provider === 'gemini') {
+    const url = resolveGeminiEndpoint(cfg)
+    const res = await fetch(url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-goog-api-key': key },
+      body: JSON.stringify({
+        contents: [{ role: 'user', parts: [{ text: 'Ответь одним словом: OK' }] }],
+        generationConfig: { maxOutputTokens: 32, temperature: 0 },
+      }),
+    })
+    const text = await res.text()
+    if (!res.ok) throw new Error(formatAgentApiError(res.status, text, 'gemini'))
+    const j = JSON.parse(text)
+    const out = (j?.candidates?.[0]?.content?.parts || [])
+      .filter((p: any) => !p.thought && typeof p.text === 'string')
+      .map((p: any) => p.text)
+      .join('')
+      .trim()
+    return { ok: true, reply: out || 'OK', latencyMs: Date.now() - t0 }
+  }
+
+  const url = resolveOpenAiEndpoint(cfg)
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/json',
+    Authorization: `Bearer ${key}`,
+  }
+  if (cfg.provider === 'openrouter') {
+    headers['HTTP-Referer'] = typeof window !== 'undefined' ? window.location.origin : 'https://dezremon-wiki'
+    headers['X-Title'] = 'Dezremon Wiki PF2e NPC Studio'
+  }
+  const res = await fetch(url, {
+    method: 'POST',
+    headers,
+    body: JSON.stringify({
+      model: cfg.model.trim(),
+      messages: [{ role: 'user', content: 'Ответь одним словом: OK' }],
+      max_tokens: 32,
+      temperature: 0,
+    }),
+  })
+  const text = await res.text()
+  if (!res.ok) throw new Error(formatAgentApiError(res.status, text, cfg.provider))
+  const j = JSON.parse(text)
+  const out = String(j?.choices?.[0]?.message?.content || 'OK').trim()
+  return { ok: true, reply: out, latencyMs: Date.now() - t0 }
+}
+
+/** Runs the full multi-step PF2e NPC AI agent loop with live tool calls and returns a reconciled Pf2eNpc. */
+export async function runPf2eNpcAgent(opts: {
+  config: AgentConfig
+  systemPrompt: string
+  userPrompt: string
+  extraInstruction?: string
+  mode: AgentRunMode
+  currentNpc: Pf2eNpc
+  datasets?: AgentDatasets
+  signal?: AbortSignal
+  onStep?: (step: AgentStepLog) => void
+}): Promise<AgentRunResult> {
+  const cfg = opts.config
+  if (!cfg.apiKey.trim()) throw new Error('Не указан API-ключ в настройках ИИ-агента')
+  if (!cfg.model.trim()) throw new Error('Не указана модель в настройках ИИ-агента')
+  if (!opts.userPrompt.trim()) throw new Error('Опишите, какого NPC нужно создать или как его изменить')
+
+  const startedAt = Date.now()
+  const steps: AgentStepLog[] = []
+  let seq = 0
+  const pushStep = (kind: AgentStepLog['kind'], title: string, detail?: string) => {
+    const s: AgentStepLog = { id: `st_${++seq}`, kind, title, detail, at: Date.now() }
+    steps.push(s)
+    opts.onStep?.(s)
+  }
+
+  pushStep('info', 'Загрузка базы PF2e 6.12.4 (таблицы GM Core, глоссарий, NPC Core, заклинания, предметы)…')
+  const datasets = opts.datasets ?? (await loadAllAgentDatasets())
+
+  const systemPrompt = (opts.systemPrompt || DEFAULT_PF2E_NPC_SYSTEM_PROMPT).trim()
+  const userMessage = buildUserPromptMessage({
+    mode: opts.mode,
+    userPrompt: opts.userPrompt,
+    extraInstruction: opts.extraInstruction,
+    currentNpc: opts.currentNpc,
+  })
+
+  const usage: AgentUsageStats = { inputTokens: 0, outputTokens: 0, rounds: 0, toolCalls: 0, durationMs: 0 }
+
+  let rawFinalText = ''
+  if (cfg.provider === 'gemini') {
+    rawFinalText = await runGeminiLoop({ cfg, systemPrompt, userMessage, datasets, usage, pushStep, signal: opts.signal })
+  } else {
+    rawFinalText = await runOpenAiLoop({ cfg, systemPrompt, userMessage, datasets, usage, pushStep, signal: opts.signal })
+  }
+
+  pushStep('info', 'Проверка JSON, баланса GM Core и официальных UUID Foundry PF2e…')
+  const parsed = extractAgentJson(rawFinalText)
+  const reconciled = reconcileAgentNpcOutput(parsed, opts.currentNpc, datasets, {
+    prompt: opts.userPrompt.trim(),
+    model: cfg.model.trim(),
+  })
+
+  usage.durationMs = Date.now() - startedAt
+  pushStep(
+    'result',
+    `Готово: ${reconciled.npc.name} (ур. ${reconciled.npc.level})`,
+    `Офиц. UUID: ${reconciled.reusedUuidsCount}, уникальных способностей: ${reconciled.customAbilitiesCount}, время: ${(usage.durationMs / 1000).toFixed(1)} с`,
+  )
+  for (const w of reconciled.warnings) pushStep('warn', w)
+
+  return { ...reconciled, usage, steps }
+}
+
+function summarizeToolArgs(args: Record<string, unknown>): string {
+  const entries = Object.entries(args || {}).filter(([, v]) => v !== undefined && v !== null && v !== '')
+  return entries.map(([k, v]) => `${k}=${JSON.stringify(v)}`).join(', ')
+}
+
+function summarizeToolResult(name: string, res: Record<string, unknown>): string {
+  if (name === 'get_gm_core_tables') return `таблицы для ур. ${res.level}`
+  if (typeof res.count === 'number') return `найдено: ${res.count}`
+  if (Array.isArray(res.conditions)) return `состояний: ${res.conditions.length}`
+  return 'ok'
+}
+
+// ---------- Native Google Gemini API Tool Loop ----------
+async function runGeminiLoop(ctx: {
+  cfg: AgentConfig
+  systemPrompt: string
+  userMessage: string
+  datasets: AgentDatasets
+  usage: AgentUsageStats
+  pushStep: (kind: AgentStepLog['kind'], title: string, detail?: string) => void
+  signal?: AbortSignal
+}): Promise<string> {
+  const { cfg, systemPrompt, userMessage, datasets, usage, pushStep, signal } = ctx
+  const url = resolveGeminiEndpoint(cfg)
+  const contents: Array<{ role: 'user' | 'model'; parts: any[] }> = [{ role: 'user', parts: [{ text: userMessage }] }]
+  let allowThinkingConfig = cfg.thinkingLevel !== 'auto'
+  const maxRounds = cfg.maxToolRounds
+
+  async function callGemini(includeTools: boolean): Promise<any> {
+    const genConfig: Record<string, unknown> = {
+      temperature: cfg.temperature,
+      maxOutputTokens: 16384,
+    }
+    if (allowThinkingConfig && cfg.thinkingLevel !== 'auto') {
+      genConfig.thinkingConfig = { thinkingLevel: cfg.thinkingLevel.toUpperCase() }
+    }
+    const body: Record<string, unknown> = {
+      systemInstruction: { parts: [{ text: systemPrompt }] },
+      contents,
+      generationConfig: genConfig,
+    }
+    if (includeTools) {
+      body.tools = [{ functionDeclarations: PF2E_AGENT_TOOL_DEFS }]
+    }
+    const res = await fetch(url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-goog-api-key': cfg.apiKey.trim() },
+      body: JSON.stringify(body),
+      signal,
+    })
+    const txt = await res.text()
+    if (!res.ok) {
+      if (res.status === 400 && allowThinkingConfig && /thinking/i.test(txt)) {
+        allowThinkingConfig = false
+        return callGemini(includeTools)
+      }
+      throw new Error(formatAgentApiError(res.status, txt, 'gemini'))
+    }
+    return JSON.parse(txt)
+  }
+
+  let finalText = ''
+  for (let round = 1; round <= maxRounds + 1; round++) {
+    const includeTools = round <= maxRounds
+    usage.rounds++
+    pushStep('info', `Запрос к ${cfg.model} (шаг ${round}${includeTools ? '' : ' — финализация'})…`)
+    const resp = await callGemini(includeTools)
+    if (resp?.usageMetadata) {
+      usage.inputTokens += Number(resp.usageMetadata.promptTokenCount) || 0
+      usage.outputTokens += (Number(resp.usageMetadata.candidatesTokenCount) || 0) + (Number(resp.usageMetadata.thoughtsTokenCount) || 0)
+    }
+
+    const candidate = resp?.candidates?.[0]
+    const content = candidate?.content
+    const parts: any[] = Array.isArray(content?.parts) ? content.parts : []
+    const fnCalls = parts.filter((p) => p?.functionCall)
+
+    if (fnCalls.length && includeTools) {
+      // Preserve raw model content verbatim (keeps any thoughtSignature intact!)
+      contents.push(content)
+      const responseParts: any[] = []
+      for (const p of fnCalls) {
+        const fc = p.functionCall
+        const fnName = String(fc.name || '')
+        const fnArgs = (fc.args && typeof fc.args === 'object' ? fc.args : {}) as Record<string, unknown>
+        usage.toolCalls++
+        const result = executeAgentTool(fnName, fnArgs, datasets)
+        pushStep('tool', `${fnName}(${summarizeToolArgs(fnArgs)})`, summarizeToolResult(fnName, result))
+        responseParts.push({
+          functionResponse: {
+            name: fnName,
+            ...(fc.id ? { id: fc.id } : {}),
+            response: result,
+          },
+        })
+      }
+      contents.push({ role: 'user', parts: responseParts })
+      if (round === maxRounds) {
+        contents.push({ role: 'user', parts: [{ text: 'Ты собрал достаточно данных. Теперь верни финальный валидный JSON { "summary": "...", "npc": { ... } } без дополнительных вызовов инструментов.' }] })
+      }
+      continue
+    }
+
+    finalText = parts
+      .filter((p) => !p?.thought && typeof p?.text === 'string')
+      .map((p) => p.text)
+      .join('\n')
+      .trim()
+
+    if (finalText) {
+      try {
+        extractAgentJson(finalText)
+        return finalText
+      } catch (e: any) {
+        if (round <= maxRounds) {
+          contents.push(content || { role: 'model', parts: [{ text: finalText }] })
+          contents.push({
+            role: 'user',
+            parts: [{ text: `Ответ не удалось разобрать как JSON (${e?.message}). Верни ТОЛЬКО один валидный JSON-объект { "summary": "...", "npc": { ... } }.` }],
+          })
+          continue
+        }
+      }
+    }
+    break
+  }
+
+  return finalText
+}
+
+// ---------- OpenRouter / Custom OpenAI-compatible Tool Loop ----------
+async function runOpenAiLoop(ctx: {
+  cfg: AgentConfig
+  systemPrompt: string
+  userMessage: string
+  datasets: AgentDatasets
+  usage: AgentUsageStats
+  pushStep: (kind: AgentStepLog['kind'], title: string, detail?: string) => void
+  signal?: AbortSignal
+}): Promise<string> {
+  const { cfg, systemPrompt, userMessage, datasets, usage, pushStep, signal } = ctx
+  const url = resolveOpenAiEndpoint(cfg)
+  const tools = PF2E_AGENT_TOOL_DEFS.map((t) => ({
+    type: 'function',
+    function: { name: t.name, description: t.description, parameters: t.parameters },
+  }))
+  const messages: any[] = [
+    { role: 'system', content: systemPrompt },
+    { role: 'user', content: userMessage },
+  ]
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/json',
+    Authorization: `Bearer ${cfg.apiKey.trim()}`,
+  }
+  if (cfg.provider === 'openrouter') {
+    headers['HTTP-Referer'] = typeof window !== 'undefined' ? window.location.origin : 'https://dezremon-wiki'
+    headers['X-Title'] = 'Dezremon Wiki PF2e NPC Studio'
+  }
+
+  const maxRounds = cfg.maxToolRounds
+  let finalText = ''
+
+  for (let round = 1; round <= maxRounds + 1; round++) {
+    const includeTools = round <= maxRounds
+    usage.rounds++
+    pushStep('info', `Запрос к ${cfg.model} (шаг ${round}${includeTools ? '' : ' — финализация'})…`)
+
+    const body: Record<string, unknown> = {
+      model: cfg.model.trim(),
+      messages,
+      temperature: cfg.temperature,
+      max_tokens: 16384,
+    }
+    if (includeTools) {
+      body.tools = tools
+      body.tool_choice = 'auto'
+    }
+    if (cfg.provider === 'openrouter' && cfg.thinkingLevel !== 'auto') {
+      body.reasoning = { effort: cfg.thinkingLevel }
+    }
+
+    const res = await fetch(url, { method: 'POST', headers, body: JSON.stringify(body), signal })
+    const txt = await res.text()
+    if (!res.ok) throw new Error(formatAgentApiError(res.status, txt, cfg.provider))
+    const resp = JSON.parse(txt)
+
+    if (resp?.usage) {
+      usage.inputTokens += Number(resp.usage.prompt_tokens) || 0
+      usage.outputTokens += Number(resp.usage.completion_tokens) || 0
+    }
+
+    const msg = resp?.choices?.[0]?.message
+    const toolCalls = Array.isArray(msg?.tool_calls) ? msg.tool_calls : []
+
+    if (toolCalls.length && includeTools) {
+      messages.push(msg)
+      for (const tc of toolCalls) {
+        const fnName = String(tc?.function?.name || '')
+        let fnArgs: Record<string, unknown> = {}
+        try { fnArgs = JSON.parse(tc?.function?.arguments || '{}') } catch { fnArgs = {} }
+        usage.toolCalls++
+        const result = executeAgentTool(fnName, fnArgs, datasets)
+        pushStep('tool', `${fnName}(${summarizeToolArgs(fnArgs)})`, summarizeToolResult(fnName, result))
+        messages.push({
+          role: 'tool',
+          tool_call_id: tc.id,
+          content: JSON.stringify(result),
+        })
+      }
+      if (round === maxRounds) {
+        messages.push({
+          role: 'user',
+          content: 'Ты собрал достаточно данных. Теперь верни финальный валидный JSON { "summary": "...", "npc": { ... } } без дополнительных вызовов инструментов.',
+        })
+      }
+      continue
+    }
+
+    finalText = typeof msg?.content === 'string' ? msg.content.trim() : ''
+    if (finalText) {
+      try {
+        extractAgentJson(finalText)
+        return finalText
+      } catch (e: any) {
+        if (round <= maxRounds) {
+          messages.push(msg || { role: 'assistant', content: finalText })
+          messages.push({
+            role: 'user',
+            content: `Ответ не удалось разобрать как JSON (${e?.message}). Верни ТОЛЬКО один валидный JSON-объект { "summary": "...", "npc": { ... } }.`,
+          })
+          continue
+        }
+      }
+    }
+    break
+  }
+
+  return finalText
+}

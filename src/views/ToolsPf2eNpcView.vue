@@ -28,6 +28,7 @@ import Pf2eNpcEditor from '@/components/pf2eNpc/Pf2eNpcEditor.vue'
 import Pf2eNpcStatblockPreview from '@/components/pf2eNpc/Pf2eNpcStatblockPreview.vue'
 import Pf2eNpcTablesModal, { type TablePickPayload } from '@/components/pf2eNpc/Pf2eNpcTablesModal.vue'
 import Pf2eNpcGlossaryModal, { type BrowserTab } from '@/components/pf2eNpc/Pf2eNpcGlossaryModal.vue'
+import Pf2eNpcAgentModal from '@/components/pf2eNpc/Pf2eNpcAgentModal.vue'
 import Pf2eNpcWorldImg from '@/components/pf2eNpc/Pf2eNpcWorldImg.vue'
 import Icon from '@/components/common/Icon.vue'
 import { toast } from '@/components/common/toast'
@@ -65,6 +66,8 @@ const tablesInitial = ref<TableKey>('strikeAttack')
 const browserOpen = ref(false)
 const browserTab = ref<BrowserTab>('abilities')
 const targetSpellEntryId = ref<string | null>(null)
+const agentOpen = ref(false)
+const preAgentSnapshot = ref<Pf2eNpc | null>(null)
 
 let stopNpcs: (() => void) | null = null
 
@@ -185,6 +188,7 @@ function openNpc(n: Pf2eNpc) {
   }
   selectedNpcId.value = n.id
   draft.value = JSON.parse(JSON.stringify(n))
+  preAgentSnapshot.value = null
   dirty.value = false
   if (route.params.wid !== n.worldId || route.params.npcId !== n.id) {
     void router.replace({ name: 'toolPf2eNpc', params: { wid: n.worldId, npcId: n.id } })
@@ -437,6 +441,23 @@ function onPickItem(it: Pf2eItemIndex) {
   onDraftUpdate(d)
   toast.success(`Предмет «${it.ru || it.en}» добавлен (UUID)`)
 }
+
+function onApplyAgentNpc(nextNpc: Pf2eNpc, summary: string) {
+  if (draft.value) {
+    preAgentSnapshot.value = JSON.parse(JSON.stringify(draft.value))
+  }
+  onDraftUpdate(nextNpc)
+  toast.success(`ИИ-агент обновил NPC «${nextNpc.name}». Проверьте статблок и нажмите «Сохранить».`)
+  if (summary) console.info('[PF2e NPC Agent]', summary)
+}
+
+function onUndoAgent() {
+  if (!preAgentSnapshot.value) return
+  draft.value = JSON.parse(JSON.stringify(preAgentSnapshot.value))
+  preAgentSnapshot.value = null
+  dirty.value = true
+  toast.info('Откачено к состоянию до запуска ИИ-агента')
+}
 </script>
 
 <template>
@@ -462,6 +483,9 @@ function onPickItem(it: Pf2eItemIndex) {
         </select>
         <button type="button" class="btn btn-sm" @click="showPreview = !showPreview">
           <Icon :name="showPreview ? 'eye-off' : 'eye'" :size="14" /> {{ showPreview ? 'Скрыть статблок' : 'Показать статблок' }}
+        </button>
+        <button v-if="draft" type="button" class="btn btn-sm btn-agent-top" @click="agentOpen = true">
+          <Icon name="sparkles" :size="14" /> ИИ-агент
         </button>
         <button type="button" class="btn btn-primary btn-sm" :disabled="!selectedWid" @click="createOpen = true">
           <Icon name="plus" :size="14" /> Новый NPC
@@ -526,6 +550,7 @@ function onPickItem(it: Pf2eItemIndex) {
           :world-characters="worldChars"
           :saving="saving"
           :dirty="dirty"
+          :can-undo-agent="!!preAgentSnapshot"
           @update="onDraftUpdate"
           @save="onSave"
           @delete="onDeleteNpc"
@@ -534,6 +559,8 @@ function onPickItem(it: Pf2eItemIndex) {
           @create-character="onCreateMissingCharacter"
           @open-tables="openTables"
           @open-browser="openBrowser"
+          @open-agent="agentOpen = true"
+          @undo-agent="onUndoAgent"
         />
       </main>
 
@@ -601,6 +628,15 @@ function onPickItem(it: Pf2eItemIndex) {
       @pick-spell="onPickSpell"
       @pick-item="onPickItem"
     />
+
+    <!-- AI Agent Modal (BYOK Gemini / OpenRouter / Custom Proxy + Tool Calling) -->
+    <Pf2eNpcAgentModal
+      v-if="draft"
+      :open="agentOpen"
+      :npc="draft"
+      @close="agentOpen = false"
+      @apply="onApplyAgentNpc"
+    />
   </div>
 </template>
 
@@ -614,6 +650,11 @@ function onPickItem(it: Pf2eItemIndex) {
   display: inline-flex; align-items: center; gap: 4px;
   background: rgba(239, 68, 68, 0.16); color: #f87171; border-color: rgba(239, 68, 68, 0.4);
 }
+.btn-agent-top {
+  background: linear-gradient(135deg, color-mix(in srgb, var(--accent) 82%, #7c3aed), color-mix(in srgb, var(--info) 75%, #2563eb));
+  color: #fff; border-color: transparent; font-weight: 700;
+}
+.btn-agent-top:hover { filter: brightness(1.08); }
 .npc-workspace {
   display: grid;
   grid-template-columns: 260px minmax(0, 1fr) 430px;
