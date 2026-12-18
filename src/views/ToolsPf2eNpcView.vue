@@ -6,10 +6,11 @@ import { isServiceAdmin, listWorlds } from '@/data/admin'
 import {
   createPf2eNpcWithCharacter,
   deletePf2eNpc,
-  listWorldCharacters,
+  listWorldContextEntities,
   readCharacterWikiData,
   savePf2eNpc,
   syncNpcToLinkedCharacter,
+  uploadNpcImage,
   watchWorldPf2eNpcs,
 } from '@/data/pf2eNpcs'
 import {
@@ -48,7 +49,9 @@ const worlds = ref<World[]>([])
 const loadingWorlds = ref(false)
 const selectedWid = ref<string>('')
 const npcs = ref<Pf2eNpc[]>([])
-const worldChars = ref<Entity[]>([])
+const worldEntities = ref<Entity[]>([])
+const worldChars = computed(() => worldEntities.value.filter((e) => e.type === 'character'))
+const worldCustomTypes = computed(() => worlds.value.find((w) => w.id === selectedWid.value)?.settings?.customTypes ?? [])
 const selectedNpcId = ref<string>('')
 const draft = ref<Pf2eNpc | null>(null)
 const dirty = ref(false)
@@ -124,7 +127,7 @@ function selectWorld(wid: string, initialNpcId = '') {
   selectedWid.value = wid
   try { localStorage.setItem(WID_STORAGE_KEY, wid) } catch { /* ignore */ }
   npcs.value = []
-  worldChars.value = []
+  worldEntities.value = []
   selectedNpcId.value = initialNpcId
   draft.value = null
   preAgentSnapshot.value = null
@@ -151,9 +154,9 @@ function selectWorld(wid: string, initialNpcId = '') {
     }
   })
 
-  void listWorldCharacters(wid)
-    .then((chars) => { worldChars.value = chars })
-    .catch(() => { worldChars.value = [] })
+  void listWorldContextEntities(wid)
+    .then((ents) => { worldEntities.value = ents })
+    .catch(() => { worldEntities.value = [] })
 }
 
 watch(
@@ -246,7 +249,7 @@ async function onSave() {
     dirty.value = false
     if (saved.entityId) {
       await syncNpcToLinkedCharacter(selectedWid.value, uid.value, saved, { syncNotes: 'ifEmpty' }).catch(() => {})
-      worldChars.value = await listWorldCharacters(selectedWid.value).catch(() => worldChars.value)
+      worldEntities.value = await listWorldContextEntities(selectedWid.value).catch(() => worldEntities.value)
     }
     toast.success('NPC сохранён')
   } catch (e: any) {
@@ -262,7 +265,7 @@ async function onSyncCharacter(syncNotes: boolean) {
     if (dirty.value) await onSave()
     const ok = await syncNpcToLinkedCharacter(selectedWid.value, uid.value, draft.value, { syncNotes })
     if (ok) {
-      worldChars.value = await listWorldCharacters(selectedWid.value).catch(() => worldChars.value)
+      worldEntities.value = await listWorldContextEntities(selectedWid.value).catch(() => worldEntities.value)
       toast.success(syncNotes ? 'Карточка персонажа и её описание обновлены в Вики' : 'Имя и портрет синхронизированы с карточкой')
     } else {
       toast.error('Связанная карточка персонажа не найдена в мире')
@@ -321,7 +324,7 @@ async function onCreateMissingCharacter() {
     if (newEid) {
       draft.value = { ...draft.value, entityId: newEid }
       await onSave()
-      worldChars.value = await listWorldCharacters(selectedWid.value).catch(() => worldChars.value)
+      worldEntities.value = await listWorldContextEntities(selectedWid.value).catch(() => worldEntities.value)
       toast.success('Создана сущность персонажа в мире (видимость: только мастер)')
     }
   } catch (e: any) {
@@ -345,7 +348,7 @@ async function submitCreateNpc() {
     newName.value = ''
     newLevel.value = 1
     newExistingCharId.value = ''
-    worldChars.value = await listWorldCharacters(selectedWid.value).catch(() => worldChars.value)
+    worldEntities.value = await listWorldContextEntities(selectedWid.value).catch(() => worldEntities.value)
     dirty.value = false
     openNpc(npc)
     toast.success(
@@ -508,9 +511,13 @@ function onApplyAgentEdit(nextNpc: Pf2eNpc, summary: string) {
   if (summary) console.info('[PF2e NPC Agent]', summary)
 }
 
-async function onCreateNewFromAgent(generatedNpc: Pf2eNpc, summary: string, existingEntityId: string | null) {
+async function onCreateNewFromAgent(generatedNpc: Pf2eNpc, summary: string, attachedArtFile: File | null) {
   if (!selectedWid.value || !uid.value) return
   try {
+    let portraitImageId: string | null = null
+    if (attachedArtFile) {
+      portraitImageId = await uploadNpcImage(selectedWid.value, uid.value, attachedArtFile, 'portrait', generatedNpc.name).catch(() => null)
+    }
     const {
       id: _oldId,
       worldId: _oldWid,
@@ -527,21 +534,17 @@ async function onCreateNewFromAgent(generatedNpc: Pf2eNpc, summary: string, exis
       uid: uid.value,
       name: generatedNpc.name,
       level: generatedNpc.level,
-      existingEntityId,
+      existingEntityId: null,
       initialPatch: {
         ...rest,
-        portraitImageId: existingEntityId ? generatedNpc.portraitImageId : null,
-        tokenImageId: existingEntityId ? generatedNpc.tokenImageId : null,
+        portraitImageId,
+        tokenImageId: null,
       },
     })
-    worldChars.value = await listWorldCharacters(selectedWid.value).catch(() => worldChars.value)
+    worldEntities.value = await listWorldContextEntities(selectedWid.value).catch(() => worldEntities.value)
     dirty.value = false
     openNpc(created)
-    toast.success(
-      existingEntityId
-        ? `Чарник PF2e «${created.name}» создан и привязан к персонажу Вики`
-        : `Создан новый NPC «${created.name}» и скрытая карточка персонажа в мире`,
-    )
+    toast.success(`Создан новый NPC «${created.name}» и скрытая карточка персонажа в мире`)
     if (summary) console.info('[PF2e NPC Agent]', summary)
   } catch (e: any) {
     toast.error('Не удалось создать нового NPC: ' + (e?.message ?? e))
@@ -720,8 +723,17 @@ async function onExportFoundryJson() {
           </div>
         </section>
 
-        <!-- STATE 2: NPC OPEN -> FULL EDITOR + OPTIONAL LIVE STATBLOCK -->
+        <!-- STATE 2: NPC OPEN -> [LEFT: STATBLOCK] | [CENTER: FULL EDITOR] (+ [RIGHT: AI WIDGET]) -->
         <div v-else class="npc-editor-wrap" :class="{ 'no-preview': !showPreview }">
+          <aside v-if="showPreview" class="npc-preview">
+            <Pf2eNpcStatblockPreview
+              :npc="draft"
+              :uid="uid"
+              :meta="npcCat.meta.value"
+              @open-table="openTables"
+            />
+          </aside>
+
           <main class="npc-main">
             <Pf2eNpcEditor
               :npc="draft"
@@ -745,25 +757,17 @@ async function onExportFoundryJson() {
               @export-foundry="onExportFoundryJson"
             />
           </main>
-
-          <aside v-if="showPreview" class="npc-preview">
-            <Pf2eNpcStatblockPreview
-              :npc="draft"
-              :uid="uid"
-              :meta="npcCat.meta.value"
-              @open-table="openTables"
-            />
-          </aside>
         </div>
       </div>
 
-      <!-- RIGHT SIDE WIDGET: PERSISTENT AI AGENT -->
+      <!-- RIGHT SIDE WIDGET: WIDER PERSISTENT AI AGENT -->
       <Pf2eNpcAgentPanel
         v-if="showAgent"
         :npc="draft"
         :world-id="selectedWid"
         :uid="uid"
-        :world-characters="worldChars"
+        :world-entities="worldEntities"
+        :world-custom-types="worldCustomTypes"
         :can-undo-agent="!!preAgentSnapshot"
         :dirty="dirty"
         :saving="saving"
@@ -833,7 +837,7 @@ async function onExportFoundryJson() {
 
 <style scoped>
 .npc-page {
-  max-width: 1860px;
+  max-width: 100%;
   margin: 0 auto;
   padding: 12px 16px 32px;
   display: flex;
@@ -860,10 +864,10 @@ async function onExportFoundryJson() {
   color: var(--accent);
 }
 
-/* Primary 2-area layout: [Main Editor / Catalog] + [Sticky AI Agent Side Widget] */
+/* Primary 2-area layout: [Statblock + Editor OR Catalog] + [Wide Sticky AI Agent Side Widget] */
 .npc-shell {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 380px;
+  grid-template-columns: minmax(0, 1fr) 470px;
   gap: 14px;
   align-items: start;
 }
@@ -872,11 +876,11 @@ async function onExportFoundryJson() {
 }
 .npc-stage { min-width: 0; }
 
-/* Open NPC Editor + Live Statblock */
+/* Open NPC: [LEFT: Live Statblock] | [CENTER: Character Editor] */
 .npc-editor-wrap {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 365px;
-  gap: 12px;
+  grid-template-columns: 350px minmax(0, 1fr);
+  gap: 14px;
   align-items: start;
 }
 .npc-editor-wrap.no-preview {
@@ -1023,11 +1027,15 @@ async function onExportFoundryJson() {
 .field { display: flex; flex-direction: column; gap: 4px; }
 .lbl { font-size: 12px; font-weight: 600; color: var(--text-muted); }
 
-@media (max-width: 1420px) {
-  .npc-editor-wrap { grid-template-columns: minmax(0, 1fr); }
-  .npc-preview { position: static; max-height: none; }
+@media (max-width: 1520px) {
+  .npc-shell { grid-template-columns: minmax(0, 1fr) 420px; }
+  .npc-editor-wrap { grid-template-columns: 310px minmax(0, 1fr); }
 }
-@media (max-width: 1120px) {
+@media (max-width: 1300px) {
+  .npc-editor-wrap { grid-template-columns: minmax(0, 1fr); }
+  .npc-preview { position: static; max-height: none; order: 2; }
+}
+@media (max-width: 1040px) {
   .npc-shell { grid-template-columns: minmax(0, 1fr); }
 }
 </style>

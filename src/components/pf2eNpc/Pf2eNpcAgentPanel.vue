@@ -1,11 +1,11 @@
 <script setup lang="ts">
 // Persistent right-side AI Agent widget for PF2e NPC Studio (admin-only).
 // Automatically adapts to workspace state:
-//   - No NPC open (`npc === null`) -> CREATE NEW NPC (creates & opens a brand-new NPC + master-only Wiki character)
-//   - NPC open (`npc !== null`)    -> EDIT OPEN NPC (refines or fills the open NPC in-place with Undo support)
+//   - No NPC open (`npc === null`) -> CREATE NEW NPC (optional attached art + any world entities as lore context)
+//   - NPC open (`npc !== null`)    -> EDIT OPEN NPC (in-place refinement with Undo + any world entities as lore context)
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { createDefaultPf2eNpc, type Pf2eNpc } from '@/model/pf2eNpc'
-import type { Entity } from '@/model/types'
+import type { CustomType, Entity } from '@/model/types'
 import {
   PROVIDER_MODEL_PRESETS,
   listProviderModels,
@@ -29,6 +29,7 @@ import {
   type CustomFoundryPackSnapshot,
 } from '@/data/pf2eNpcFoundry'
 import Pf2eNpcWorldImg from './Pf2eNpcWorldImg.vue'
+import Pf2eNpcEntityMultiSelect from './Pf2eNpcEntityMultiSelect.vue'
 import Icon from '@/components/common/Icon.vue'
 import { toast } from '@/components/common/toast'
 
@@ -36,14 +37,15 @@ const props = defineProps<{
   npc: Pf2eNpc | null
   worldId: string
   uid: string
-  worldCharacters: Entity[]
+  worldEntities: Entity[]
+  worldCustomTypes: CustomType[]
   canUndoAgent: boolean
   dirty: boolean
   saving: boolean
 }>()
 
 const emit = defineEmits<{
-  (e: 'createNew', generatedNpc: Pf2eNpc, summary: string, existingEntityId: string | null): void
+  (e: 'createNew', generatedNpc: Pf2eNpc, summary: string, attachedArtFile: File | null): void
   (e: 'applyEdit', nextNpc: Pf2eNpc, summary: string): void
   (e: 'closeNpc'): void
   (e: 'undoAgent'): void
@@ -65,14 +67,18 @@ let testAbort: AbortController | null = null
 const defaultPrompt = ref(DEFAULT_PF2E_NPC_SYSTEM_PROMPT)
 const savingPrompt = ref(false)
 
-// Prompt & options
+// Prompt, setting context entities & optional image attachment (when creating new NPC)
 const userPrompt = ref('')
 const extraInstruction = ref('')
 const showExtra = ref(false)
 const includeArt = ref(true)
 const includeExistingData = ref(true)
-// Optional Wiki character binding when creating a brand new NPC (npc === null)
-const newBaseCharId = ref('')
+const contextEntityIds = ref<string[]>([])
+
+const attachedFile = ref<File | null>(null)
+const attachedPreviewUrl = ref<string | null>(null)
+const saveArtAsPortrait = ref(true)
+const dragOver = ref(false)
 
 // Execution state
 const running = ref(false)
@@ -90,75 +96,100 @@ const isFreshOpenNpc = computed(
     && props.npc.spellcasting.length === 0,
 )
 
-const pickedBaseChar = computed(() =>
-  !props.npc && newBaseCharId.value
-    ? props.worldCharacters.find((c) => c.id === newBaseCharId.value) ?? null
-    : null,
+const openNpcArtId = computed(() => (props.npc ? props.npc.portraitImageId || props.npc.tokenImageId || null : null))
+const openNpcHasData = computed(() =>
+  Boolean(
+    props.npc
+      && (props.npc.entityId
+        || props.npc.blurb?.trim()
+        || props.npc.publicNotes?.trim()
+        || props.npc.privateNotes?.trim()),
+  ),
 )
 
-const artImageId = computed(() => {
-  if (props.npc) return props.npc.portraitImageId || props.npc.tokenImageId || null
-  return pickedBaseChar.value?.imageId || null
+// Exclude the currently open NPC's own linked Wiki entity from the extra context picker to avoid duplication
+const selectableContextEntities = computed(() => {
+  const selfEid = props.npc?.entityId
+  return selfEid ? props.worldEntities.filter((e) => e.id !== selfEid) : props.worldEntities
 })
-
-const hasExistingData = computed(() => {
-  if (props.npc) {
-    return Boolean(
-      props.npc.entityId
-      || props.npc.blurb?.trim()
-      || props.npc.publicNotes?.trim()
-      || props.npc.privateNotes?.trim(),
-    )
-  }
-  return Boolean(pickedBaseChar.value)
-})
-
-const QUICK_EXAMPLES_CREATE = [
-  'Капитан рыцарей 1-го уровня со щитом и длинным мечом, командир стражи',
-  'Культист-отравитель 3-го уровня с кинжалами, скрытностью и ядом',
-  'Боевой маг-пиромант 5-го уровня (аркана) с огненными заклинаниями',
-  'Босс-рыцарь смерти 8-го уровня с аурой страха и тяжёлым клинком',
-]
-
-const QUICK_EXAMPLES_EDIT = [
-  'Подними уровень на +2 и пересчитай все статы по таблицам GM Core',
-  'Сделай из этого NPC босса с 1 фирменной аурой и 1 реакцией',
-  'Добавь тактическую способность поддержки союзников',
-]
 
 onMounted(async () => {
   defaultPrompt.value = await loadDefaultSystemPrompt()
   if (!config.value.apiKey.trim()) tab.value = 'settings'
 })
 
+function setAttachedImage(file: File | null) {
+  if (attachedPreviewUrl.value) {
+    URL.revokeObjectURL(attachedPreviewUrl.value)
+    attachedPreviewUrl.value = null
+  }
+  attachedFile.value = file
+  if (file) {
+    attachedPreviewUrl.value = URL.createObjectURL(file)
+  }
+}
+
+function onPickAttachedImage(ev: Event) {
+  const input = ev.target as HTMLInputElement
+  const file = input.files?.[0]
+  input.value = ''
+  if (!file) return
+  if (!file.type.startsWith('image/')) {
+    toast.error('Выберите файл изображения (PNG, JPG, WebP)')
+    return
+  }
+  setAttachedImage(file)
+}
+
+function onDropImage(ev: DragEvent) {
+  dragOver.value = false
+  if (running.value || isEditMode.value) return
+  const file = ev.dataTransfer?.files?.[0]
+  if (file && file.type.startsWith('image/')) {
+    setAttachedImage(file)
+  }
+}
+
+function onPasteInWidget(ev: ClipboardEvent) {
+  if (running.value || isEditMode.value) return
+  const items = ev.clipboardData?.items
+  if (!items) return
+  for (const item of Array.from(items)) {
+    if (item.type.startsWith('image/')) {
+      const f = item.getAsFile()
+      if (f) {
+        setAttachedImage(f)
+        toast.info('Изображение приложено из буфера обмена')
+        break
+      }
+    }
+  }
+}
+
 watch(
   () => [props.npc?.id ?? '', props.worldId] as const,
   ([newId, newWid], [oldId, oldWid]) => {
     if (newWid !== oldWid) {
-      newBaseCharId.value = ''
+      contextEntityIds.value = []
+      setAttachedImage(null)
       lastResult.value = null
       steps.value = []
       runError.value = null
     } else if (newId !== oldId) {
-      // Switching to another NPC or closing NPC clears stale error; keep lastResult if it just created this NPC
       runError.value = null
-      if (!newId) {
-        newBaseCharId.value = ''
+      if (newId && props.npc?.entityId) {
+        contextEntityIds.value = contextEntityIds.value.filter((id) => id !== props.npc?.entityId)
       }
     }
-    includeArt.value = Boolean(artImageId.value)
-    includeExistingData.value = hasExistingData.value
+    includeArt.value = Boolean(openNpcArtId.value)
+    includeExistingData.value = openNpcHasData.value
   },
 )
-
-watch(pickedBaseChar, (c) => {
-  includeArt.value = Boolean(c?.imageId)
-  includeExistingData.value = Boolean(c)
-})
 
 onBeforeUnmount(() => {
   abortCtrl?.abort()
   testAbort?.abort()
+  if (attachedPreviewUrl.value) URL.revokeObjectURL(attachedPreviewUrl.value)
 })
 
 function onChangeProvider(p: AgentProvider) {
@@ -278,22 +309,19 @@ async function onRun() {
   abortCtrl = new AbortController()
 
   const wasOpenNpc = props.npc
-  const baseChar = pickedBaseChar.value
   const targetNpc: Pf2eNpc = wasOpenNpc
     ? wasOpenNpc
-    : {
-        ...createDefaultPf2eNpc({
-          id: 'new_agent_draft',
-          worldId: props.worldId,
-          uid: props.uid,
-          name: baseChar?.name || 'Новый NPC',
-          level: 1,
-          entityId: baseChar?.id || null,
-        }),
-        portraitImageId: baseChar?.imageId || null,
-      }
+    : createDefaultPf2eNpc({
+        id: 'new_agent_draft',
+        worldId: props.worldId,
+        uid: props.uid,
+        name: 'Новый NPC',
+        level: 1,
+        entityId: null,
+      })
 
   const runMode = !wasOpenNpc || isFreshOpenNpc.value ? 'create' : 'edit'
+  const currentArtFile = !wasOpenNpc ? attachedFile.value : null
 
   try {
     const res = await runPf2eNpcAgent({
@@ -304,8 +332,11 @@ async function onRun() {
       mode: runMode,
       currentNpc: targetNpc,
       uid: props.uid,
-      includeArt: includeArt.value && Boolean(artImageId.value),
-      includeExistingData: includeExistingData.value && hasExistingData.value,
+      includeArt: wasOpenNpc ? includeArt.value && Boolean(openNpcArtId.value) : Boolean(currentArtFile),
+      includeExistingData: wasOpenNpc ? includeExistingData.value && openNpcHasData.value : false,
+      contextEntityIds: contextEntityIds.value,
+      worldCustomTypes: props.worldCustomTypes,
+      attachedImageFile: currentArtFile,
       signal: abortCtrl.signal,
       onStep: (st) => {
         steps.value = [...steps.value, st]
@@ -313,9 +344,10 @@ async function onRun() {
     })
 
     if (!wasOpenNpc) {
+      const carryPortrait = currentArtFile && saveArtAsPortrait.value ? currentArtFile : null
       lastResult.value = { res, action: 'created', npcName: res.npc.name }
-      emit('createNew', res.npc, res.summary, baseChar?.id || null)
-      newBaseCharId.value = ''
+      emit('createNew', res.npc, res.summary, carryPortrait)
+      setAttachedImage(null)
     } else {
       lastResult.value = { res, action: 'edited', npcName: res.npc.name }
       emit('applyEdit', res.npc, res.summary)
@@ -344,27 +376,27 @@ const providerLabel = computed(() =>
 </script>
 
 <template>
-  <aside class="ag-panel" aria-label="Виджет ИИ-агента PF2e NPC">
+  <aside class="ag-panel" aria-label="Виджет ИИ-агента PF2e NPC" @paste="onPasteInWidget">
     <!-- Widget Header -->
     <div class="ag-head">
       <div class="ag-title-row">
-        <span class="ag-logo"><Icon name="sparkles" :size="14" /></span>
+        <span class="ag-logo"><Icon name="sparkles" :size="15" /></span>
         <div class="ag-title-text">
           <strong>ИИ-агент PF2e</strong>
-          <span class="ag-model-sub truncate">{{ providerLabel }} · {{ config.model || 'не задана' }}</span>
+          <span class="ag-model-sub truncate">{{ providerLabel }} · {{ config.model || 'модель не задана' }}</span>
         </div>
-      </div>
-      <div class="ag-tabs">
-        <button type="button" class="ag-tab" :class="{ active: tab === 'run' }" @click="tab = 'run'">
-          <Icon name="wand2" :size="13" /> Агент
-        </button>
-        <button type="button" class="ag-tab" :class="{ active: tab === 'prompt' }" @click="tab = 'prompt'">
-          <Icon name="file-text" :size="13" /> Промпт
-        </button>
-        <button type="button" class="ag-tab" :class="{ active: tab === 'settings' }" @click="tab = 'settings'">
-          <Icon name="settings" :size="13" /> API
-          <span v-if="!config.apiKey.trim()" class="dot-warn" title="Не задан API-ключ" />
-        </button>
+        <div class="ag-tabs">
+          <button type="button" class="ag-tab" :class="{ active: tab === 'run' }" @click="tab = 'run'">
+            <Icon name="wand2" :size="13" /> Агент
+          </button>
+          <button type="button" class="ag-tab" :class="{ active: tab === 'prompt' }" @click="tab = 'prompt'">
+            <Icon name="file-text" :size="13" /> Промпт
+          </button>
+          <button type="button" class="ag-tab" :class="{ active: tab === 'settings' }" @click="tab = 'settings'">
+            <Icon name="settings" :size="13" /> API
+            <span v-if="!config.apiKey.trim()" class="dot-warn" title="Не задан API-ключ" />
+          </button>
+        </div>
       </div>
     </div>
 
@@ -374,8 +406,8 @@ const providerLabel = computed(() =>
       <div class="mode-card" :class="isEditMode ? 'mode-edit' : 'mode-create'">
         <div class="mode-top">
           <span class="mode-pill">
-            <Icon :name="isEditMode ? 'pencil' : 'sparkles'" :size="12" />
-            {{ isEditMode ? (isFreshOpenNpc ? 'Заполнение NPC' : 'Редактирование NPC') : 'Создание нового NPC' }}
+            <Icon :name="isEditMode ? 'pencil' : 'sparkles'" :size="13" />
+            {{ isEditMode ? (isFreshOpenNpc ? 'Заполнение открытого NPC' : 'Редактирование открытого NPC') : 'Создание нового NPC' }}
           </span>
           <button
             v-if="isEditMode"
@@ -385,7 +417,7 @@ const providerLabel = computed(() =>
             title="Закрыть текущего NPC, чтобы агент создал нового с нуля"
             @click="emit('closeNpc')"
           >
-            <Icon name="plus" :size="12" /> Новый
+            <Icon name="plus" :size="12" /> Новый NPC
           </button>
         </div>
         <div v-if="npc" class="mode-target">
@@ -393,7 +425,7 @@ const providerLabel = computed(() =>
           <span class="lvl-tag">ур. {{ npc.level }}</span>
         </div>
         <div v-else class="muted small">
-          Персонаж не открыт — агент создаст нового NPC и откроет его в редакторе.
+          Персонаж не выбран — агент создаст нового NPC и сразу откроет его в редакторе.
         </div>
       </div>
 
@@ -404,67 +436,87 @@ const providerLabel = computed(() =>
         <button type="button" class="btn btn-primary btn-sm" @click="tab = 'settings'">Настроить</button>
       </div>
 
-      <!-- Optional Wiki character selector when creating new NPC -->
-      <label v-if="!isEditMode && worldCharacters.length" class="field">
-        <span class="lbl">На основе персонажа Вики (опционально)</span>
-        <select v-model="newBaseCharId" class="input input-sm" :disabled="running">
-          <option value="">✨ С нуля (создать нового персонажа в мире)</option>
-          <option v-for="c in worldCharacters" :key="c.id" :value="c.id">{{ c.name }}</option>
-        </select>
-      </label>
-
-      <!-- Attached Art & Wiki Context awareness -->
-      <div v-if="artImageId || hasExistingData" class="ctx-bar">
-        <div v-if="artImageId" class="ctx-thumb">
-          <Pf2eNpcWorldImg :wid="worldId" :uid="uid" :image-id="artImageId" variant="thumb" :alt="npc?.name || pickedBaseChar?.name || ''" />
+      <!-- Open NPC's own art & Wiki lore context (edit mode) -->
+      <div v-if="isEditMode && (openNpcArtId || openNpcHasData)" class="ctx-bar">
+        <div v-if="openNpcArtId" class="ctx-thumb">
+          <Pf2eNpcWorldImg :wid="worldId" :uid="uid" :image-id="openNpcArtId" variant="thumb" :alt="npc?.name || ''" />
         </div>
         <div class="ctx-checks">
-          <label v-if="artImageId" class="check small">
+          <label v-if="openNpcArtId" class="check small">
             <input v-model="includeArt" type="checkbox" :disabled="running" />
-            <span>Анализировать арт (внешность, броня, оружие)</span>
+            <span>Анализировать арт «{{ npc?.name }}» (внешность, броня, оружие)</span>
           </label>
-          <label v-if="hasExistingData" class="check small">
+          <label v-if="openNpcHasData" class="check small">
             <input v-model="includeExistingData" type="checkbox" :disabled="running" />
-            <span>Учитывать лор и данные Вики</span>
+            <span>Учитывать лор и данные «{{ npc?.name }}» из Вики</span>
           </label>
         </div>
       </div>
+
+      <!-- Image attachment (when NO NPC is selected / Create New mode) -->
+      <div
+        v-if="!isEditMode"
+        class="art-attach"
+        :class="{ over: dragOver }"
+        @dragover.prevent="dragOver = true"
+        @dragleave.prevent="dragOver = false"
+        @drop.prevent="onDropImage"
+      >
+        <template v-if="attachedFile && attachedPreviewUrl">
+          <div class="art-attached-row">
+            <img :src="attachedPreviewUrl" alt="Арт референс" class="art-attached-thumb" />
+            <div class="art-attached-meta">
+              <div class="art-attached-name truncate">{{ attachedFile.name }}</div>
+              <div class="muted" style="font-size: 11px">
+                {{ Math.max(1, Math.round(attachedFile.size / 1024)) }} КБ · модель проанализирует внешность и снаряжение
+              </div>
+              <label class="check small" style="margin-top: 3px">
+                <input v-model="saveArtAsPortrait" type="checkbox" :disabled="running" />
+                <span>Сохранить как портрет нового NPC</span>
+              </label>
+            </div>
+            <button type="button" class="icon-btn" :disabled="running" title="Убрать изображение" @click="setAttachedImage(null)">
+              <Icon name="x" :size="14" />
+            </button>
+          </div>
+        </template>
+        <template v-else>
+          <label class="art-drop-btn" :class="{ disabled: running }">
+            <Icon name="image" :size="15" />
+            <span>Приложить арт / референс (или вставьте Ctrl+V / перетащите)</span>
+            <input type="file" accept="image/*" style="display: none" :disabled="running" @change="onPickAttachedImage" />
+          </label>
+        </template>
+      </div>
+
+      <!-- Setting Context Multi-Select with removable blocks (ALWAYS available: create AND edit!) -->
+      <Pf2eNpcEntityMultiSelect
+        v-model="contextEntityIds"
+        :entities="selectableContextEntities"
+        :custom-types="worldCustomTypes"
+        :disabled="running"
+      />
 
       <!-- Prompt textarea -->
       <label class="field">
         <span class="lbl">
-          {{ !isEditMode ? 'Опишите нового NPC' : isFreshOpenNpc ? 'Каким должен быть этот NPC?' : 'Что изменить в этом NPC?' }}
+          {{ !isEditMode ? 'Запрос для создания нового NPC' : isFreshOpenNpc ? 'Каким должен быть этот NPC?' : 'Что изменить в этом NPC?' }}
         </span>
         <textarea
           v-model="userPrompt"
           class="input ag-prompt"
-          rows="4"
+          rows="5"
           :disabled="running"
           :placeholder="
             !isEditMode
-              ? 'Например: Капитан рыцарей 1-го уровня со щитом и длинным мечом, командир городской стражи…'
+              ? 'Опишите уровень, роль, стиль боя, особенности или связь с выбранными сущностями сеттинга…'
               : isFreshOpenNpc
-                ? 'Например: Сделай боевого мага 4-го уровня на основе описания и арта…'
-                : 'Например: Подними уровень до 3, замени щит на алебарду и добавь тактическую команду…'
+                ? 'Опишите уровень, боевую роль и желаемые механики на основе описания и арта…'
+                : 'Опишите правки: изменить уровень, способности, удары, заклинания, лор…'
           "
           @keydown.ctrl.enter.prevent="onRun"
         />
       </label>
-
-      <!-- Quick prompt chips -->
-      <div class="examples-row">
-        <button
-          v-for="(ex, i) in isEditMode && !isFreshOpenNpc ? QUICK_EXAMPLES_EDIT : QUICK_EXAMPLES_CREATE"
-          :key="i"
-          type="button"
-          class="ex-chip"
-          :disabled="running"
-          :title="ex"
-          @click="userPrompt = ex"
-        >
-          {{ ex.length > 36 ? ex.slice(0, 36) + '…' : ex }}
-        </button>
-      </div>
 
       <!-- Per-request extra instruction -->
       <div>
@@ -490,7 +542,7 @@ const providerLabel = computed(() =>
           <Icon :name="running ? 'refresh-cw' : 'sparkles'" :size="14" :class="{ spin: running }" />
           {{
             running
-              ? 'Агент работает…'
+              ? 'Агент собирает NPC…'
               : !isEditMode
                 ? 'Создать нового NPC'
                 : isFreshOpenNpc
@@ -565,8 +617,8 @@ const providerLabel = computed(() =>
       <textarea
         v-model="defaultPrompt"
         class="input"
-        style="font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11.5px; line-height: 1.42; min-height: 340px"
-        rows="17"
+        style="font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11.5px; line-height: 1.42; min-height: 360px"
+        rows="18"
       />
       <div class="row gap-sm wrap">
         <button type="button" class="btn btn-primary btn-sm grow" :disabled="savingPrompt" @click="onSavePrompt">
@@ -597,12 +649,12 @@ const providerLabel = computed(() =>
       <label class="field">
         <span class="lbl">Модель</span>
         <input v-model="config.model" class="input input-sm" placeholder="gemini-4-hydrogen" @change="onConfigChange" />
-        <div class="examples-row">
+        <div class="presets-row">
           <button
             v-for="p in PROVIDER_MODEL_PRESETS[config.provider]"
             :key="p.id"
             type="button"
-            class="ex-chip"
+            class="preset-chip"
             @click="config.model = p.id; onConfigChange()"
           >
             {{ p.id }}
@@ -673,7 +725,7 @@ const providerLabel = computed(() =>
           v-for="mid in discoveredModels"
           :key="mid"
           type="button"
-          class="ex-chip"
+          class="preset-chip"
           @click="config.model = mid; onConfigChange()"
         >
           {{ mid }}
@@ -723,30 +775,27 @@ const providerLabel = computed(() =>
 .ag-panel :deep(.gap-xs) { gap: 6px; }
 
 .ag-head {
-  padding: 9px 11px;
+  padding: 10px 12px;
   border-bottom: 1px solid var(--border);
   background: var(--surface-2);
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
   flex-shrink: 0;
 }
-.ag-title-row { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.ag-title-row { display: flex; align-items: center; gap: 9px; flex-wrap: wrap; }
 .ag-logo {
-  width: 26px; height: 26px; border-radius: 7px; flex-shrink: 0;
+  width: 28px; height: 28px; border-radius: 8px; flex-shrink: 0;
   display: inline-flex; align-items: center; justify-content: center;
   background: linear-gradient(135deg, var(--accent), color-mix(in srgb, var(--info) 70%, var(--accent)));
   color: var(--accent-fg);
 }
-.ag-title-text { display: flex; flex-direction: column; min-width: 0; line-height: 1.2; }
-.ag-title-text strong { font-size: 13.5px; }
+.ag-title-text { display: flex; flex-direction: column; min-width: 0; flex: 1; line-height: 1.2; }
+.ag-title-text strong { font-size: 14px; }
 .ag-model-sub { font-size: 11px; color: var(--text-muted); }
 
-.ag-tabs { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 4px; }
+.ag-tabs { display: flex; gap: 4px; flex-shrink: 0; }
 .ag-tab {
   position: relative;
   display: inline-flex; align-items: center; justify-content: center; gap: 4px;
-  padding: 5px 6px; border-radius: 7px; border: 1px solid var(--border);
+  padding: 5px 8px; border-radius: 7px; border: 1px solid var(--border);
   background: var(--surface); color: var(--text-muted); font-size: 12px; cursor: pointer;
 }
 .ag-tab:hover { color: var(--text); }
@@ -760,14 +809,14 @@ const providerLabel = computed(() =>
   flex: 1 1 auto;
   min-height: 0;
   overflow-y: auto;
-  padding: 11px 12px 14px;
+  padding: 12px 14px 16px;
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 11px;
 }
 
 .mode-card {
-  padding: 8px 10px;
+  padding: 9px 11px;
   border-radius: 9px;
   border: 1px solid var(--border);
   display: flex;
@@ -782,46 +831,66 @@ const providerLabel = computed(() =>
   background: color-mix(in srgb, var(--accent) 10%, var(--surface-2));
   border-color: color-mix(in srgb, var(--accent) 45%, var(--border));
 }
-.mode-top { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+.mode-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .mode-pill {
   display: inline-flex; align-items: center; gap: 5px;
-  font-size: 11.5px; font-weight: 700;
+  font-size: 12px; font-weight: 700;
 }
 .mode-create .mode-pill { color: #4ade80; }
 .mode-edit .mode-pill { color: var(--accent); }
 .mode-switch-btn {
-  display: inline-flex; align-items: center; gap: 3px;
-  padding: 2px 7px; border-radius: 6px; font-size: 11.5px; font-weight: 600;
+  display: inline-flex; align-items: center; gap: 4px;
+  padding: 3px 8px; border-radius: 6px; font-size: 11.5px; font-weight: 600;
   border: 1px solid var(--border); background: var(--surface); color: var(--text);
   cursor: pointer;
 }
 .mode-switch-btn:hover:not(:disabled) { border-color: var(--accent); color: var(--accent); }
-.mode-target { display: flex; align-items: center; gap: 6px; font-size: 13px; min-width: 0; }
+.mode-target { display: flex; align-items: center; gap: 7px; font-size: 13.5px; min-width: 0; }
 .lvl-tag {
   font-size: 11px; font-weight: 700; padding: 0 6px; border-radius: 99px;
   background: var(--surface); border: 1px solid var(--border); color: var(--text-muted); flex-shrink: 0;
 }
 
 .ctx-bar {
-  display: flex; align-items: center; gap: 8px;
-  padding: 7px 9px; border-radius: 8px;
+  display: flex; align-items: center; gap: 9px;
+  padding: 8px 10px; border-radius: 9px;
   background: var(--surface-2); border: 1px solid var(--border);
 }
 .ctx-thumb {
-  width: 34px; height: 40px; border-radius: 5px; overflow: hidden; flex-shrink: 0;
+  width: 38px; height: 46px; border-radius: 6px; overflow: hidden; flex-shrink: 0;
   border: 1px solid var(--border); background: var(--surface);
 }
 .ctx-thumb img { width: 100%; height: 100%; object-fit: cover; }
 .ctx-checks { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
 
-.ag-prompt { font-size: 13px; line-height: 1.45; resize: vertical; min-height: 82px; }
-.examples-row { display: flex; flex-wrap: wrap; gap: 4px; }
-.ex-chip {
-  padding: 2px 7px; border-radius: 99px; font-size: 11px;
-  border: 1px solid var(--border); background: var(--surface-2); color: var(--text-muted);
-  cursor: pointer; text-align: left; max-width: 100%;
+/* Image Attachment in Create Mode */
+.art-attach {
+  border: 1px dashed var(--border);
+  border-radius: 9px;
+  background: var(--surface-2);
+  padding: 8px 10px;
+  transition: border-color 0.14s, background 0.14s;
 }
-.ex-chip:hover:not(:disabled) { border-color: var(--accent); color: var(--accent); }
+.art-attach.over {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 12%, var(--surface-2));
+}
+.art-drop-btn {
+  display: flex; align-items: center; justify-content: center; gap: 8px;
+  padding: 6px 4px; cursor: pointer;
+  color: var(--text-muted); font-size: 12.5px; text-align: center;
+}
+.art-drop-btn:hover { color: var(--accent); }
+.art-drop-btn.disabled { opacity: 0.5; pointer-events: none; }
+.art-attached-row { display: flex; align-items: center; gap: 10px; }
+.art-attached-thumb {
+  width: 50px; height: 62px; border-radius: 7px; object-fit: cover; flex-shrink: 0;
+  border: 1px solid var(--border); background: var(--surface);
+}
+.art-attached-meta { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.art-attached-name { font-size: 12.5px; font-weight: 600; }
+
+.ag-prompt { font-size: 13px; line-height: 1.48; resize: vertical; min-height: 98px; }
 
 .extra-toggle {
   display: inline-flex; align-items: center; gap: 4px;
@@ -835,7 +904,7 @@ const providerLabel = computed(() =>
 
 .warn-banner, .info-banner {
   display: flex; align-items: center; gap: 7px;
-  padding: 7px 9px; border-radius: 8px;
+  padding: 8px 10px; border-radius: 8px;
   background: rgba(245, 158, 11, 0.12); border: 1px solid rgba(245, 158, 11, 0.45);
 }
 .info-banner { background: var(--surface-2); border-color: var(--border); }
@@ -847,22 +916,22 @@ const providerLabel = computed(() =>
 }
 
 .res-card {
-  padding: 9px 10px; border-radius: 9px;
+  padding: 9px 11px; border-radius: 9px;
   background: color-mix(in srgb, #2ca96a 8%, var(--surface-2));
   border: 1px solid color-mix(in srgb, #2ca96a 42%, var(--border));
   display: flex; flex-direction: column; gap: 5px;
 }
-.res-head { display: flex; align-items: center; gap: 6px; font-size: 12.5px; }
+.res-head { display: flex; align-items: center; gap: 6px; font-size: 13px; }
 .mini-badge {
   font-size: 10.5px; padding: 1px 6px; border-radius: 99px;
   background: var(--surface); border: 1px solid var(--border); color: var(--text-muted); flex-shrink: 0;
 }
-.res-summary { margin: 0; font-size: 12px; line-height: 1.42; color: var(--text); }
-.res-stats { font-size: 11.5px; padding: 4px 7px; border-radius: 6px; background: var(--surface); border: 1px solid var(--border); }
+.res-summary { margin: 0; font-size: 12.5px; line-height: 1.44; color: var(--text); }
+.res-stats { font-size: 11.5px; padding: 5px 8px; border-radius: 6px; background: var(--surface); border: 1px solid var(--border); }
 .res-actions { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 2px; }
 
 .steps-box {
-  padding: 8px 9px; border-radius: 8px;
+  padding: 8px 10px; border-radius: 8px;
   background: var(--surface-2); border: 1px solid var(--border);
 }
 .steps-head {
@@ -871,7 +940,7 @@ const providerLabel = computed(() =>
 }
 .steps-clear { border: none; background: transparent; color: var(--text-muted); font-size: 11px; cursor: pointer; }
 .steps-clear:hover { color: var(--text); }
-.steps-list { display: flex; flex-direction: column; gap: 4px; max-height: 185px; overflow-y: auto; }
+.steps-list { display: flex; flex-direction: column; gap: 4px; max-height: 190px; overflow-y: auto; }
 .step-row { display: flex; align-items: flex-start; gap: 5px; font-size: 11.5px; line-height: 1.35; }
 .step-row > :first-child { margin-top: 2px; flex-shrink: 0; }
 .step-body { min-width: 0; }
@@ -887,9 +956,16 @@ const providerLabel = computed(() =>
 }
 .seg-btn.active { background: var(--accent); color: var(--accent-fg); font-weight: 700; }
 
+.presets-row { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 4px; }
+.preset-chip {
+  padding: 2px 7px; border-radius: 99px; font-size: 11px;
+  border: 1px solid var(--border); background: var(--surface-2); color: var(--text-muted);
+  cursor: pointer;
+}
+.preset-chip:hover { border-color: var(--accent); color: var(--accent); }
 .models-list {
   display: flex; flex-wrap: wrap; gap: 4px;
-  max-height: 96px; overflow-y: auto; padding: 6px;
+  max-height: 100px; overflow-y: auto; padding: 6px;
   border: 1px solid var(--border); border-radius: 8px; background: var(--surface-2);
 }
 .test-box { display: flex; align-items: flex-start; gap: 7px; padding: 7px 9px; border-radius: 8px; font-size: 12px; line-height: 1.35; }
@@ -907,7 +983,7 @@ const providerLabel = computed(() =>
 .spin { animation: agSpin 0.9s linear infinite; }
 @keyframes agSpin { to { transform: rotate(360deg); } }
 
-@media (max-width: 1120px) {
+@media (max-width: 1160px) {
   .ag-panel { position: static; max-height: none; }
 }
 </style>

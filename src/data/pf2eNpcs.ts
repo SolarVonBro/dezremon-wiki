@@ -18,7 +18,8 @@ import { coll, docRef, type Access } from './access'
 import { uploadImage } from './images'
 import { mentionIds } from './html'
 import { clean, excerptOf, htmlToText, now } from './util'
-import type { Entity } from '@/model/types'
+import type { CustomType, Entity } from '@/model/types'
+import { customTypeDef, typeDef } from '@/model/entityTypes'
 import { createDefaultPf2eNpc, normalizePf2eNpc, type Pf2eNpc } from '@/model/pf2eNpc'
 
 const npcColl = (wid: string) => collection(db, 'worlds', wid, 'pf2eNpcs')
@@ -71,6 +72,17 @@ export async function savePf2eNpc(wid: string, npc: Pf2eNpc, uid: string): Promi
 
 export async function deletePf2eNpc(wid: string, id: string): Promise<void> {
   await deleteDoc(npcDoc(wid, id))
+}
+
+const EXCLUDED_CONTEXT_TYPES = new Set(['attribute_template', 'dice_roll', 'tag', 'calendar'])
+
+/** Lists all active, lore-relevant entities of a world (for the AI Agent context multi-select). */
+export async function listWorldContextEntities(wid: string): Promise<Entity[]> {
+  const snap = await getDocs(coll(wid, 'entities'))
+  return snap.docs
+    .map((d) => ({ ...(d.data() as Entity), id: d.id }))
+    .filter((e) => !e.deleted && !e.isTemplate && !EXCLUDED_CONTEXT_TYPES.has(e.type))
+    .sort((a, b) => a.name.localeCompare(b.name, 'ru'))
 }
 
 /** Lists active `character` entities of a world (for linking an existing character to a PF2e NPC statblock). */
@@ -247,6 +259,132 @@ export async function readCharacterAgentContext(wid: string, entityId: string): 
     tags: Array.isArray(ent.tagIds) ? ent.tagIds.map((id: string) => names.get(id)).filter((x): x is string => Boolean(x)) : [],
     attributes: [...pubAttrs, ...secAttrs],
   }
+}
+
+export interface WikiEntityAgentContext {
+  id: string
+  name: string
+  type: string
+  typeLabel: string
+  kind: string
+  aliases: string[]
+  tooltip: string
+  parentName: string
+  facts: Array<{ label: string; value: string }>
+  attributes: Array<{ name: string; value: string; isPrivate?: boolean }>
+  publicNotes: string
+  privateNotes: string
+}
+
+/**
+ * Reads full Wiki context (facts, linked refs, attributes, article text, GM secrets)
+ * for any arbitrary set of world entities selected by the master in the AI Agent panel.
+ */
+export async function readEntitiesAgentContext(
+  wid: string,
+  entityIds: string[],
+  customTypes: CustomType[] = [],
+): Promise<WikiEntityAgentContext[]> {
+  const uniqueIds = [...new Set(entityIds.filter((x) => typeof x === 'string' && x.trim()))].slice(0, 12)
+  if (!wid || !uniqueIds.length) return []
+
+  const customMap = new Map(customTypes.map((c) => [c.key, customTypeDef(c)]))
+  const getDef = (key: string) => customMap.get(key) ?? typeDef(key)
+
+  // Fetch entities, bodies, and secrets in parallel
+  const rawDocs = await Promise.all(
+    uniqueIds.map(async (id) => {
+      const [eSnap, bSnap, sSnap] = await Promise.all([
+        getDoc(docRef(wid, 'entities', id)).catch(() => null),
+        getDoc(docRef(wid, 'bodies', id)).catch(() => null),
+        getDoc(docRef(wid, 'secrets', id)).catch(() => null),
+      ])
+      if (!eSnap?.exists()) return null
+      const ent = { ...(eSnap.data() as Entity), id: eSnap.id }
+      if (ent.deleted) return null
+      const bodyHtml = bSnap?.exists() ? String(bSnap.data()?.html ?? '') : ''
+      const secData = sSnap?.exists() ? sSnap.data() : null
+      return { ent, bodyHtml, secData }
+    }),
+  )
+
+  const alive = rawDocs.filter((x): x is NonNullable<typeof x> => Boolean(x))
+  if (!alive.length) return []
+
+  // Collect all referenced entity IDs across parentId + type field definitions + tags
+  const refIds: string[] = []
+  for (const { ent } of alive) {
+    if (ent.parentId) refIds.push(ent.parentId)
+    if (Array.isArray(ent.tagIds)) refIds.push(...ent.tagIds)
+    const f = (ent.fields && typeof ent.fields === 'object' ? ent.fields : {}) as Record<string, any>
+    const def = getDef(ent.type)
+    for (const fd of def.fields) {
+      if (fd.kind === 'entity' && typeof f[fd.key] === 'string' && f[fd.key]) refIds.push(f[fd.key])
+      else if (fd.kind === 'entities' && Array.isArray(f[fd.key])) {
+        for (const id of f[fd.key]) if (typeof id === 'string' && id) refIds.push(id)
+      }
+    }
+  }
+  const names = await resolveEntityNames(wid, refIds)
+
+  return alive.map(({ ent, bodyHtml, secData }) => {
+    const def = getDef(ent.type)
+    const f = (ent.fields && typeof ent.fields === 'object' ? ent.fields : {}) as Record<string, any>
+    const facts: Array<{ label: string; value: string }> = []
+
+    for (const fd of def.fields) {
+      const val = f[fd.key]
+      if (val === undefined || val === null || val === '' || val === false) continue
+      if (fd.kind === 'bool') {
+        facts.push({ label: fd.label, value: 'Да' })
+      } else if (fd.kind === 'entity' && typeof val === 'string') {
+        const n = names.get(val)
+        if (n) facts.push({ label: fd.label, value: n })
+      } else if (fd.kind === 'entities' && Array.isArray(val)) {
+        const list = val.map((id) => names.get(String(id))).filter(Boolean)
+        if (list.length) facts.push({ label: fd.label, value: list.join(', ') })
+      } else if (fd.kind === 'pairs' && Array.isArray(val)) {
+        const pairs = val
+          .filter((p) => p && (p.key || p.value))
+          .map((p) => `${String(p.key || '').trim()}: ${String(p.value || '').trim()}`)
+        if (pairs.length) facts.push({ label: fd.label, value: pairs.join('; ') })
+      } else if (fd.kind !== 'color' && fd.kind !== 'url') {
+        const s = String(val).trim()
+        if (s) facts.push({ label: fd.label, value: s })
+      }
+    }
+
+    if (Array.isArray(ent.tagIds) && ent.tagIds.length) {
+      const tags = ent.tagIds.map((id) => names.get(id)).filter(Boolean)
+      if (tags.length) facts.push({ label: 'Теги', value: tags.join(', ') })
+    }
+
+    const pubAttrs = Array.isArray(ent.attributes)
+      ? ent.attributes.filter((a) => a && a.kind !== 'section' && a.value).map((a) => ({ name: a.name, value: String(a.value) }))
+      : []
+    const secAttrs = Array.isArray(secData?.attributes)
+      ? secData.attributes.filter((a: any) => a && a.kind !== 'section' && a.value).map((a: any) => ({ name: String(a.name || ''), value: String(a.value), isPrivate: true }))
+      : []
+
+    const gmNotes = typeof secData?.gmNotes === 'string' ? secData.gmNotes.trim() : ''
+    const secretBlocks = typeof secData?.html === 'string' ? extractSecretBlocksText(secData.html) : ''
+    const privateNotes = [gmNotes, secretBlocks].filter(Boolean).join('\n\n')
+
+    return {
+      id: ent.id,
+      name: (ent.name || '').trim(),
+      type: ent.type,
+      typeLabel: def.label,
+      kind: String(ent.kind || '').trim(),
+      aliases: Array.isArray(ent.aliases) ? ent.aliases.filter(Boolean) : [],
+      tooltip: String(ent.tooltip || '').trim(),
+      parentName: ent.parentId ? (names.get(ent.parentId) ?? '') : '',
+      facts,
+      attributes: [...pubAttrs, ...secAttrs],
+      publicNotes: wikiHtmlToPlainNotes(bodyHtml),
+      privateNotes,
+    }
+  })
 }
 
 /** Reads an existing world character's portrait, title, public body, and GM secrets/notes. */

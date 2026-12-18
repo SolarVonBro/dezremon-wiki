@@ -7,10 +7,16 @@
 import { doc, getDoc, setDoc } from 'firebase/firestore'
 import { db } from '@/firebase'
 import type { Pf2eNpc } from '@/model/pf2eNpc'
+import type { CustomType } from '@/model/types'
 import { ensureNpcGlossary, ensureNpcMeta, ensureNpcReferences } from './pf2eNpcCatalog'
 import { ensurePf2eItems, ensurePf2eSpells } from './pf2eCatalog'
 import { imageBlob } from './images'
-import { readCharacterAgentContext, type CharacterAgentContext } from './pf2eNpcs'
+import {
+  readCharacterAgentContext,
+  readEntitiesAgentContext,
+  type CharacterAgentContext,
+  type WikiEntityAgentContext,
+} from './pf2eNpcs'
 import { loadCustomFoundrySnapshot } from './pf2eNpcFoundry'
 import {
   DEFAULT_PF2E_NPC_SYSTEM_PROMPT,
@@ -292,10 +298,8 @@ export interface AgentImageAttachment {
   base64: string
 }
 
-/** Loads a world portrait/token image and scales it down to a compact JPEG (<= 768px) for fast multimodal vision input. */
-export async function loadPortraitForVision(wid: string, uid: string, imageId: string): Promise<AgentImageAttachment | null> {
-  if (!wid || !imageId) return null
-  const blob = await imageBlob({ wid, uid, role: 'owner' }, imageId).catch(() => null)
+/** Scales an image Blob/File down to a compact JPEG (<= 768px) for fast multimodal vision input. */
+export async function blobToVisionAttachment(blob: Blob | null | undefined): Promise<AgentImageAttachment | null> {
   if (!blob) return null
   if (typeof createImageBitmap === 'function' && typeof document !== 'undefined') {
     try {
@@ -322,6 +326,13 @@ export async function loadPortraitForVision(wid: string, uid: string, imageId: s
   let bin = ''
   for (let i = 0; i < buf.length; i++) bin += String.fromCharCode(buf[i])
   return { mimeType: blob.type || 'image/jpeg', base64: btoa(bin) }
+}
+
+/** Loads a world portrait/token image and scales it down to a compact JPEG (<= 768px) for fast multimodal vision input. */
+export async function loadPortraitForVision(wid: string, uid: string, imageId: string): Promise<AgentImageAttachment | null> {
+  if (!wid || !imageId) return null
+  const blob = await imageBlob({ wid, uid, role: 'owner' }, imageId).catch(() => null)
+  return blobToVisionAttachment(blob)
 }
 
 function formatExistingContextBlock(npc: Pf2eNpc, wikiCtx: CharacterAgentContext | null): string {
@@ -361,6 +372,30 @@ function formatExistingContextBlock(npc: Pf2eNpc, wikiCtx: CharacterAgentContext
   return lines.join('\n')
 }
 
+function formatContextEntitiesBlock(items: WikiEntityAgentContext[]): string {
+  if (!items.length) return ''
+  // Keep total context budget reasonable even when many lore entities are attached
+  const perBodyCap = items.length <= 3 ? 2200 : items.length <= 6 ? 1300 : 850
+  const perSecretCap = items.length <= 3 ? 1400 : 750
+  return items
+    .map((e, i) => {
+      const lines: string[] = []
+      const kindPart = e.kind ? ` — ${e.kind}` : ''
+      lines.push(`### ${i + 1}. ${e.name} [${e.typeLabel}${kindPart}]`)
+      if (e.aliases.length) lines.push(`Псевдонимы: ${e.aliases.join(', ')}`)
+      if (e.tooltip) lines.push(`Кратко: ${e.tooltip}`)
+      if (e.parentName) lines.push(`Входит в / родитель: ${e.parentName}`)
+      for (const f of e.facts) lines.push(`${f.label}: ${f.value}`)
+      if (e.attributes.length) {
+        lines.push(`Атрибуты: ${e.attributes.map((a) => `${a.name}${a.isPrivate ? ' [ГМ]' : ''}: ${a.value}`).join('; ')}`)
+      }
+      if (e.publicNotes) lines.push(`Описание:\n${e.publicNotes.slice(0, perBodyCap)}`)
+      if (e.privateNotes) lines.push(`Секреты Мастера:\n${e.privateNotes.slice(0, perSecretCap)}`)
+      return lines.join('\n')
+    })
+    .join('\n\n')
+}
+
 export function buildUserPromptMessage(opts: {
   mode: AgentRunMode
   userPrompt: string
@@ -368,6 +403,7 @@ export function buildUserPromptMessage(opts: {
   currentNpc: Pf2eNpc
   includeExistingData?: boolean
   wikiContext?: CharacterAgentContext | null
+  contextEntities?: WikiEntityAgentContext[]
   hasPortraitImage?: boolean
 }): string {
   const parts: string[] = []
@@ -417,6 +453,14 @@ export function buildUserPromptMessage(opts: {
       privateNotes: opts.currentNpc.privateNotes,
     }
     parts.push(`ТЕКУЩИЙ NPC (JSON):\n\`\`\`json\n${JSON.stringify(snapshot, null, 2)}\n\`\`\``)
+  }
+  if (opts.contextEntities?.length) {
+    const loreBlock = formatContextEntitiesBlock(opts.contextEntities)
+    if (loreBlock) {
+      parts.push(
+        `СПРАВОЧНЫЙ КОНТЕКСТ ИЗ ВИКИ СЕТТИНГА (сущности, выбранные Мастером — используй их лор, культуру, фракции, расы, локации, термины и секреты при создании/правке NPC):\n${loreBlock}`,
+      )
+    }
   }
   if (opts.hasPortraitImage) {
     parts.push(
@@ -579,6 +623,9 @@ export async function runPf2eNpcAgent(opts: {
   uid?: string
   includeArt?: boolean
   includeExistingData?: boolean
+  contextEntityIds?: string[]
+  worldCustomTypes?: CustomType[]
+  attachedImageFile?: Blob | null
   datasets?: AgentDatasets
   signal?: AbortSignal
   onStep?: (step: AgentStepLog) => void
@@ -619,12 +666,36 @@ export async function runPf2eNpcAgent(opts: {
     }
   }
 
+  // Load extra setting entities chosen by the master in the context multi-select
+  let contextEntities: WikiEntityAgentContext[] = []
+  if (opts.contextEntityIds?.length && opts.currentNpc.worldId) {
+    contextEntities = await readEntitiesAgentContext(
+      opts.currentNpc.worldId,
+      opts.contextEntityIds,
+      opts.worldCustomTypes ?? [],
+    ).catch(() => [])
+    if (contextEntities.length) {
+      pushStep(
+        'info',
+        `Подгружен контекст сеттинга из Вики (${contextEntities.length})`,
+        contextEntities.map((e) => `${e.name} [${e.typeLabel}]`).join(', '),
+      )
+    }
+  }
+
   let portraitImage: AgentImageAttachment | null = null
-  const artId = opts.currentNpc.portraitImageId || opts.currentNpc.tokenImageId || wikiContext?.portraitImageId || null
-  if (opts.includeArt !== false && artId && opts.currentNpc.worldId) {
-    portraitImage = await loadPortraitForVision(opts.currentNpc.worldId, opts.uid || opts.currentNpc.createdBy || '', artId)
+  if (opts.attachedImageFile) {
+    portraitImage = await blobToVisionAttachment(opts.attachedImageFile)
     if (portraitImage) {
-      pushStep('info', 'Арт NPC подготовлен и прикреплён к запросу (анализ изображения)', `${Math.round((portraitImage.base64.length * 3) / 4 / 1024)} КБ JPEG`)
+      pushStep('info', 'Приложенный арт подготовлен для анализа моделью (зрение)', `${Math.round((portraitImage.base64.length * 3) / 4 / 1024)} КБ JPEG`)
+    }
+  } else {
+    const artId = opts.currentNpc.portraitImageId || opts.currentNpc.tokenImageId || wikiContext?.portraitImageId || null
+    if (opts.includeArt !== false && artId && opts.currentNpc.worldId) {
+      portraitImage = await loadPortraitForVision(opts.currentNpc.worldId, opts.uid || opts.currentNpc.createdBy || '', artId)
+      if (portraitImage) {
+        pushStep('info', 'Арт NPC подготовлен и прикреплён к запросу (анализ изображения)', `${Math.round((portraitImage.base64.length * 3) / 4 / 1024)} КБ JPEG`)
+      }
     }
   }
 
@@ -636,6 +707,7 @@ export async function runPf2eNpcAgent(opts: {
     currentNpc: opts.currentNpc,
     includeExistingData: wantContext,
     wikiContext,
+    contextEntities,
     hasPortraitImage: Boolean(portraitImage),
   })
 
