@@ -14,6 +14,11 @@ import {
 } from './constants.mjs'
 import { exchangeRefreshToken, signInWithEmailPassword } from './firebase-rest.mjs'
 import { escapeHtml } from './html-cleaner.mjs'
+import {
+  applyEntityToFoundryDocument,
+  buildFoundryUpdatePlan,
+  listFoundryTargets,
+} from './foundry-apply.mjs'
 import { exportEntityToJournal, exportWorldToJournals } from './journal-export.mjs'
 import {
   buildEntityTree,
@@ -243,6 +248,7 @@ export class DezremonEntityWindow extends Application {
       ? `<div class="dw-popout-bar">
           <button type="button" class="dw-btn dw-btn-primary" data-act="share-all"><i class="fas fa-eye"></i> Показать всем игрокам</button>
           <button type="button" class="dw-btn" data-act="share-pick"><i class="fas fa-user-check"></i> Выбрать игроков…</button>
+          <button type="button" class="dw-btn" data-act="apply-foundry" title="Добавить описание в лист актёра, предмета или журнала Foundry"><i class="fas fa-user-edit"></i> В лист Foundry</button>
           <button type="button" class="dw-btn" data-act="chat"><i class="fas fa-comment"></i> В чат</button>
           ${hasImage ? '<button type="button" class="dw-btn" data-act="image"><i class="fas fa-image"></i> Картинка</button>' : ''}
           ${siteHref ? `<a class="dw-btn" href="${escapeHtml(siteHref)}" target="_blank" rel="noopener"><i class="fas fa-external-link-alt"></i> На сайте</a>` : ''}
@@ -263,6 +269,7 @@ export class DezremonEntityWindow extends Application {
 
     root.querySelector('[data-act="share-all"]')?.addEventListener('click', () => void shareEntityToPlayers(this.entityId))
     root.querySelector('[data-act="share-pick"]')?.addEventListener('click', () => openSelectPlayersDialog(this.entityId, this._meta?.entityName || ''))
+    root.querySelector('[data-act="apply-foundry"]')?.addEventListener('click', () => void openApplyToFoundryDialog(this.entityId, { playerPreview: this.forcePlayerView }))
     root.querySelector('[data-act="chat"]')?.addEventListener('click', () => void postEntityToChat(this.entityId))
     root.querySelector('[data-act="image"]')?.addEventListener('click', async () => {
       const ds = await loadDataset()
@@ -856,6 +863,9 @@ export class DezremonWikiBrowser extends Application {
           <button type="button" class="dw-btn" data-ent-act="share-pick" title="Показать выбранным игрокам">
             <i class="fas fa-user-check"></i>
           </button>
+          <button type="button" class="dw-btn" data-ent-act="apply-foundry" title="Добавить описание в лист персонажа, НПС, предмета или журнала Foundry">
+            <i class="fas fa-user-edit"></i> В лист Foundry
+          </button>
           <button type="button" class="dw-btn" data-ent-act="chat" title="Отправить карточку в чат Foundry">
             <i class="fas fa-comment"></i> В чат
           </button>
@@ -898,6 +908,7 @@ export class DezremonWikiBrowser extends Application {
     })
     barSlot.querySelector('[data-ent-act="share-all"]')?.addEventListener('click', () => void shareEntityToPlayers(e.id))
     barSlot.querySelector('[data-ent-act="share-pick"]')?.addEventListener('click', () => openSelectPlayersDialog(e.id, e.name))
+    barSlot.querySelector('[data-ent-act="apply-foundry"]')?.addEventListener('click', () => void openApplyToFoundryDialog(e.id, { playerPreview: this.playerPreview }))
     barSlot.querySelector('[data-ent-act="chat"]')?.addEventListener('click', () => void postEntityToChat(e.id))
     barSlot.querySelector('[data-ent-act="popout"]')?.addEventListener('click', () => void openEntityWindow(e.id, { forcePlayerView: this.playerPreview }))
     barSlot.querySelector('[data-ent-act="image"]')?.addEventListener('click', async () => {
@@ -1223,4 +1234,357 @@ export class DezremonConfigDialog extends FormApplication {
 export function openConfigDialog() {
   if (!game.user?.isGM) return
   new DezremonConfigDialog().render(true)
+}
+
+// =====================================================================================
+// 4. Apply Wiki Description to a Foundry Actor / Item / Journal Dialog
+// =====================================================================================
+
+export class DezremonApplyDialog extends Application {
+  constructor({ dataset, entityId, playerPreview = false } = {}) {
+    super({ id: `dw-apply-${entityId}` })
+    this.dataset = dataset
+    this.entityId = entityId
+    this.entity = (dataset?.entities || []).find((x) => x.id === entityId) || null
+    this.playerPreview = Boolean(playerPreview)
+
+    const linkedMap = this._getLinkedMap()
+    this.linkedUuid = linkedMap[entityId] || ''
+
+    // Auto-select sensible Foundry collection tab based on linked UUID or wiki entity type
+    if (this.linkedUuid.startsWith('Item.')) this.collection = 'Item'
+    else if (this.linkedUuid.startsWith('JournalEntry.')) this.collection = 'JournalEntry'
+    else if (this.linkedUuid.startsWith('Actor.')) this.collection = 'Actor'
+    else if (['item', 'ability'].includes(this.entity?.type)) this.collection = 'Item'
+    else this.collection = 'Actor'
+
+    this.search = ''
+    this.selectedUuid = this.linkedUuid || ''
+    this.mode = 'merge' // 'merge' | 'replace'
+    this.includeFacts = true
+    this.includeRelations = true
+    this.includeSecrets = !this.playerPreview
+    this.allowMasterEntityToPublic = false
+    this.updatePortrait = false
+    this.openSheetAfter = true
+    this.busy = false
+  }
+
+  static get defaultOptions() {
+    return foundry.utils.mergeObject(super.defaultOptions, {
+      classes: ['dw-app', 'dw-apply-win'],
+      title: 'Добавить описание в сущность Foundry',
+      width: 650,
+      height: 660,
+      resizable: true,
+      minimizable: false,
+      popOut: true,
+    })
+  }
+
+  get title() {
+    return this.entity ? `В лист Foundry — ${this.entity.name}` : 'В лист Foundry'
+  }
+
+  _getLinkedMap() {
+    try { return { ...(game.settings.get(MODULE_ID, 'linkedDocs') || {}) } } catch { return {} }
+  }
+
+  async _rememberLink(uuid) {
+    try {
+      const m = this._getLinkedMap()
+      m[this.entityId] = uuid
+      await game.settings.set(MODULE_ID, 'linkedDocs', m)
+    } catch { /* ignore */ }
+  }
+
+  async _renderInner() {
+    if (!this.entity) return makeRoot('<div class="dw-empty">Сущность не найдена.</div>')
+    const def = getTypeDef(this.entity.type, this.dataset.world?.customTypes)
+    const revealed = new Set(getRevealedIds())
+    const isMasterOnly = !isPlayerVisibleRow(this.entity) && !revealed.has(this.entity.id)
+
+    return makeRoot(`
+      <div class="dw-apply-root">
+        <div class="dw-apply-head">
+          <div class="dw-apply-source">
+            <i class="${escapeHtml(def.faIcon)}" style="color:${escapeHtml(def.color)}"></i>
+            <b>${escapeHtml(this.entity.name)}</b>
+            <span class="dw-badge">${escapeHtml(def.label)}</span>
+            ${isMasterOnly ? '<span class="dw-badge dw-badge-secret"><i class="fas fa-lock"></i> Только мастер</span>' : '<span class="dw-badge dw-badge-ok">Видно игрокам</span>'}
+          </div>
+          <div class="dw-apply-tabs">
+            <button type="button" class="dw-type-tab ${this.collection === 'Actor' ? 'on' : ''}" data-coll="Actor"><i class="fas fa-users"></i> Актёры (ПК / НПС)</button>
+            <button type="button" class="dw-type-tab ${this.collection === 'Item' ? 'on' : ''}" data-coll="Item"><i class="fas fa-gem"></i> Предметы</button>
+            <button type="button" class="dw-type-tab ${this.collection === 'JournalEntry' ? 'on' : ''}" data-coll="JournalEntry"><i class="fas fa-book-open"></i> Журналы</button>
+          </div>
+          <div class="dw-search-box">
+            <i class="fas fa-search"></i>
+            <input type="search" class="dw-search-input dw-apply-search" value="${escapeHtml(this.search)}" placeholder="Поиск актёра, НПС, предмета или журнала в Foundry…" autocomplete="off" />
+          </div>
+        </div>
+
+        <div class="dw-apply-list" data-slot="targets"></div>
+
+        <div class="dw-apply-preview" data-slot="preview"></div>
+
+        <div class="dw-apply-opts">
+          <div class="dw-apply-radios">
+            <label class="dw-check"><input type="radio" name="dwApplyMode" value="merge" ${this.mode === 'merge' ? 'checked' : ''} /> <span>Добавить / обновить блок Вики (сохранит ваши заметки)</span></label>
+            <label class="dw-check"><input type="radio" name="dwApplyMode" value="replace" ${this.mode === 'replace' ? 'checked' : ''} /> <span>Заменить всё описание целиком</span></label>
+          </div>
+          <div class="dw-apply-checks">
+            <label class="dw-check"><input type="checkbox" data-opt="includeFacts" ${this.includeFacts ? 'checked' : ''} /> <span>Факты и атрибуты</span></label>
+            <label class="dw-check"><input type="checkbox" data-opt="includeRelations" ${this.includeRelations ? 'checked' : ''} /> <span>Связи и организации</span></label>
+            <label class="dw-check"><input type="checkbox" data-opt="includeSecrets" ${this.includeSecrets ? 'checked' : ''} /> <span>Секреты мастера (только в закрытые поля ГМ)</span></label>
+            ${this.entity.imageId ? `<label class="dw-check"><input type="checkbox" data-opt="updatePortrait" ${this.updatePortrait ? 'checked' : ''} /> <span>Обновить портрет / иконку</span></label>` : ''}
+            <label class="dw-check"><input type="checkbox" data-opt="openSheetAfter" ${this.openSheetAfter ? 'checked' : ''} /> <span>Открыть лист после записи</span></label>
+          </div>
+          <label class="dw-check dw-force-warn-check" data-slot="force-row" style="display:none">
+            <input type="checkbox" data-opt="allowMasterEntityToPublic" ${this.allowMasterEntityToPublic ? 'checked' : ''} />
+            <span>Подтверждаю: записать публичную часть этой мастерской сущности в лист игрока (секретные блоки всё равно будут вырезаны)</span>
+          </label>
+        </div>
+
+        <div class="dw-apply-footer">
+          <button type="button" class="dw-btn dw-btn-primary" data-act="apply"><i class="fas fa-check"></i> Добавить описание</button>
+          <button type="button" class="dw-btn" data-act="cancel"><i class="fas fa-times"></i> Отмена</button>
+        </div>
+      </div>
+    `)
+  }
+
+  activateListeners(html) {
+    super.activateListeners(html)
+    const root = rootEl(html, this.element?.[0])
+    if (!root || !this.entity) return
+    this._root = root
+
+    const searchInput = root.querySelector('.dw-apply-search')
+    searchInput?.addEventListener('input', () => {
+      this.search = searchInput.value
+      this._refreshTargets()
+    })
+
+    root.querySelectorAll('[data-coll]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        this.collection = btn.getAttribute('data-coll') || 'Actor'
+        root.querySelectorAll('[data-coll]').forEach((b) => b.classList.toggle('on', b === btn))
+        this.selectedUuid = ''
+        this._refreshTargets()
+      })
+    })
+
+    root.querySelectorAll('input[name="dwApplyMode"]').forEach((r) => {
+      r.addEventListener('change', () => {
+        if (r.checked) { this.mode = r.value; this._refreshPreview() }
+      })
+    })
+
+    root.querySelectorAll('[data-opt]').forEach((cb) => {
+      cb.addEventListener('change', () => {
+        const key = cb.getAttribute('data-opt')
+        if (key) this[key] = cb.checked
+        this._refreshPreview()
+      })
+    })
+
+    root.querySelector('[data-act="cancel"]')?.addEventListener('click', () => this.close())
+    root.querySelector('[data-act="apply"]')?.addEventListener('click', () => void this._doApply())
+
+    this._refreshTargets()
+  }
+
+  _currentItems() {
+    const all = listFoundryTargets(this.collection, this.entity?.name || '', this.linkedUuid)
+    const q = this.search.trim().toLowerCase().replace(/ё/g, 'е')
+    if (!q) return all
+    return all.filter((x) =>
+      x.name.toLowerCase().replace(/ё/g, 'е').includes(q)
+      || x.folder.toLowerCase().replace(/ё/g, 'е').includes(q)
+      || x.type.toLowerCase().includes(q),
+    )
+  }
+
+  _selectedTarget() {
+    const items = listFoundryTargets(this.collection, this.entity?.name || '', this.linkedUuid)
+    return items.find((x) => x.uuid === this.selectedUuid) || null
+  }
+
+  _refreshTargets() {
+    const slot = this._root?.querySelector('[data-slot="targets"]')
+    if (!slot) return
+    const items = this._currentItems()
+    if (!items.length) {
+      slot.innerHTML = '<div class="dw-side-empty">В этом разделе Foundry ничего не найдено.</div>'
+      this._refreshPreview()
+      return
+    }
+    // Auto-select linked or exact name match if nothing selected yet
+    if (!this.selectedUuid || !items.some((x) => x.uuid === this.selectedUuid)) {
+      const best = items.find((x) => x.score >= 100) || items[0]
+      this.selectedUuid = best.uuid
+    }
+
+    const typeLabel = (t) => ({
+      character: 'ПК (Игрок)',
+      npc: 'НПС',
+      hazard: 'Опасность',
+      loot: 'Добыча',
+      familiar: 'Фамильяр',
+      party: 'Партия',
+      vehicle: 'Транспорт',
+      JournalEntry: 'Журнал',
+    })[t] || t
+
+    slot.innerHTML = items.map((x) => {
+      const ownerBadge = x.hasPlayerOwner
+        ? `<span class="dw-badge dw-badge-ok" title="Владелец-игрок"><i class="fas fa-user"></i> ${escapeHtml(x.ownerNames.join(', ') || 'Игрок')}</span>`
+        : x.hasPlayerObserver
+          ? '<span class="dw-badge">Виден игрокам</span>'
+          : '<span class="dw-badge dw-badge-secret"><i class="fas fa-lock"></i> Только ГМ</span>'
+      const matchBadge = x.uuid === this.linkedUuid
+        ? '<span class="dw-badge dw-badge-match">🔗 Привязан</span>'
+        : x.score >= 100
+          ? '<span class="dw-badge dw-badge-match">★ Совпадает</span>'
+          : ''
+      return `
+        <div class="dw-apply-row ${x.uuid === this.selectedUuid ? 'on' : ''}" data-pick-uuid="${escapeHtml(x.uuid)}">
+          ${x.img ? `<img class="dw-row-thumb" src="${escapeHtml(x.img)}" alt="" loading="lazy" />` : '<span class="dw-row-ico"><i class="fas fa-user"></i></span>'}
+          <div class="dw-row-text">
+            <div class="dw-row-name">${escapeHtml(x.name)}</div>
+            <div class="dw-row-sub">${escapeHtml(typeLabel(x.type))}${x.folder ? ` · ${escapeHtml(x.folder)}` : ''}</div>
+          </div>
+          <div class="dw-apply-badges">${matchBadge}${ownerBadge}</div>
+        </div>
+      `
+    }).join('')
+
+    slot.querySelectorAll('[data-pick-uuid]').forEach((row) => {
+      row.addEventListener('click', () => {
+        this.selectedUuid = row.getAttribute('data-pick-uuid') || ''
+        this.allowMasterEntityToPublic = false
+        const forceCb = this._root?.querySelector('[data-opt="allowMasterEntityToPublic"]')
+        if (forceCb) forceCb.checked = false
+        slot.querySelectorAll('[data-pick-uuid]').forEach((r) => r.classList.toggle('on', r === row))
+        this._refreshPreview()
+      })
+    })
+
+    this._refreshPreview()
+  }
+
+  _refreshPreview() {
+    const slot = this._root?.querySelector('[data-slot="preview"]')
+    const forceRow = this._root?.querySelector('[data-slot="force-row"]')
+    const applyBtn = this._root?.querySelector('[data-act="apply"]')
+    const secCb = this._root?.querySelector('[data-opt="includeSecrets"]')
+    if (!slot) return
+
+    const item = this._selectedTarget()
+    if (!item) {
+      slot.innerHTML = '<div class="dw-preview-box">Выберите целевой документ Foundry из списка выше.</div>'
+      if (forceRow) forceRow.style.display = 'none'
+      if (applyBtn) applyBtn.disabled = true
+      return
+    }
+
+    const plan = buildFoundryUpdatePlan(this.dataset, this.entityId, item.doc, {
+      systemId: game.system?.id || '',
+      revealedIds: getRevealedIds(),
+      includeSecrets: this.includeSecrets,
+      includeFacts: this.includeFacts,
+      includeRelations: this.includeRelations,
+      stripInlineColors: game.settings.get(MODULE_ID, 'stripInlineColors') !== false,
+      mode: this.mode,
+      allowMasterEntityToPublic: this.allowMasterEntityToPublic,
+      updatePortrait: this.updatePortrait,
+    })
+
+    // Disable secrets checkbox when target is a player-owned sheet without a separate GM-only field
+    const secretsImpossible = item.hasPlayerOwner && !plan.target.gmPath
+    if (secCb) {
+      secCb.disabled = secretsImpossible
+      if (secretsImpossible && secCb.checked) secCb.checked = false
+    }
+
+    if (forceRow) {
+      forceRow.style.display = (plan.blockedReason || (plan.effectivelyMasterOnly && item.hasPlayerOwner && !plan.target.gmPath)) ? '' : 'none'
+    }
+    if (applyBtn) {
+      applyBtn.disabled = this.busy || Boolean(plan.blockedReason)
+    }
+
+    if (plan.blockedReason) {
+      slot.innerHTML = `<div class="dw-preview-box dw-preview-warn"><i class="fas fa-exclamation-triangle"></i> <span>${escapeHtml(plan.blockedReason)}</span></div>`
+      return
+    }
+
+    const lines = []
+    if (plan.target.docName === 'JournalEntry') {
+      lines.push(`Запись в журнал <b>${escapeHtml(item.name)}</b>: ${plan.effectivelyMasterOnly && !this.allowMasterEntityToPublic ? 'создастся скрытая страница (только ГМ)' : `страница «${escapeHtml(this.entity.name)}»`}${this.includeSecrets && !item.hasPlayerOwner && plan.parts.gmOnlyHtml ? ' + секреты в скрытом блоке ГМ' : ''}.`)
+    } else if (plan.effectivelyMasterOnly && !this.allowMasterEntityToPublic) {
+      lines.push(`Сущность скрыта от игроков → целиком запишется в <b>${escapeHtml(plan.target.gmLabel || `${plan.target.publicLabel} (внутри скрытого блока ГМ)`)}</b>. Игроки её не увидят.`)
+    } else {
+      lines.push(`Публичное описание → <b>${escapeHtml(plan.target.publicLabel)}</b>.`)
+      if (plan.wroteGm) {
+        lines.push(`Секреты мастера → <b>${escapeHtml(plan.target.gmLabel || 'скрытый блок <section class="secret">')}</b> (игрокам не видны).`)
+      } else if (plan.skippedSecretsReason || (secretsImpossible && plan.parts.gmOnlyHtml)) {
+        lines.push(`🔒 Лист принадлежит игроку: секреты мастера строго вырезаны и не попадут в лист.`)
+      }
+    }
+
+    slot.innerHTML = `<div class="dw-preview-box dw-preview-ok"><i class="fas fa-shield-alt"></i> <div>${lines.join('<br>')}</div></div>`
+  }
+
+  async _doApply() {
+    const item = this._selectedTarget()
+    if (!item || this.busy) return
+    this.busy = true
+    this._refreshPreview()
+    try {
+      // Ensure player-visible images exist on disk if needed
+      if (this.updatePortrait || isPlayerVisibleRow(this.entity)) {
+        await ensureEntityImagesPublic(this.dataset, this.entityId)
+      }
+      const { plan } = await applyEntityToFoundryDocument(this.dataset, this.entityId, item.doc, {
+        revealedIds: getRevealedIds(),
+        includeSecrets: this.includeSecrets,
+        includeFacts: this.includeFacts,
+        includeRelations: this.includeRelations,
+        stripInlineColors: game.settings.get(MODULE_ID, 'stripInlineColors') !== false,
+        mode: this.mode,
+        allowMasterEntityToPublic: this.allowMasterEntityToPublic,
+        updatePortrait: this.updatePortrait,
+      })
+      await this._rememberLink(item.uuid)
+      const detail = plan.wrotePublic && plan.wroteGm
+        ? 'публичное описание и закрытые заметки ГМ'
+        : plan.wroteGm
+          ? 'только закрытые заметки ГМ'
+          : 'публичное описание (без секретов)'
+      ui.notifications.info(`Описание «${this.entity.name}» добавлено в «${item.name}» (${detail}).`)
+      if (this.openSheetAfter) item.doc.sheet?.render(true)
+      this.close()
+    } catch (err) {
+      ui.notifications.error(String(err?.message || err))
+      this.busy = false
+      this._refreshPreview()
+    }
+  }
+}
+
+export async function openApplyToFoundryDialog(entityId, { playerPreview = false } = {}) {
+  if (!game.user?.isGM) {
+    ui.notifications.warn('Добавление описаний в листы Foundry доступно только Мастеру.')
+    return null
+  }
+  const dataset = await loadDataset()
+  if (!dataset) {
+    ui.notifications.warn('Сначала синхронизируйте мир с Вики.')
+    return null
+  }
+  const dlg = new DezremonApplyDialog({ dataset, entityId, playerPreview })
+  dlg.render(true)
+  return dlg
 }

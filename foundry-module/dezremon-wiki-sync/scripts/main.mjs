@@ -44,6 +44,12 @@ Hooks.once('init', () => {
     type: String,
     default: FIREBASE_CONFIG.defaultSiteUrl,
   })
+  game.settings.register(MODULE_ID, 'linkedDocs', {
+    scope: 'client',
+    config: false,
+    type: Object,
+    default: {},
+  })
 
   // World-shared non-secret metadata & display preferences
   game.settings.register(MODULE_ID, 'syncMeta', {
@@ -172,8 +178,8 @@ Hooks.on('renderChatMessage', (msg, html) => {
   })
 })
 
-// Make internal entity links clickable inside exported Foundry Journals too
-for (const hookName of ['renderJournalSheet', 'renderJournalPageSheet']) {
+// Make internal entity links clickable inside exported Foundry Journals AND Actor/Item sheets too
+for (const hookName of ['renderJournalSheet', 'renderJournalPageSheet', 'renderActorSheet', 'renderItemSheet']) {
   Hooks.on(hookName, (_app, html) => {
     const root = html?.[0] || html
     if (!root) return

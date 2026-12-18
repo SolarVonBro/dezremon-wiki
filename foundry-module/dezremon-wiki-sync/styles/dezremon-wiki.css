@@ -1099,3 +1099,105 @@
 }
 .dw-player-status { margin-left: auto; font-size: 11px; opacity: 0.6; }
 .dw-player-status.online { color: #3ea86b; opacity: 1; font-weight: 600; }
+
+/* ---------- Apply to Foundry Sheet Dialog ---------- */
+.dw-apply-win .window-content {
+  padding: 0 !important;
+  overflow: hidden !important;
+  display: flex;
+  flex-direction: column;
+}
+.dw-apply-root {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+  color: inherit;
+}
+.dw-apply-head {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--dw-border);
+  background: var(--dw-surface);
+  flex: none;
+}
+.dw-apply-source {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  flex-wrap: wrap;
+  font-size: 13.5px;
+}
+.dw-apply-tabs { display: flex; gap: 5px; flex-wrap: wrap; }
+.dw-apply-list {
+  flex: 1 1 auto;
+  min-height: 150px;
+  overflow-y: auto;
+  padding: 6px;
+  border-bottom: 1px solid var(--dw-border);
+}
+.dw-apply-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px;
+  border-radius: 6px;
+  border: 1px solid transparent;
+  cursor: pointer;
+}
+.dw-apply-row:hover { background: var(--dw-surface); }
+.dw-apply-row.on {
+  background: var(--dw-accent-soft);
+  border-color: var(--dw-accent-bright);
+  border-left: 3px solid var(--dw-accent-bright);
+}
+.dw-apply-badges { display: flex; align-items: center; gap: 4px; flex: none; flex-wrap: wrap; justify-content: flex-end; }
+.dw-badge-match { background: rgba(201, 146, 42, 0.25); color: #e5b34b; }
+
+.dw-apply-preview { padding: 8px 12px 0; flex: none; }
+.dw-preview-box {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: 6px;
+  font-size: 12px;
+  line-height: 1.45;
+  background: var(--dw-surface);
+  border: 1px solid var(--dw-border);
+}
+.dw-preview-ok { border-color: rgba(62, 168, 107, 0.55); background: rgba(62, 168, 107, 0.1); }
+.dw-preview-ok > i { color: #3ea86b; margin-top: 2px; }
+.dw-preview-warn { border-color: rgba(217, 83, 79, 0.7); background: rgba(217, 83, 79, 0.14); }
+.dw-preview-warn > i { color: #ff7b77; margin-top: 2px; }
+
+.dw-apply-opts {
+  padding: 8px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  border-bottom: 1px solid var(--dw-border);
+  flex: none;
+}
+.dw-apply-radios { display: flex; flex-direction: column; gap: 2px; }
+.dw-apply-checks { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 2px 12px; }
+.dw-force-warn-check {
+  padding: 6px 8px;
+  border-radius: 6px;
+  background: rgba(217, 83, 79, 0.14);
+  border: 1px dashed rgba(217, 83, 79, 0.65);
+}
+.dw-apply-footer {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 9px 12px;
+  background: var(--dw-surface);
+  flex: none;
+}
+
+/* Clean visual spacing when a synced wiki block is rendered inside a Foundry Actor/Item/Journal sheet */
+.dw-synced-block { margin: 8px 0; }
+.dw-sheet-meta { margin: 0 0 6px !important; }

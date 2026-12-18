@@ -48,6 +48,9 @@ const { cleanInlineStyle, cleanWikiHtmlForFoundry, stripSecretBlocks } = await i
 const {
   buildEntityTree, buildPlayerSafeDataset, buildSingleEntitySharePayload, filterEntities, renderChatCardHtml, renderEntityHtml,
 } = await import('../foundry-module/dezremon-wiki-sync/scripts/renderer.mjs')
+const {
+  buildFoundryUpdatePlan, detectDocumentDescriptionTarget, mergeSyncedHtml,
+} = await import('../foundry-module/dezremon-wiki-sync/scripts/foundry-apply.mjs')
 
 let passed = 0
 let failed = 0
@@ -983,6 +986,87 @@ test('Player-safe dataset, instant search with tags, hierarchy tree, chat card, 
   assert.ok(!gmHtml.includes('href="#"'))
   const rendererSrc = fs.readFileSync(path.join(process.cwd(), 'foundry-module/dezremon-wiki-sync/scripts/renderer.mjs'), 'utf8')
   assert.ok(!rendererSrc.includes('href="#"'))
+})
+
+test('Apply-to-Foundry visibility separation (PF2e NPC, Player PC, Master-only blocking, D&D5e secrets, merge)', () => {
+  const ds = {
+    world: { id: 'w1', name: 'Дезремон', disabledTypes: [], customTypes: [] },
+    entities: [
+      { id: 'cPub', type: 'character', name: 'Аврора', kind: 'NPC', parentId: null, tagIds: [], aliases: [], fields: { title: 'Леди' }, attributes: [{ id: 'a1', name: 'Рост', value: '170', kind: 'text' }], links: [], excerpt: '', mentions: [], visibility: 'members' },
+      { id: 'cSec', type: 'character', name: 'Тайный Культист', kind: 'NPC', parentId: null, tagIds: [], aliases: [], fields: {}, attributes: [], links: [], excerpt: '', mentions: [], visibility: 'master' },
+    ],
+    bodiesById: {
+      cPub: '<p>Публичная биография Авроры</p>',
+      cSec: '<p>Скрытый агент</p>',
+    },
+    secretsById: {
+      cPub: {
+        html: '<p>Публичная биография Авроры</p><div data-secret><p>Секретный заговор</p></div>',
+        attributes: [{ id: 'pa1', name: 'Пароль', value: 'Ночь', kind: 'text' }],
+        gmNotes: 'Предаст партию в 3 акте',
+      },
+      cSec: { html: '<p>Скрытый агент</p><div data-secret><p>Логово под башней</p></div>', attributes: [], gmNotes: 'Босс' },
+    },
+    rows: { posts: [], relations: [], orgMembers: [], inventory: [], entityAbilities: [], questElements: [], timelineEras: [], timelineElements: [], mapLayers: [], mapMarkers: [], messages: [] },
+    imageMetas: {},
+    imagePaths: {},
+  }
+  const players = [{ id: 'u1', name: 'Рома', isGM: false }]
+
+  // 1. PF2e NPC: public -> publicNotes, GM secrets -> privateNotes (strict separation)
+  const pf2eNpc = { documentName: 'Actor', type: 'npc', hasPlayerOwner: false, ownership: { default: 0 }, system: { details: { publicNotes: '<p>Мои заметки</p>', privateNotes: '' } } }
+  const planNpc = buildFoundryUpdatePlan(ds, 'cPub', pf2eNpc, { systemId: 'pf2e', users: players, includeSecrets: true })
+  assert.equal(planNpc.blockedReason, '')
+  assert.ok(planNpc.updates['system.details.publicNotes'].includes('Мои заметки'))
+  assert.ok(planNpc.updates['system.details.publicNotes'].includes('Публичная биография Авроры'))
+  assert.ok(!planNpc.updates['system.details.publicNotes'].includes('Секретный заговор'))
+  assert.ok(!planNpc.updates['system.details.publicNotes'].includes('Предаст партию'))
+  assert.ok(planNpc.updates['system.details.privateNotes'].includes('Секретный заговор'))
+  assert.ok(planNpc.updates['system.details.privateNotes'].includes('Предаст партию'))
+  assert.ok(planNpc.updates['system.details.privateNotes'].includes('Пароль'))
+
+  // 2. PF2e Player-owned PC: NEVER writes GM secrets even if includeSecrets=true
+  const pf2ePc = { documentName: 'Actor', type: 'character', hasPlayerOwner: true, ownership: { default: 0, u1: 3 }, system: { details: { biography: { backstory: '' } } } }
+  const planPc = buildFoundryUpdatePlan(ds, 'cPub', pf2ePc, { systemId: 'pf2e', users: players, includeSecrets: true })
+  assert.equal(planPc.blockedReason, '')
+  assert.equal(planPc.wroteGm, false)
+  assert.ok(planPc.updates['system.details.biography.backstory'].includes('Публичная биография Авроры'))
+  assert.ok(!planPc.updates['system.details.biography.backstory'].includes('Секретный заговор'))
+  assert.ok(!planPc.updates['system.details.biography.backstory'].includes('Предаст партию'))
+
+  // 3. Master-only wiki entity -> PF2e NPC goes ONLY to privateNotes (publicNotes untouched!)
+  const planMasterToNpc = buildFoundryUpdatePlan(ds, 'cSec', pf2eNpc, { systemId: 'pf2e', users: players })
+  assert.equal(planMasterToNpc.wrotePublic, false)
+  assert.equal(planMasterToNpc.wroteGm, true)
+  assert.equal(planMasterToNpc.updates['system.details.publicNotes'], undefined)
+  assert.ok(planMasterToNpc.updates['system.details.privateNotes'].includes('Скрытый агент'))
+
+  // 4. Master-only wiki entity -> Player-owned PC is BLOCKED unless explicitly confirmed
+  const planMasterToPcBlocked = buildFoundryUpdatePlan(ds, 'cSec', pf2ePc, { systemId: 'pf2e', users: players })
+  assert.ok(planMasterToPcBlocked.blockedReason.length > 0)
+  assert.deepEqual(planMasterToPcBlocked.updates, {})
+  const planMasterToPcForced = buildFoundryUpdatePlan(ds, 'cSec', pf2ePc, { systemId: 'pf2e', users: players, allowMasterEntityToPublic: true })
+  assert.equal(planMasterToPcForced.blockedReason, '')
+  assert.ok(planMasterToPcForced.updates['system.details.biography.backstory'].includes('Скрытый агент'))
+  assert.ok(!planMasterToPcForced.updates['system.details.biography.backstory'].includes('Логово под башней'))
+
+  // 5. D&D 5e GM-only NPC wraps secrets in Foundry native <section class="secret">
+  const dndNpc = { documentName: 'Actor', type: 'npc', hasPlayerOwner: false, ownership: { default: 0 }, system: { details: { biography: { value: '' } } } }
+  const planDnd = buildFoundryUpdatePlan(ds, 'cPub', dndNpc, { systemId: 'dnd5e', users: players, includeSecrets: true })
+  assert.ok(planDnd.updates['system.details.biography.value'].includes('<section class="secret">'))
+  assert.ok(planDnd.updates['system.details.biography.value'].includes('Секретный заговор'))
+
+  // 6. PF2e Item splits description.value and description.gm
+  const pf2eItem = { documentName: 'Item', type: 'equipment', ownership: { default: 0 }, system: { description: { value: '', gm: '' } } }
+  const tItem = detectDocumentDescriptionTarget(pf2eItem, 'pf2e', players)
+  assert.equal(tItem.publicPath, 'system.description.value')
+  assert.equal(tItem.gmPath, 'system.description.gm')
+
+  // 7. Smart in-place merge updates synced block without duplicating or erasing user notes
+  const first = mergeSyncedHtml('<p>Заметка ГМ</p>', '<div class="dw-entry dw-synced-block" data-dw-synced-entity="cPub">v1</div>', 'cPub', 'merge')
+  assert.ok(first.includes('<p>Заметка ГМ</p>') && first.includes('v1'))
+  const second = mergeSyncedHtml(first, '<div class="dw-entry dw-synced-block" data-dw-synced-entity="cPub">v2</div>', 'cPub', 'merge')
+  assert.ok(second.includes('<p>Заметка ГМ</p>') && second.includes('v2') && !second.includes('v1'))
 })
 
 console.log(`\n${passed} passed, ${failed} failed`)
