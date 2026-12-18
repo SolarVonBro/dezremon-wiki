@@ -11,6 +11,9 @@ const session = useSession()
 const route = useRoute()
 const router = useRouter()
 
+// Temporarily hidden from the Tools hub (routes & data stay intact for future return)
+const SHOW_PF2E_TOOL = false
+
 const statCount = ref<number | null>(null)
 const pf2eCount = ref<number | null>(null)
 let stops: Array<() => void> = []
@@ -21,7 +24,7 @@ watch(() => [session.ready, session.user?.uid] as const, ([ready, u]) => {
   if (ready && !u) { void router.replace({ name: 'login', query: { next: route.fullPath } }); return }
   if (!u) return
   stops.push(watchStatSets(u, (rows) => { statCount.value = rows.length }))
-  stops.push(watchPf2eCharacters(u, (rows) => { pf2eCount.value = rows.length }))
+  if (SHOW_PF2E_TOOL) stops.push(watchPf2eCharacters(u, (rows) => { pf2eCount.value = rows.length }))
 }, { immediate: true })
 onBeforeUnmount(() => stops.forEach((s) => s()))
 </script>
@@ -32,8 +35,8 @@ onBeforeUnmount(() => stops.forEach((s) => s()))
       <h1 class="grow" style="margin: 0">Инструменты</h1>
     </div>
     <p class="muted" style="margin: 0 0 22px; max-width: 780px">
-      Утилиты для подготовки к играм: расчёт характеристик, справочники и наборы заклинаний и снаряжения Pathfinder 2e.
-      Ваши наборы и персонажи сохраняются в аккаунте и доступны на любом устройстве.
+      Утилиты для подготовки к играм: расчёт характеристик и наборы для персонажей.
+      Ваши наборы сохраняются в аккаунте и доступны на любом устройстве.
     </p>
 
     <div class="tool-grid">
@@ -53,7 +56,7 @@ onBeforeUnmount(() => stops.forEach((s) => s()))
         </div>
       </RouterLink>
 
-      <RouterLink class="tool-card" :to="{ name: 'toolPf2e' }">
+      <RouterLink v-if="SHOW_PF2E_TOOL" class="tool-card" :to="{ name: 'toolPf2e' }">
         <div class="tc-icon tc-icon-pf"><Icon name="sparkles" :size="30" /></div>
         <div class="tc-body">
           <div class="row gap-sm wrap">
@@ -71,7 +74,7 @@ onBeforeUnmount(() => stops.forEach((s) => s()))
       </RouterLink>
     </div>
 
-    <div class="quick-links">
+    <div v-if="SHOW_PF2E_TOOL" class="quick-links">
       <div class="section-title">Быстрый переход к справочникам PF2e</div>
       <div class="row gap wrap">
         <RouterLink class="btn" :to="{ name: 'toolPf2e', params: { tab: 'spells' } }">

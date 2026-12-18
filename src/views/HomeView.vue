@@ -75,7 +75,7 @@ const FEATURES = [
   {
     icon: 'wrench',
     title: 'Инструменты НРИ и бэкапы',
-    text: 'Справочник и лист персонажа Pathfinder 2e Remaster (RU+EN), калькулятор характеристик D&D 5e, полный ZIP-бэкап миров с оффлайн-HTML и импорт из Kanka.',
+    text: 'Калькулятор характеристик D&D 5e, модуль синхронизации с Foundry VTT, полный ZIP-бэкап миров с оффлайн-HTML и импорт из Kanka.',
   },
 ] as const
 </script>
