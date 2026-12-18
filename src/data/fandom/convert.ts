@@ -266,7 +266,7 @@ export function normalizeCanonicalUrl(url: string): string {
 // =====================================================================================
 
 const IMAGE_DATA_PLACEHOLDER = /^data:image\/(gif|svg\+xml);base64,/i
-const VIGNETTE_TRANSFORM_RE = /(\/revision\/(?:latest|[\d]+))(?:\/(?:scale-to-width-down|scale-to-height-down|window-crop|smart|zoom-crop|top-crop|thumbnail|cb)[^?]*)*/i
+const VIGNETTE_TRANSFORM_RE = /(\/revision\/(?:latest|\d+))\/.+$/i
 
 export interface NormalizedImageUrl {
   url: string
@@ -307,13 +307,14 @@ export function normalizeFandomImageUrl(rawUrl: string, maxWidth = 1400): Normal
   }
   if (/\.svg$/i.test(fileName) || /\.gif$/i.test(fileName)) isSvgOrGif = true
 
-  const cb = parsed.searchParams.get('cb')
-  const qs = cb ? `?cb=${encodeURIComponent(cb)}` : ''
+  // Preserve all original query parameters (especially `cb` and `path-prefix=ru`, required by Fandom Vignette CDN)
+  const qs = parsed.search || ''
+  const pathPrefix = parsed.searchParams.get('path-prefix')?.toLowerCase() ?? ''
   const fallbackUrl = `${parsed.origin}${basePath}${qs}`
   const url = (isVignette && maxWidth > 0 && !isSvgOrGif && /\/revision\/(?:latest|\d+)$/i.test(basePath))
     ? `${parsed.origin}${basePath}/scale-to-width-down/${maxWidth}${qs}`
     : fallbackUrl
-  const key = `${host}${pathBeforeRev.toLowerCase()}`
+  const key = `${host}${pathBeforeRev.toLowerCase()}${pathPrefix ? `?path-prefix=${pathPrefix}` : ''}`
   return { url, fallbackUrl, key, name: fileName }
 }
 

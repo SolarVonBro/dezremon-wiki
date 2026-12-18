@@ -165,7 +165,7 @@ export async function mwRequest(
   for (let attempt = 0; attempt < 4; attempt++) {
     if (signal?.aborted) throw new DOMException('Операция отменена', 'AbortError')
     try {
-      const res = await fetch(url, { method: 'GET', mode: 'cors', signal })
+      const res = await fetch(url, { method: 'GET', mode: 'cors', credentials: 'omit', referrerPolicy: 'no-referrer', signal })
       if (res.status === 429 || (res.status >= 500 && res.status < 600)) {
         lastErr = new Error(`HTTP ${res.status}`)
         await sleep(700 * 2 ** attempt, signal)
@@ -640,17 +640,36 @@ export async function fetchParsedPages(
   return { pages, errors }
 }
 
-/** Downloads an image from Fandom CDN (CORS enabled), falling back to the unmodified revision URL on error. */
+/**
+ * Downloads an image from Fandom CDN (CORS enabled), omitting Referer (Fandom Vignette returns HTTP 404
+ * on third-party Referer headers) and falling back to the unmodified revision URL on error.
+ */
 export async function downloadFandomImageBlob(url: string, fallbackUrl: string, signal?: AbortSignal): Promise<Blob> {
   const tryFetch = async (target: string): Promise<Blob> => {
-    const res = await fetch(target, { method: 'GET', mode: 'cors', signal })
-    if (!res.ok) throw new Error(`HTTP ${res.status}`)
-    const blob = await res.blob()
-    if (!blob.size) throw new Error('пустой файл')
-    if (blob.type && !blob.type.startsWith('image/') && blob.type !== 'application/octet-stream') {
-      throw new Error(`не изображение (${blob.type})`)
+    let lastErr: unknown = null
+    for (let attempt = 0; attempt < 2; attempt++) {
+      if (signal?.aborted) throw new DOMException('Операция отменена', 'AbortError')
+      const res = await fetch(target, {
+        method: 'GET',
+        mode: 'cors',
+        credentials: 'omit',
+        referrerPolicy: 'no-referrer',
+        signal,
+      })
+      if ((res.status === 429 || (res.status >= 500 && res.status < 600)) && attempt === 0) {
+        lastErr = new Error(`HTTP ${res.status}`)
+        await sleep(600, signal)
+        continue
+      }
+      if (!res.ok) throw new Error(`HTTP ${res.status}`)
+      const blob = await res.blob()
+      if (!blob.size) throw new Error('пустой файл')
+      if (blob.type && !blob.type.startsWith('image/') && blob.type !== 'application/octet-stream') {
+        throw new Error(`не изображение (${blob.type})`)
+      }
+      return blob
     }
-    return blob
+    throw lastErr instanceof Error ? lastErr : new Error(String(lastErr))
   }
 
   try {

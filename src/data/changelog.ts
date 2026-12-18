@@ -17,6 +17,20 @@ export interface ReleaseNote {
 
 export const RELEASES: readonly ReleaseNote[] = [
   {
+    version: '1.7.1',
+    date: '2026-12-19',
+    kind: 'patch',
+    title: 'Исправлена ошибка 404 при импорте изображений с Fandom Wiki',
+    short: [
+      'Исправлена ошибка 404 при загрузке картинок с Fandom Wiki',
+      'Исправлены изображения с языковых разделов Fandom',
+    ],
+    long: [
+      'В импортере Fandom Wiki запросы к CDN изображений (static.wikia.nocookie.net) переведены в режим referrerPolicy: "no-referrer" и credentials: "omit" — Fandom отклоняет запросы со сторонним заголовком Referer с ошибкой HTTP 404.',
+      'При нормализации URL изображений теперь сохраняются все query-параметры оригинала, включая path-prefix=ru (и другие языковые префиксы), без которых картинки с языковых разделов Fandom также возвращали 404.',
+    ],
+  },
+  {
     version: '1.7.0',
     date: '2026-12-19',
     kind: 'minor',

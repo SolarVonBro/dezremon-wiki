@@ -70,7 +70,7 @@ const {
   buildCanonicalPageUrl, buildMappingOverview, extractInfoboxes, isInfoboxTemplate, isNoiseCategory,
   isSkipCategory, normalizeFandomImageUrl, planFandomImport, resolvePageType,
 } = await import('../src/data/fandom/convert.ts')
-const { parseFandomUrl, parsePageListInput } = await import('../src/data/fandom/api.ts')
+const { downloadFandomImageBlob, parseFandomUrl, parsePageListInput } = await import('../src/data/fandom/api.ts')
 const { parseHtmlFragment } = await import('../src/data/fandom/htmlTree.ts')
 
 let passed = 0
@@ -1771,6 +1771,34 @@ test('normalizeFandomImageUrl strips Vignette thumbs, skips lazy placeholders, p
 
   const svg = normalizeFandomImageUrl('https://static.wikia.nocookie.net/wiki/images/a/ab/Crest.svg/revision/latest?cb=1')
   assert.equal(svg.url, svg.fallbackUrl, 'SVG should not append scale-to-width-down')
+
+  // Language-subpath wikis require path-prefix=ru query param (dropping it returns 404 on Vignette CDN)
+  const ruSub = normalizeFandomImageUrl('https://static.wikia.nocookie.net/warhammer40k/images/0/03/Emperor.jpg/revision/latest/scale-to-width-down/268?cb=2026&path-prefix=ru')
+  assert.ok(ruSub)
+  assert.equal(ruSub.url, 'https://static.wikia.nocookie.net/warhammer40k/images/0/03/Emperor.jpg/revision/latest/scale-to-width-down/1400?cb=2026&path-prefix=ru')
+  assert.equal(ruSub.fallbackUrl, 'https://static.wikia.nocookie.net/warhammer40k/images/0/03/Emperor.jpg/revision/latest?cb=2026&path-prefix=ru')
+  const enSub = normalizeFandomImageUrl('https://static.wikia.nocookie.net/warhammer40k/images/0/03/Emperor.jpg/revision/latest?cb=2026')
+  assert.notEqual(ruSub.key, enSub.key, 'path-prefix must separate dedupe keys across wiki languages')
+})
+
+await testAsync('downloadFandomImageBlob omits Referer to prevent Fandom CDN 404 hotlink blocks and retries fallbackUrl', async () => {
+  const origFetch = globalThis.fetch
+  const calls = []
+  globalThis.fetch = async (url, init) => {
+    calls.push({ url, init })
+    if (calls.length === 1) return { ok: false, status: 404 }
+    return { ok: true, status: 200, blob: async () => new Blob([new Uint8Array([1, 2, 3])], { type: 'image/webp' }) }
+  }
+  try {
+    const blob = await downloadFandomImageBlob('https://static.wikia.nocookie.net/a/revision/latest/scale-to-width-down/1400?cb=1', 'https://static.wikia.nocookie.net/a/revision/latest?cb=1')
+    assert.equal(blob.size, 3)
+    assert.equal(calls.length, 2)
+    assert.equal(calls[0].init.referrerPolicy, 'no-referrer')
+    assert.equal(calls[0].init.credentials, 'omit')
+    assert.equal(calls[1].init.referrerPolicy, 'no-referrer')
+  } finally {
+    globalThis.fetch = origFetch
+  }
 })
 
 test('Type auto-detection, noise/skip categories, and mapping rule priority', () => {
