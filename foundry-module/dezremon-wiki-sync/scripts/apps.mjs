@@ -336,6 +336,8 @@ export class DezremonWikiBrowser extends Application {
     this.query = ''
     this.activeType = 'all'
     this.selectedTags = new Set()
+    this.tagsExpanded = false
+    this.tagQuery = ''
     this.visibilityFilter = 'all' // 'all' | 'players' | 'master'
     this.viewMode = 'tree' // 'tree' | 'flat'
     this.playerPreview = false
@@ -436,7 +438,17 @@ export class DezremonWikiBrowser extends Application {
           ` : ''}
         </div>
 
-        <div class="dw-tags-bar" data-slot="tags"></div>
+        <div class="dw-tags-section" data-slot="tags-section">
+          <div class="dw-tags-head">
+            <span class="dw-tags-title"><i class="fas fa-tags"></i> Теги <span class="dw-tags-summary" data-slot="tags-summary"></span></span>
+            <input type="search" class="dw-tag-search" value="${escapeHtml(this.tagQuery)}" placeholder="Фильтр тегов…" autocomplete="off" />
+            <button type="button" class="dw-mini-pill dw-tag-reset-btn" data-act="reset-tags" style="display:none"><i class="fas fa-times"></i> Сбросить</button>
+            <button type="button" class="dw-mini-pill" data-act="toggle-tags">
+              <i class="fas fa-chevron-${this.tagsExpanded ? 'up' : 'down'}"></i> ${this.tagsExpanded ? 'Свернуть' : 'Развернуть'}
+            </button>
+          </div>
+          <div class="dw-tags-bar ${this.tagsExpanded ? 'expanded' : ''}" data-slot="tags"></div>
+        </div>
 
         <div class="dw-main-split">
           <aside class="dw-sidebar">
@@ -515,6 +527,26 @@ export class DezremonWikiBrowser extends Application {
       })
     })
 
+    // Tag section controls (expand/collapse, inline tag search, reset)
+    const tagSearchInput = root.querySelector('.dw-tag-search')
+    tagSearchInput?.addEventListener('input', () => {
+      this.tagQuery = tagSearchInput.value
+      if (this.tagQuery.trim() && !this.tagsExpanded) {
+        this.tagsExpanded = true
+        this._syncTagsExpandUi()
+      }
+      this._refreshTagsOnly()
+    })
+    root.querySelector('[data-act="toggle-tags"]')?.addEventListener('click', () => {
+      this.tagsExpanded = !this.tagsExpanded
+      this._syncTagsExpandUi()
+      this._refreshTagsOnly()
+    })
+    root.querySelector('[data-act="reset-tags"]')?.addEventListener('click', () => {
+      this.selectedTags.clear()
+      this._refreshListAndTags()
+    })
+
     // Tree / Flat toggle
     root.querySelectorAll('[data-mode]').forEach((btn) => {
       btn.addEventListener('click', () => {
@@ -583,54 +615,102 @@ export class DezremonWikiBrowser extends Application {
     })
   }
 
+  _syncTagsExpandUi() {
+    const bar = this._root?.querySelector('[data-slot="tags"]')
+    const btn = this._root?.querySelector('[data-act="toggle-tags"]')
+    if (bar) bar.classList.toggle('expanded', this.tagsExpanded)
+    if (btn) {
+      btn.innerHTML = `<i class="fas fa-chevron-${this.tagsExpanded ? 'up' : 'down'}"></i> ${this.tagsExpanded ? 'Свернуть' : 'Развернуть'}`
+    }
+  }
+
+  _refreshTagsOnly() {
+    const ds = getActiveDataset()
+    const tagSec = this._root?.querySelector('[data-slot="tags-section"]')
+    const tagSlot = this._root?.querySelector('[data-slot="tags"]')
+    const sumSlot = this._root?.querySelector('[data-slot="tags-summary"]')
+    const resetBtn = this._root?.querySelector('[data-act="reset-tags"]')
+    if (!ds || !tagSec || !tagSlot) return
+
+    const baseForTags = filterEntities(ds, {
+      query: this.query,
+      type: this.activeType,
+      tagIds: [],
+      visibilityFilter: this._isGmView() ? this.visibilityFilter : 'players',
+      revealedIds: getRevealedIds(),
+    })
+    const activeTags = getActiveTags(ds, baseForTags)
+    const activeMap = new Map(activeTags.map((t) => [t.id, t]))
+
+    // Always keep selected tags visible even if current filter count is 0
+    const allTags = [...activeTags]
+    for (const selId of this.selectedTags) {
+      if (!activeMap.has(selId) && ds.tagsById?.[selId]) {
+        allTags.push({
+          id: selId,
+          name: ds.tagsById[selId].name,
+          colour: ds.tagsById[selId].colour || '',
+          count: 0,
+        })
+      }
+    }
+
+    if (!allTags.length) {
+      tagSec.style.display = 'none'
+      return
+    }
+    tagSec.style.display = ''
+
+    const tq = String(this.tagQuery || '').trim().toLowerCase().replace(/ё/g, 'е')
+    const filtered = allTags
+      .filter((t) => this.selectedTags.has(t.id) || !tq || t.name.toLowerCase().replace(/ё/g, 'е').includes(tq))
+      .sort((a, b) => Number(this.selectedTags.has(b.id)) - Number(this.selectedTags.has(a.id)) || b.count - a.count || a.name.localeCompare(b.name, 'ru'))
+
+    if (sumSlot) {
+      sumSlot.textContent = this.selectedTags.size
+        ? `(${allTags.length} · выбрано ${this.selectedTags.size})`
+        : `(${allTags.length})`
+    }
+    if (resetBtn) {
+      resetBtn.style.display = this.selectedTags.size ? '' : 'none'
+      resetBtn.innerHTML = `<i class="fas fa-times"></i> Сбросить (${this.selectedTags.size})`
+    }
+
+    if (!filtered.length) {
+      tagSlot.innerHTML = '<span class="dw-tags-empty">Теги по запросу не найдены</span>'
+      return
+    }
+
+    tagSlot.innerHTML = filtered.map((t) => {
+      const isOn = this.selectedTags.has(t.id)
+      const dot = t.colour ? `<span class="dw-tag-dot" style="background:${escapeHtml(t.colour)}"></span>` : ''
+      return `<button type="button" class="dw-tag-chip ${isOn ? 'on' : ''}" data-filter-tag="${escapeHtml(t.id)}" aria-pressed="${isOn ? 'true' : 'false'}">
+        ${isOn ? '<i class="fas fa-check dw-tag-chk"></i>' : dot}
+        <span>#${escapeHtml(t.name)}</span>
+        <span class="dw-cnt">${t.count}</span>
+      </button>`
+    }).join('')
+
+    tagSlot.querySelectorAll('[data-filter-tag]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const tid = btn.getAttribute('data-filter-tag')
+        if (!tid) return
+        if (this.selectedTags.has(tid)) this.selectedTags.delete(tid)
+        else this.selectedTags.add(tid)
+        this._refreshListAndTags()
+      })
+    })
+  }
+
   _refreshListAndTags() {
     const ds = getActiveDataset()
     if (!ds || !this._root) return
     this._refreshTypes()
+    this._refreshTagsOnly()
 
     const list = this._filteredEntities(false)
     const countSlot = this._root.querySelector('[data-slot="count"]')
     if (countSlot) countSlot.textContent = `Найдено: ${list.length}`
-
-    // Tags bar (computed over type-filtered entities without tag filter so user can combine tags!)
-    const tagSlot = this._root.querySelector('[data-slot="tags"]')
-    if (tagSlot) {
-      const baseForTags = filterEntities(ds, {
-        query: this.query,
-        type: this.activeType,
-        tagIds: [],
-        visibilityFilter: this._isGmView() ? this.visibilityFilter : 'players',
-        revealedIds: getRevealedIds(),
-      })
-      const activeTags = getActiveTags(ds, baseForTags)
-      if (!activeTags.length && !this.selectedTags.size) {
-        tagSlot.style.display = 'none'
-      } else {
-        tagSlot.style.display = ''
-        const pills = activeTags.slice(0, 40).map((t) => `
-          <button type="button" class="dw-tag-chip ${this.selectedTags.has(t.id) ? 'on' : ''}" data-filter-tag="${escapeHtml(t.id)}"${t.colour ? ` style="--dw-tag-color:${escapeHtml(t.colour)}"` : ''}>
-            #${escapeHtml(t.name)} <span class="dw-cnt">${t.count}</span>
-          </button>
-        `)
-        if (this.selectedTags.size) {
-          pills.unshift('<button type="button" class="dw-tag-chip dw-tag-reset" data-reset-tags="1"><i class="fas fa-times"></i> Сбросить теги</button>')
-        }
-        tagSlot.innerHTML = pills.join('')
-        tagSlot.querySelector('[data-reset-tags]')?.addEventListener('click', () => {
-          this.selectedTags.clear()
-          this._refreshListAndTags()
-        })
-        tagSlot.querySelectorAll('[data-filter-tag]').forEach((btn) => {
-          btn.addEventListener('click', () => {
-            const tid = btn.getAttribute('data-filter-tag')
-            if (!tid) return
-            if (this.selectedTags.has(tid)) this.selectedTags.delete(tid)
-            else this.selectedTags.add(tid)
-            this._refreshListAndTags()
-          })
-        })
-      }
-    }
 
     // Sidebar list / tree
     const listSlot = this._root.querySelector('[data-slot="list"]')

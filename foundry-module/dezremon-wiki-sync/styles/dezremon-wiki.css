@@ -15,14 +15,16 @@
 
 /* ---------- Module application windows ---------- */
 .dw-app {
-  --dw-accent: #b8862b;
-  --dw-accent-soft: rgba(184, 134, 43, 0.16);
+  --dw-accent: #c9922a;
+  --dw-accent-bright: #e5b34b;
+  --dw-accent-fg: #14110c;
+  --dw-accent-soft: rgba(201, 146, 42, 0.22);
   --dw-border: rgba(128, 128, 128, 0.28);
-  --dw-border-strong: rgba(128, 128, 128, 0.48);
+  --dw-border-strong: rgba(128, 128, 128, 0.5);
   --dw-surface: rgba(128, 128, 128, 0.08);
-  --dw-surface-2: rgba(128, 128, 128, 0.14);
+  --dw-surface-2: rgba(128, 128, 128, 0.16);
   --dw-secret: #9b6bff;
-  --dw-secret-bg: rgba(155, 107, 255, 0.1);
+  --dw-secret-bg: rgba(155, 107, 255, 0.16);
   --dw-danger: #d9534f;
   --dw-ok: #3ea86b;
 }
@@ -39,17 +41,18 @@
   padding: 12px 14px !important;
 }
 
-/* ---------- Common controls ---------- */
-.dw-btn {
+/* ---------- Common controls (high specificity to resist Dorako UI global button overrides) ---------- */
+.dw-app button.dw-btn,
+.dw-app a.dw-btn {
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  height: 28px;
-  padding: 0 9px;
-  border-radius: 5px;
-  border: 1px solid var(--dw-border-strong);
-  background: var(--dw-surface);
-  color: inherit;
+  height: 29px;
+  padding: 0 10px;
+  border-radius: 6px;
+  border: 1px solid var(--dw-border-strong) !important;
+  background: var(--dw-surface) !important;
+  color: inherit !important;
   font-size: 12.5px;
   line-height: 1;
   font-weight: 500;
@@ -58,55 +61,65 @@
   text-decoration: none;
   width: auto;
   flex: none;
-  transition: background 0.12s, border-color 0.12s;
+  margin: 0;
+  box-shadow: none !important;
+  transition: background 0.12s, border-color 0.12s, color 0.12s;
 }
-.dw-btn:hover:not(:disabled) {
-  background: var(--dw-surface-2);
-  border-color: var(--dw-accent);
-  box-shadow: none;
+.dw-app button.dw-btn:hover:not(:disabled),
+.dw-app a.dw-btn:hover {
+  background: var(--dw-surface-2) !important;
+  border-color: var(--dw-accent-bright) !important;
+  box-shadow: none !important;
 }
-.dw-btn:disabled { opacity: 0.45; cursor: not-allowed; }
-.dw-btn-primary {
-  background: var(--dw-accent);
-  border-color: var(--dw-accent);
+.dw-app button.dw-btn:disabled { opacity: 0.42; cursor: not-allowed; }
+.dw-app button.dw-btn.dw-btn-primary {
+  background: var(--dw-accent) !important;
+  border-color: var(--dw-accent-bright) !important;
+  color: var(--dw-accent-fg) !important;
+  font-weight: 700;
+}
+.dw-app button.dw-btn.dw-btn-primary:hover:not(:disabled) {
+  background: var(--dw-accent-bright) !important;
+  color: var(--dw-accent-fg) !important;
+}
+.dw-app button.dw-btn.dw-btn-accent {
+  background: var(--dw-secret) !important;
+  border-color: #c1a3ff !important;
   color: #fff !important;
+  font-weight: 700;
 }
-.dw-btn-primary:hover:not(:disabled) {
-  filter: brightness(1.08);
-  background: var(--dw-accent);
+.dw-app button.dw-btn.dw-btn-danger {
+  border-color: rgba(217, 83, 79, 0.65) !important;
+  color: var(--dw-danger) !important;
 }
-.dw-btn-accent {
-  background: var(--dw-secret-bg);
-  border-color: var(--dw-secret);
-  color: var(--dw-secret);
-}
-.dw-btn-danger {
-  border-color: rgba(217, 83, 79, 0.6);
-  color: var(--dw-danger);
-}
-.dw-btn-lg { height: 36px; padding: 0 16px; font-size: 14px; }
+.dw-app button.dw-btn.dw-btn-lg { height: 36px; padding: 0 16px; font-size: 14px; }
 
-.dw-mini-btn {
+.dw-app button.dw-mini-btn {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 26px;
-  height: 26px;
+  width: 27px;
+  height: 27px;
   padding: 0;
-  border: 1px solid var(--dw-border);
+  margin: 0;
+  border: 1px solid var(--dw-border) !important;
   border-radius: 5px;
-  background: transparent;
-  color: inherit;
+  background: transparent !important;
+  color: inherit !important;
   cursor: pointer;
   flex: none;
+  box-shadow: none !important;
 }
-.dw-mini-btn:hover:not(:disabled),
-.dw-mini-btn.on {
-  background: var(--dw-accent-soft);
-  border-color: var(--dw-accent);
-  box-shadow: none;
+.dw-app button.dw-mini-btn:hover:not(:disabled) {
+  background: var(--dw-surface-2) !important;
+  border-color: var(--dw-accent-bright) !important;
 }
-.dw-mini-btn:disabled { opacity: 0.35; cursor: not-allowed; }
+.dw-app button.dw-mini-btn.on {
+  background: var(--dw-accent) !important;
+  border-color: var(--dw-accent-bright) !important;
+  color: var(--dw-accent-fg) !important;
+}
+.dw-app button.dw-mini-btn:disabled { opacity: 0.35; cursor: not-allowed; }
 
 /* ---------- Browser Layout ---------- */
 .dw-browser-root {
@@ -234,110 +247,219 @@
 /* Type tabs & visibility segmented control */
 .dw-filters-bar {
   display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 6px 12px;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 7px 12px;
   border-bottom: 1px solid var(--dw-border);
-  background: rgba(128, 128, 128, 0.03);
+  background: rgba(128, 128, 128, 0.04);
   flex: none;
 }
 .dw-type-tabs {
   display: flex;
   align-items: center;
-  gap: 4px;
+  flex-wrap: wrap;
+  gap: 5px;
   flex: 1;
-  overflow-x: auto;
-  scrollbar-width: thin;
-  padding-bottom: 2px;
 }
-.dw-type-tab {
+.dw-app button.dw-type-tab {
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  height: 26px;
-  padding: 0 8px;
-  border-radius: 5px;
-  border: 1px solid transparent;
-  background: transparent;
-  color: inherit;
+  height: 27px;
+  padding: 0 9px;
+  margin: 0;
+  border-radius: 6px;
+  border: 1px solid var(--dw-border) !important;
+  background: var(--dw-surface) !important;
+  color: inherit !important;
   font-size: 12px;
   font-weight: 500;
   cursor: pointer;
   white-space: nowrap;
   flex: none;
   width: auto;
+  box-shadow: none !important;
+  transition: background 0.12s, border-color 0.12s, color 0.12s;
 }
-.dw-type-tab > i { color: var(--dw-type-color, var(--dw-accent)); font-size: 11.5px; }
-.dw-type-tab:hover { background: var(--dw-surface); box-shadow: none; }
-.dw-type-tab.on {
-  background: var(--dw-accent-soft);
-  border-color: var(--dw-accent);
-  font-weight: 600;
+.dw-app button.dw-type-tab > i { color: var(--dw-type-color, var(--dw-accent-bright)); font-size: 11.5px; }
+.dw-app button.dw-type-tab:hover {
+  background: var(--dw-surface-2) !important;
+  border-color: var(--dw-accent-bright) !important;
 }
-.dw-cnt { opacity: 0.65; font-size: 11px; }
+.dw-app button.dw-type-tab.on {
+  background: var(--dw-accent) !important;
+  border-color: var(--dw-accent-bright) !important;
+  color: var(--dw-accent-fg) !important;
+  font-weight: 700 !important;
+  box-shadow: 0 0 0 1px rgba(229, 179, 75, 0.45) !important;
+}
+.dw-app button.dw-type-tab.on > i,
+.dw-app button.dw-type-tab.on .dw-cnt {
+  color: var(--dw-accent-fg) !important;
+  opacity: 0.9;
+}
+.dw-cnt { opacity: 0.7; font-size: 11px; }
 
 .dw-vis-seg {
   display: inline-flex;
   border: 1px solid var(--dw-border-strong);
-  border-radius: 5px;
+  border-radius: 6px;
   overflow: hidden;
   flex: none;
+  background: var(--dw-surface);
 }
-.dw-vis-seg > button {
-  height: 24px;
-  padding: 0 8px;
-  border: 0;
-  border-radius: 0;
-  background: transparent;
-  color: inherit;
-  font-size: 11.5px;
+.dw-app .dw-vis-seg > button {
+  height: 27px;
+  padding: 0 10px;
+  margin: 0;
+  border: 0 !important;
+  border-right: 1px solid var(--dw-border) !important;
+  border-radius: 0 !important;
+  background: transparent !important;
+  color: inherit !important;
+  font-size: 12px;
+  font-weight: 500;
   cursor: pointer;
   width: auto;
+  box-shadow: none !important;
 }
-.dw-vis-seg > button.on {
-  background: var(--dw-accent);
-  color: #fff;
-  font-weight: 600;
+.dw-app .dw-vis-seg > button:last-child { border-right: 0 !important; }
+.dw-app .dw-vis-seg > button:hover:not(.on) { background: var(--dw-surface-2) !important; }
+.dw-app .dw-vis-seg > button.on {
+  background: var(--dw-accent) !important;
+  color: var(--dw-accent-fg) !important;
+  font-weight: 700 !important;
 }
-.dw-vis-seg > button:hover:not(.on) { background: var(--dw-surface-2); box-shadow: none; }
 
-/* Tag filter chips */
-.dw-tags-bar {
+/* Expandable & resizable Tag filter section */
+.dw-tags-section {
   display: flex;
-  flex-wrap: wrap;
-  gap: 4px;
-  padding: 5px 12px;
+  flex-direction: column;
   border-bottom: 1px solid var(--dw-border);
-  max-height: 66px;
-  overflow-y: auto;
+  background: rgba(128, 128, 128, 0.03);
   flex: none;
 }
-.dw-tag-chip {
+.dw-tags-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 12px 4px;
+  flex-wrap: wrap;
+}
+.dw-tags-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12px;
+  font-weight: 600;
+  opacity: 0.85;
+}
+.dw-tags-title > i { color: var(--dw-accent-bright); font-size: 11px; }
+.dw-tags-summary { font-weight: 500; opacity: 0.78; }
+.dw-app input.dw-tag-search {
+  height: 23px !important;
+  width: 155px;
+  padding: 0 8px !important;
+  margin: 0 !important;
+  border-radius: 5px;
+  border: 1px solid var(--dw-border-strong) !important;
+  background: rgba(128, 128, 128, 0.08) !important;
+  color: inherit !important;
+  font-size: 11.5px;
+}
+.dw-app input.dw-tag-search:focus {
+  border-color: var(--dw-accent-bright) !important;
+  outline: none;
+  box-shadow: 0 0 0 2px var(--dw-accent-soft) !important;
+}
+.dw-app button.dw-mini-pill {
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  height: 22px;
-  padding: 0 7px;
-  border-radius: 999px;
-  border: 1px solid var(--dw-border);
-  background: var(--dw-surface);
-  color: inherit;
+  height: 23px;
+  padding: 0 8px;
+  margin: 0;
+  border-radius: 5px;
+  border: 1px solid var(--dw-border-strong) !important;
+  background: var(--dw-surface) !important;
+  color: inherit !important;
   font-size: 11.5px;
+  font-weight: 600;
   cursor: pointer;
   width: auto;
   flex: none;
+  box-shadow: none !important;
 }
-.dw-tag-chip:hover { border-color: var(--dw-tag-color, var(--dw-accent)); box-shadow: none; }
-.dw-tag-chip.on {
-  background: var(--dw-tag-color, var(--dw-accent));
-  border-color: var(--dw-tag-color, var(--dw-accent));
-  color: #fff;
-  font-weight: 600;
+.dw-app button.dw-mini-pill:hover {
+  background: var(--dw-surface-2) !important;
+  border-color: var(--dw-accent-bright) !important;
 }
-.dw-tag-reset {
-  border-style: dashed;
-  color: var(--dw-danger);
-  border-color: rgba(217, 83, 79, 0.5);
+.dw-app button.dw-mini-pill.dw-tag-reset-btn {
+  border-color: rgba(217, 83, 79, 0.7) !important;
+  background: rgba(217, 83, 79, 0.16) !important;
+  color: #ff8a86 !important;
+}
+.dw-tags-head > [data-act="toggle-tags"] { margin-left: auto; }
+
+.dw-tags-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-content: flex-start;
+  gap: 5px;
+  padding: 4px 12px 8px;
+  max-height: 76px;
+  min-height: 36px;
+  overflow-y: auto;
+  resize: vertical;
+  scrollbar-width: thin;
+}
+.dw-tags-bar.expanded {
+  max-height: 260px;
+  min-height: 110px;
+}
+.dw-tags-empty { font-size: 12px; opacity: 0.65; padding: 2px 4px; }
+
+.dw-app button.dw-tag-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 25px;
+  padding: 0 9px;
+  margin: 0;
+  border-radius: 999px;
+  border: 1px solid var(--dw-border-strong) !important;
+  background: var(--dw-surface) !important;
+  color: inherit !important;
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  width: auto;
+  flex: none;
+  box-shadow: none !important;
+  transition: background 0.12s, border-color 0.12s, color 0.12s, transform 0.08s;
+}
+.dw-tag-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  flex: none;
+  border: 1px solid rgba(255, 255, 255, 0.35);
+}
+.dw-tag-chk { font-size: 10.5px; }
+.dw-app button.dw-tag-chip:hover {
+  background: var(--dw-surface-2) !important;
+  border-color: var(--dw-accent-bright) !important;
+}
+.dw-app button.dw-tag-chip.on {
+  background: var(--dw-accent) !important;
+  border-color: var(--dw-accent-bright) !important;
+  color: var(--dw-accent-fg) !important;
+  font-weight: 700 !important;
+  box-shadow: 0 0 0 1px rgba(229, 179, 75, 0.55) !important;
+}
+.dw-app button.dw-tag-chip.on .dw-cnt {
+  color: var(--dw-accent-fg) !important;
+  opacity: 0.88;
 }
 
 /* Split main area */
@@ -388,7 +510,8 @@
 .dw-row:hover { background: var(--dw-surface); }
 .dw-row.on {
   background: var(--dw-accent-soft);
-  border-color: rgba(184, 134, 43, 0.5);
+  border-color: rgba(229, 179, 75, 0.65);
+  border-left: 3px solid var(--dw-accent-bright);
 }
 .dw-chev {
   width: 16px;
@@ -588,24 +711,28 @@
 .dw-badge-danger { background: rgba(217, 83, 79, 0.18); color: #d9534f; }
 .dw-badge-ok { background: rgba(62, 168, 107, 0.18); color: #3ea86b; }
 
-.dw-tag-pill {
+.dw-entry button.dw-tag-pill {
   display: inline-flex;
   align-items: center;
-  height: 21px;
-  padding: 0 7px;
+  height: 23px;
+  padding: 0 8px;
+  margin: 0;
   border-radius: 999px;
-  border: 1px solid var(--dw-tag-color, rgba(128, 128, 128, 0.4));
-  background: rgba(128, 128, 128, 0.1);
-  color: inherit;
+  border: 1px solid var(--dw-tag-color, rgba(128, 128, 128, 0.45)) !important;
+  background: rgba(128, 128, 128, 0.12) !important;
+  color: inherit !important;
   font-size: 11.5px;
+  font-weight: 500;
   cursor: pointer;
   width: auto;
   flex: none;
+  box-shadow: none !important;
 }
-.dw-tag-pill:hover {
-  background: var(--dw-tag-color, #b8862b);
-  color: #fff;
-  box-shadow: none;
+.dw-entry button.dw-tag-pill:hover {
+  background: #c9922a !important;
+  border-color: #e5b34b !important;
+  color: #14110c !important;
+  font-weight: 700;
 }
 
 /* Tables & facts */
