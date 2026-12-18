@@ -56,22 +56,20 @@ export interface AgentRunResult extends AgentReconcileResult {
 
 export const PROVIDER_MODEL_PRESETS: Record<AgentProvider, Array<{ id: string; label: string }>> = {
   gemini: [
-    { id: 'gemini-4-neon', label: 'Gemini 4 Neon (рекомендуется)' },
-    { id: 'gemini-4-hydrogen', label: 'Gemini 4 Hydrogen (быстрый / дешёвый)' },
-    { id: 'gemini-4-carbon', label: 'Gemini 4 Carbon (макс. глубина)' },
-    { id: 'gemini-2.5-pro', label: 'Gemini 2.5 Pro' },
-    { id: 'gemini-2.5-flash', label: 'Gemini 2.5 Flash' },
+    { id: 'gemini-4-hydrogen', label: 'Gemini 4 Hydrogen (есть Free Tier)' },
+    { id: 'gemini-4-neon', label: 'Gemini 4 Neon (нужен Billing)' },
+    { id: 'gemini-4-carbon', label: 'Gemini 4 Carbon (нужен Billing)' },
+    { id: 'gemini-3.5-flash-lite', label: 'Gemini 3.5 Flash Lite' },
   ],
   openrouter: [
     { id: 'google/gemini-4-neon', label: 'google/gemini-4-neon' },
-    { id: 'google/gemini-2.5-pro', label: 'google/gemini-2.5-pro' },
-    { id: 'google/gemini-2.5-flash', label: 'google/gemini-2.5-flash' },
+    { id: 'google/gemini-4-hydrogen', label: 'google/gemini-4-hydrogen' },
     { id: 'anthropic/claude-sonnet-4.6', label: 'anthropic/claude-sonnet-4.6' },
     { id: 'openai/gpt-5-mini', label: 'openai/gpt-5-mini' },
   ],
   custom: [
     { id: 'gemini-4-neon', label: 'gemini-4-neon' },
-    { id: 'google/gemini-4-neon', label: 'google/gemini-4-neon' },
+    { id: 'gemini-4-hydrogen', label: 'gemini-4-hydrogen' },
   ],
 }
 
@@ -167,9 +165,64 @@ export function formatAgentApiError(status: number, rawBody: string, provider: A
     return `Модель не найдена (${status}): ${msg}. Проверьте ID модели (для Gemini API: gemini-4-neon; для OpenRouter: google/gemini-4-neon).`
   }
   if (status === 429 || low.includes('quota') || low.includes('rate limit') || low.includes('credit')) {
-    return `Превышен лимит или нет средств на балансе (${status}): ${msg}`
+    if (low.includes('limit: 0') && low.includes('free')) {
+      return `У этой модели нет бесплатного тарифа Free Tier (limit: 0). Переключитесь на gemini-4-hydrogen (бесплатно), привяжите Billing в Google AI Studio или используйте OpenRouter.`
+    }
+    return `Превышен лимит или нет средств на балансе (${status}): ${String(msg).slice(0, 320)}`
   }
   return `Ошибка API (${status}): ${String(msg).slice(0, 320)}`
+}
+
+async function fetchWithTimeout(url: string, init: RequestInit, timeoutMs: number, externalSignal?: AbortSignal): Promise<Response> {
+  const ctrl = new AbortController()
+  const onExternalAbort = () => ctrl.abort()
+  externalSignal?.addEventListener('abort', onExternalAbort, { once: true })
+  const timer = setTimeout(() => ctrl.abort(new Error(`Таймаут ожидания ответа (${Math.round(timeoutMs / 1000)} с). Проверьте VPN/прокси или попробуйте снова.`)), timeoutMs)
+  try {
+    return await fetch(url, { ...init, signal: ctrl.signal })
+  } catch (e: any) {
+    if (externalSignal?.aborted) throw e
+    if (ctrl.signal.aborted) {
+      const reason = ctrl.signal.reason
+      throw reason instanceof Error ? reason : new Error(`Превышено время ожидания ответа (${Math.round(timeoutMs / 1000)} с)`)
+    }
+    throw new Error(`Сетевая ошибка при обращении к API: ${e?.message ?? e}. Проверьте интернет, VPN или URL прокси.`)
+  } finally {
+    clearTimeout(timer)
+    externalSignal?.removeEventListener('abort', onExternalAbort)
+  }
+}
+
+/** Lists available model IDs from Gemini API (quick diagnostic, ~200ms). */
+export async function listProviderModels(cfg: AgentConfig, signal?: AbortSignal): Promise<string[]> {
+  const key = cfg.apiKey.trim()
+  if (!key) throw new Error('Введите API-ключ')
+  if (cfg.provider === 'gemini') {
+    const base = (cfg.customBaseUrl || '').trim().replace(/\/+$/, '') || 'https://generativelanguage.googleapis.com'
+    const res = await fetchWithTimeout(`${base}/v1beta/models?pageSize=100`, {
+      method: 'GET',
+      headers: { 'x-goog-api-key': key },
+    }, 15000, signal)
+    const text = await res.text()
+    if (!res.ok) throw new Error(formatAgentApiError(res.status, text, 'gemini'))
+    const j = JSON.parse(text)
+    const rows: any[] = Array.isArray(j?.models) ? j.models : []
+    return rows
+      .filter((m) => Array.isArray(m?.supportedGenerationMethods) && m.supportedGenerationMethods.includes('generateContent'))
+      .map((m) => String(m.name || '').replace(/^models\//, ''))
+      .filter(Boolean)
+  }
+  const url = cfg.provider === 'openrouter'
+    ? 'https://openrouter.ai/api/v1/models'
+    : `${(cfg.customBaseUrl || '').trim().replace(/\/+$/, '').replace(/\/chat\/completions$/i, '')}/models`
+  const res = await fetchWithTimeout(url, {
+    method: 'GET',
+    headers: { Authorization: `Bearer ${key}` },
+  }, 15000, signal)
+  const text = await res.text()
+  if (!res.ok) throw new Error(formatAgentApiError(res.status, text, cfg.provider))
+  const j = JSON.parse(text)
+  return (Array.isArray(j?.data) ? j.data : []).map((m: any) => String(m?.id || '')).filter(Boolean).slice(0, 80)
 }
 
 export function buildUserPromptMessage(opts: {
@@ -232,23 +285,36 @@ export async function loadAllAgentDatasets(): Promise<AgentDatasets> {
   return { meta, glossary, references, spells, items }
 }
 
-/** Quick connectivity check for the configured provider, API key, and model. */
-export async function testAgentConnection(cfg: AgentConfig): Promise<{ ok: boolean; reply: string; latencyMs: number }> {
+/** Quick connectivity check for the configured provider, API key, and model (with 25s timeout & cancel support). */
+export async function testAgentConnection(cfg: AgentConfig, signal?: AbortSignal): Promise<{ ok: boolean; reply: string; latencyMs: number }> {
   const key = cfg.apiKey.trim()
   if (!key) throw new Error('Введите API-ключ')
   const t0 = Date.now()
 
   if (cfg.provider === 'gemini') {
     const url = resolveGeminiEndpoint(cfg)
-    const res = await fetch(url, {
+    const makeBody = (withLowThinking: boolean) => JSON.stringify({
+      contents: [{ role: 'user', parts: [{ text: 'Ответь одним словом: OK' }] }],
+      generationConfig: {
+        maxOutputTokens: 256,
+        temperature: 0,
+        ...(withLowThinking ? { thinkingConfig: { thinkingLevel: 'LOW' } } : {}),
+      },
+    })
+    let res = await fetchWithTimeout(url, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'x-goog-api-key': key },
-      body: JSON.stringify({
-        contents: [{ role: 'user', parts: [{ text: 'Ответь одним словом: OK' }] }],
-        generationConfig: { maxOutputTokens: 32, temperature: 0 },
-      }),
-    })
-    const text = await res.text()
+      body: makeBody(true),
+    }, 25000, signal)
+    let text = await res.text()
+    if (!res.ok && res.status === 400 && /thinking/i.test(text)) {
+      res = await fetchWithTimeout(url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'x-goog-api-key': key },
+        body: makeBody(false),
+      }, 25000, signal)
+      text = await res.text()
+    }
     if (!res.ok) throw new Error(formatAgentApiError(res.status, text, 'gemini'))
     const j = JSON.parse(text)
     const out = (j?.candidates?.[0]?.content?.parts || [])
@@ -268,16 +334,16 @@ export async function testAgentConnection(cfg: AgentConfig): Promise<{ ok: boole
     headers['HTTP-Referer'] = typeof window !== 'undefined' ? window.location.origin : 'https://dezremon-wiki'
     headers['X-Title'] = 'Dezremon Wiki PF2e NPC Studio'
   }
-  const res = await fetch(url, {
+  const res = await fetchWithTimeout(url, {
     method: 'POST',
     headers,
     body: JSON.stringify({
       model: cfg.model.trim(),
       messages: [{ role: 'user', content: 'Ответь одним словом: OK' }],
-      max_tokens: 32,
+      max_tokens: 128,
       temperature: 0,
     }),
-  })
+  }, 25000, signal)
   const text = await res.text()
   if (!res.ok) throw new Error(formatAgentApiError(res.status, text, cfg.provider))
   const j = JSON.parse(text)
@@ -393,12 +459,11 @@ async function runGeminiLoop(ctx: {
     if (includeTools) {
       body.tools = [{ functionDeclarations: PF2E_AGENT_TOOL_DEFS }]
     }
-    const res = await fetch(url, {
+    const res = await fetchWithTimeout(url, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'x-goog-api-key': cfg.apiKey.trim() },
       body: JSON.stringify(body),
-      signal,
-    })
+    }, 120000, signal)
     const txt = await res.text()
     if (!res.ok) {
       if (res.status === 400 && allowThinkingConfig && /thinking/i.test(txt)) {
@@ -530,7 +595,7 @@ async function runOpenAiLoop(ctx: {
       body.reasoning = { effort: cfg.thinkingLevel }
     }
 
-    const res = await fetch(url, { method: 'POST', headers, body: JSON.stringify(body), signal })
+    const res = await fetchWithTimeout(url, { method: 'POST', headers, body: JSON.stringify(body) }, 120000, signal)
     const txt = await res.text()
     if (!res.ok) throw new Error(formatAgentApiError(res.status, txt, cfg.provider))
     const resp = JSON.parse(txt)

@@ -3,6 +3,7 @@ import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import type { Pf2eNpc } from '@/model/pf2eNpc'
 import {
   PROVIDER_MODEL_PRESETS,
+  listProviderModels,
   loadAgentConfig,
   loadDefaultSystemPrompt,
   runPf2eNpcAgent,
@@ -37,6 +38,9 @@ const config = ref<AgentConfig>(loadAgentConfig())
 const showKey = ref(false)
 const testing = ref(false)
 const testResult = ref<{ ok: boolean; text: string } | null>(null)
+const loadingModels = ref(false)
+const discoveredModels = ref<string[]>([])
+let testAbort: AbortController | null = null
 
 const defaultPrompt = ref(DEFAULT_PF2E_NPC_SYSTEM_PROMPT)
 const savingPrompt = ref(false)
@@ -85,6 +89,7 @@ watch(
 
 onBeforeUnmount(() => {
   abortCtrl?.abort()
+  testAbort?.abort()
 })
 
 function onChangeProvider(p: AgentProvider) {
@@ -104,15 +109,42 @@ function onConfigChange() {
 
 async function onTestConnection() {
   saveAgentConfig(config.value)
+  testAbort?.abort()
+  testAbort = new AbortController()
   testing.value = true
   testResult.value = null
   try {
-    const res = await testAgentConnection(config.value)
+    const res = await testAgentConnection(config.value, testAbort.signal)
     testResult.value = { ok: true, text: `Подключение успешно (${res.latencyMs} мс): «${res.reply}»` }
+  } catch (e: any) {
+    if (e?.name === 'AbortError') {
+      testResult.value = { ok: false, text: 'Проверка отменена.' }
+    } else {
+      testResult.value = { ok: false, text: e?.message ?? String(e) }
+    }
+  } finally {
+    testing.value = false
+    testAbort = null
+  }
+}
+
+function onCancelTest() {
+  testAbort?.abort()
+}
+
+async function onFetchModels() {
+  saveAgentConfig(config.value)
+  loadingModels.value = true
+  testResult.value = null
+  try {
+    const list = await listProviderModels(config.value)
+    discoveredModels.value = list
+    if (!list.length) testResult.value = { ok: false, text: 'Список моделей пуст.' }
+    else testResult.value = { ok: true, text: `Найдено доступных моделей: ${list.length}. Нажмите на любую ниже, чтобы выбрать.` }
   } catch (e: any) {
     testResult.value = { ok: false, text: e?.message ?? String(e) }
   } finally {
-    testing.value = false
+    loadingModels.value = false
   }
 }
 
@@ -478,9 +510,27 @@ const providerLabel = computed(() =>
           <div class="row gap-sm wrap">
             <button type="button" class="btn btn-primary" :disabled="testing || !config.apiKey.trim()" @click="onTestConnection">
               <Icon :name="testing ? 'refresh-cw' : 'wifi'" :size="14" :class="{ spin: testing }" />
-              {{ testing ? 'Проверка…' : 'Проверить подключение' }}
+              {{ testing ? 'Проверка (до 25 с)…' : 'Проверить подключение' }}
+            </button>
+            <button v-if="testing" type="button" class="btn btn-danger-soft" @click="onCancelTest">
+              <Icon name="x" :size="14" /> Отменить
+            </button>
+            <button type="button" class="btn" :disabled="loadingModels || !config.apiKey.trim()" @click="onFetchModels">
+              <Icon name="list" :size="14" /> {{ loadingModels ? 'Загрузка…' : 'Список моделей ключа' }}
             </button>
             <button type="button" class="btn" @click="tab = 'run'">Перейти к запросу</button>
+          </div>
+
+          <div v-if="discoveredModels.length" class="presets-row" style="max-height: 110px; overflow-y: auto; padding: 6px; border: 1px solid var(--border); border-radius: 8px">
+            <button
+              v-for="mid in discoveredModels"
+              :key="mid"
+              type="button"
+              class="ex-chip"
+              @click="config.model = mid; onConfigChange()"
+            >
+              {{ mid }}
+            </button>
           </div>
 
           <div v-if="testResult" class="test-box" :class="testResult.ok ? 'ok' : 'fail'">
