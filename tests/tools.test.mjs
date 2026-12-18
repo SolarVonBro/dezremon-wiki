@@ -970,6 +970,13 @@ test('Player-safe dataset, instant search with tags, hierarchy tree, chat card, 
   assert.equal(manifest.id, 'dezremon-wiki-sync')
   assert.equal(manifest.socket, true)
   assert.ok(fs.statSync(path.join(process.cwd(), 'public/foundry/dezremon-wiki-sync.zip')).size > 5000)
+
+  // Regression guard: FormApplication must bind this.form & never allow native submit navigation; button lives in .directory-footer
+  const appsSrc = fs.readFileSync(path.join(process.cwd(), 'foundry-module/dezremon-wiki-sync/scripts/apps.mjs'), 'utf8')
+  assert.ok(appsSrc.includes('this.form = $form[0]'))
+  assert.ok(!appsSrc.includes('type="submit"'))
+  const mainSrc = fs.readFileSync(path.join(process.cwd(), 'foundry-module/dezremon-wiki-sync/scripts/main.mjs'), 'utf8')
+  assert.ok(mainSrc.includes('.directory-footer'))
 })
 
 console.log(`\n${passed} passed, ${failed} failed`)

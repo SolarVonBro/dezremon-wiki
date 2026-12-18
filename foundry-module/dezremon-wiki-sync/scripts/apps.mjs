@@ -40,6 +40,21 @@ import {
 let browserInstance = null
 const popoutWindows = new Map() // entityId -> DezremonEntityWindow
 
+/** Wraps an HTML string into a trimmed jQuery root so html[0] is ALWAYS an HTMLElement (never a whitespace Text node). */
+function makeRoot(htmlStr) {
+  return $(String(htmlStr).trim())
+}
+
+/** Extracts the first Element node from a Foundry jQuery html wrapper safely. */
+function rootEl(jq, fallbackEl = null) {
+  if (!jq) return fallbackEl
+  if (jq instanceof Element) return jq
+  for (let i = 0; i < jq.length; i++) {
+    if (jq[i]?.nodeType === 1) return jq[i]
+  }
+  return fallbackEl
+}
+
 function formatSyncTime(ts) {
   if (!ts) return 'не синхронизировано'
   try {
@@ -130,7 +145,8 @@ export function openSelectPlayersDialog(entityId, entityName) {
         icon: '<i class="fas fa-eye"></i>',
         label: 'Показать',
         callback: (html) => {
-          const ids = [...html[0].querySelectorAll('input[name="uid"]:checked')].map((el) => el.value)
+          const el = rootEl(html)
+          const ids = el ? [...el.querySelectorAll('input[name="uid"]:checked')].map((x) => x.value) : []
           if (!ids.length) { ui.notifications.warn('Выберите хотя бы одного игрока.'); return }
           void shareEntityToPlayers(entityId, ids)
         },
@@ -233,14 +249,14 @@ export class DezremonEntityWindow extends Application {
         </div>`
       : ''
 
-    const wrapper = $(`<div class="dw-popout-root">${actions}<div class="dw-popout-scroll">${bodyHtml}</div></div>`)
+    const wrapper = makeRoot(`<div class="dw-popout-root">${actions}<div class="dw-popout-scroll">${bodyHtml}</div></div>`)
     this._meta = { entityName, worldId, imageSrc }
     return wrapper
   }
 
   activateListeners(html) {
     super.activateListeners(html)
-    const root = html[0]
+    const root = rootEl(html, this.element?.[0])
     if (!root) return
 
     void hydratePendingImages(root, this._meta?.worldId)
@@ -345,7 +361,7 @@ export class DezremonWikiBrowser extends Application {
     const meta = getSyncMeta()
 
     if (!ds) {
-      return $(`<div class="dw-browser-root dw-empty-state">
+      return makeRoot(`<div class="dw-browser-root dw-empty-state">
         <div class="dw-empty-box">
           <i class="fas fa-book-atlas dw-empty-ico"></i>
           <h2>Мир ещё не подключён</h2>
@@ -431,12 +447,12 @@ export class DezremonWikiBrowser extends Application {
         </div>
       </div>
     `
-    return $(html)
+    return makeRoot(html)
   }
 
   activateListeners(html) {
     super.activateListeners(html)
-    const root = html[0]
+    const root = rootEl(html, this.element?.[0])
     if (!root) return
     this._root = root
 
@@ -891,7 +907,8 @@ export class DezremonWikiBrowser extends Application {
           icon: '<i class="fas fa-folder-plus"></i>',
           label: 'Экспортировать',
           callback: async (html) => {
-            const includeSecrets = Boolean(html[0].querySelector('#dw-exp-sec')?.checked)
+            const el = rootEl(html)
+            const includeSecrets = Boolean(el?.querySelector('#dw-exp-sec')?.checked)
             this.syncBusy = true
             this.syncPct = 0
             this.syncText = 'Экспорт в журналы Foundry…'
@@ -962,8 +979,8 @@ export class DezremonConfigDialog extends FormApplication {
     const allowPlayersBrowse = game.settings.get(MODULE_ID, 'allowPlayersBrowse') !== false
     const meta = getSyncMeta()
 
-    return $(`
-      <form class="dw-config-form">
+    const $form = makeRoot(`
+      <form class="dw-config-form" onsubmit="return false">
         <div class="dw-cfg-card">
           <h3><i class="fas fa-key"></i> Способ 1 (рекомендуемый) — Ключ подключения из Вики</h3>
           <p class="dw-cfg-hint">Откройте нужный мир в Вики → <b>Настройки мира → Foundry VTT</b> → нажмите <b>«Скопировать ключ»</b> и вставьте сюда. Работает с Google-аккаунтом и почтой; ключ хранится локально только в браузере Мастера.</p>
@@ -1005,19 +1022,35 @@ export class DezremonConfigDialog extends FormApplication {
         </div>
 
         <div class="dw-cfg-footer">
-          <button type="submit" class="dw-btn dw-btn-primary" data-act="save-sync"><i class="fas fa-sync-alt"></i> Сохранить и синхронизировать</button>
+          <button type="button" class="dw-btn dw-btn-primary" data-act="save-sync"><i class="fas fa-sync-alt"></i> Сохранить и синхронизировать</button>
           <button type="button" class="dw-btn" data-act="save-only"><i class="fas fa-save"></i> Сохранить</button>
           <button type="button" class="dw-btn dw-btn-danger" data-act="clear-cache" title="Очистить локальный кэш IndexedDB"><i class="fas fa-trash"></i> Очистить кэш</button>
         </div>
       </form>
     `)
+    this.form = $form[0]
+    return $form
   }
 
   activateListeners(html) {
     super.activateListeners(html)
-    const root = html[0]
-    root?.querySelector('[data-act="save-only"]')?.addEventListener('click', () => void this._save(false))
-    root?.querySelector('[data-act="clear-cache"]')?.addEventListener('click', async () => {
+    const root = rootEl(html, this.form)
+    if (!root) return
+    root.addEventListener('submit', (ev) => {
+      ev.preventDefault()
+      ev.stopPropagation()
+      void this._save(true)
+    })
+    root.querySelector('[data-act="save-sync"]')?.addEventListener('click', (ev) => {
+      ev.preventDefault()
+      void this._save(true)
+    })
+    root.querySelector('[data-act="save-only"]')?.addEventListener('click', (ev) => {
+      ev.preventDefault()
+      void this._save(false)
+    })
+    root.querySelector('[data-act="clear-cache"]')?.addEventListener('click', async (ev) => {
+      ev.preventDefault()
       await clearLocalCache()
       ui.notifications.info('Локальный кэш Вики очищен.')
     })
@@ -1028,7 +1061,7 @@ export class DezremonConfigDialog extends FormApplication {
   }
 
   async _save(andSync) {
-    const form = this.element[0]?.querySelector('form')
+    const form = this.form || this.element?.[0]?.querySelector('form')
     if (!form) return
     const statusEl = form.querySelector('[data-slot="status"]')
     const setStatus = (msg) => { if (statusEl) statusEl.innerHTML = msg }

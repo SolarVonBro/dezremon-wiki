@@ -12,6 +12,13 @@ import {
 import { loadDataset } from './storage.mjs'
 
 Hooks.once('init', () => {
+  // Clean up any stale ?connectionKey=... query left in the URL bar from v1.0.0
+  try {
+    if (window.location.search && window.location.search.includes('connectionKey=')) {
+      window.history.replaceState(null, '', window.location.pathname)
+    }
+  } catch { /* ignore */ }
+
   // GM-private credentials stored ONLY in GM's local browser storage (never synced to players!)
   game.settings.register(MODULE_ID, 'connectionKey', {
     scope: 'client',
@@ -115,22 +122,22 @@ Hooks.once('ready', () => {
   })
 })
 
-// Add "Вики сеттинга" button to Journal Directory sidebar header (v12)
+// Add "Вики сеттинга" button cleanly into Journal Directory footer (same place as Kanka, never overlaps header search)
 Hooks.on('renderJournalDirectory', (_app, html) => {
   const isGM = Boolean(game.user?.isGM)
   if (!isGM && !game.settings.get(MODULE_ID, 'allowPlayersBrowse')) return
   const root = html?.[0] || html
   if (!root || root.querySelector('.dw-journal-btn')) return
 
-  const actions = root.querySelector('.header-actions') || root.querySelector('.directory-header')
-  if (!actions) return
+  const footer = root.querySelector('.directory-footer')
+  if (!footer) return
 
   const btn = document.createElement('button')
   btn.type = 'button'
   btn.className = 'dw-journal-btn'
   btn.innerHTML = '<i class="fas fa-book-open"></i> Вики сеттинга'
   btn.addEventListener('click', () => openWikiBrowser())
-  actions.appendChild(btn)
+  footer.appendChild(btn)
 })
 
 // Add quick toggle tool to Notes Scene Controls (left toolbar)

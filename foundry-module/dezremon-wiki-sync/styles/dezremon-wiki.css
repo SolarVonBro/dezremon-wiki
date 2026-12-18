@@ -3,14 +3,12 @@
  * across classic Foundry parchment, Dorako UI (light/dark), PF2e, D&D 5e, and GURPS sheets.
  */
 
-/* ---------- Journal sidebar button ---------- */
+/* ---------- Journal sidebar footer button ---------- */
 .dw-journal-btn {
   display: inline-flex;
   align-items: center;
   justify-content: center;
   gap: 6px;
-  flex: 1 0 100%;
-  margin-top: 4px;
   font-weight: 600;
   cursor: pointer;
 }
