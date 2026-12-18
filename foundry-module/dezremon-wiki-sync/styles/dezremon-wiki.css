@@ -465,7 +465,8 @@
   text-overflow: ellipsis;
   opacity: 0.85;
 }
-.dw-crumb { color: inherit; text-decoration: underline; text-decoration-style: dotted; }
+.dw-crumb { color: inherit; text-decoration: underline; text-decoration-style: dotted; cursor: pointer; }
+.dw-crumb:hover { color: var(--dw-accent); }
 .dw-crumb-sep { opacity: 0.45; margin: 0 2px; }
 .dw-crumb-cur { font-weight: 600; }
 .dw-reader-actions { display: flex; align-items: center; gap: 5px; flex-wrap: wrap; flex: none; }

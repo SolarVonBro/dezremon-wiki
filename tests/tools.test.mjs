@@ -979,6 +979,10 @@ test('Player-safe dataset, instant search with tags, hierarchy tree, chat card, 
   assert.ok(mainSrc.includes('.directory-footer'))
   const storageSrc = fs.readFileSync(path.join(process.cwd(), 'foundry-module/dezremon-wiki-sync/scripts/storage.mjs'), 'utf8')
   assert.ok(!storageSrc.includes('globalThis.FilePicker'))
+  // Regression guard: internal entity links must NEVER use <a href="#"> (Foundry Electron opens external browser)
+  assert.ok(!gmHtml.includes('href="#"'))
+  const rendererSrc = fs.readFileSync(path.join(process.cwd(), 'foundry-module/dezremon-wiki-sync/scripts/renderer.mjs'), 'utf8')
+  assert.ok(!rendererSrc.includes('href="#"'))
 })
 
 console.log(`\n${passed} passed, ${failed} failed`)

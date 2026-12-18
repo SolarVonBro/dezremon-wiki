@@ -277,6 +277,7 @@ export class DezremonEntityWindow extends Application {
       const link = ev.target.closest('[data-dw-entity]')
       if (link) {
         ev.preventDefault()
+        ev.stopPropagation()
         const targetId = link.getAttribute('data-dw-entity')
         if (targetId) void openEntityWindow(targetId)
         return
@@ -284,8 +285,17 @@ export class DezremonEntityWindow extends Application {
       const img = ev.target.closest('img[data-dw-zoom]')
       if (img) {
         ev.preventDefault()
+        ev.stopPropagation()
         openImageLightbox(img.getAttribute('data-dw-zoom'), img.getAttribute('alt') || this._meta?.entityName || '')
       }
+    })
+    root.addEventListener('keydown', (ev) => {
+      if (ev.key !== 'Enter' && ev.key !== ' ') return
+      const link = ev.target.closest('[data-dw-entity]')
+      if (!link) return
+      ev.preventDefault()
+      const targetId = link.getAttribute('data-dw-entity')
+      if (targetId) void openEntityWindow(targetId)
     })
   }
 
@@ -742,7 +752,7 @@ export class DezremonWikiBrowser extends Application {
     const seen = new Set([e.id])
     while (cur && !seen.has(cur.id) && crumbs.length < 4) {
       seen.add(cur.id)
-      crumbs.unshift(`<a href="#" class="dw-crumb" data-dw-entity="${escapeHtml(cur.id)}">${escapeHtml(cur.name)}</a>`)
+      crumbs.unshift(`<span class="dw-crumb" role="button" tabindex="0" data-dw-entity="${escapeHtml(cur.id)}">${escapeHtml(cur.name)}</span>`)
       cur = cur.parentId ? byId.get(cur.parentId) : null
     }
     const def = getTypeDef(e.type, ds.world?.customTypes)
@@ -804,7 +814,7 @@ export class DezremonWikiBrowser extends Application {
       if (this.historyIdx < this.history.length - 1) { this.historyIdx++; this.selectEntity(this.history[this.historyIdx], { pushHistory: false }) }
     })
     barSlot.querySelectorAll('[data-dw-entity]').forEach((a) => {
-      a.addEventListener('click', (ev) => { ev.preventDefault(); this.selectEntity(a.getAttribute('data-dw-entity')) })
+      a.addEventListener('click', (ev) => { ev.preventDefault(); ev.stopPropagation(); this.selectEntity(a.getAttribute('data-dw-entity')) })
     })
     barSlot.querySelector('[data-ent-act="share-all"]')?.addEventListener('click', () => void shareEntityToPlayers(e.id))
     barSlot.querySelector('[data-ent-act="share-pick"]')?.addEventListener('click', () => openSelectPlayersDialog(e.id, e.name))
@@ -836,6 +846,7 @@ export class DezremonWikiBrowser extends Application {
       const link = ev.target.closest('[data-dw-entity]')
       if (link) {
         ev.preventDefault()
+        ev.stopPropagation()
         const targetId = link.getAttribute('data-dw-entity')
         if (targetId) this.selectEntity(targetId, { pushHistory: true })
         return
@@ -843,6 +854,7 @@ export class DezremonWikiBrowser extends Application {
       const tagBtn = ev.target.closest('[data-dw-tag]')
       if (tagBtn) {
         ev.preventDefault()
+        ev.stopPropagation()
         const tid = tagBtn.getAttribute('data-dw-tag')
         if (tid) {
           this.selectedTags.add(tid)
@@ -853,8 +865,17 @@ export class DezremonWikiBrowser extends Application {
       const img = ev.target.closest('img[data-dw-zoom]')
       if (img) {
         ev.preventDefault()
+        ev.stopPropagation()
         openImageLightbox(img.getAttribute('data-dw-zoom'), img.getAttribute('alt') || e.name)
       }
+    }
+    bodySlot.onkeydown = (ev) => {
+      if (ev.key !== 'Enter' && ev.key !== ' ') return
+      const link = ev.target.closest('[data-dw-entity]')
+      if (!link) return
+      ev.preventDefault()
+      const targetId = link.getAttribute('data-dw-entity')
+      if (targetId) this.selectEntity(targetId, { pushHistory: true })
     }
   }
 

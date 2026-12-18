@@ -171,3 +171,21 @@ Hooks.on('renderChatMessage', (msg, html) => {
     })
   })
 })
+
+// Make internal entity links clickable inside exported Foundry Journals too
+for (const hookName of ['renderJournalSheet', 'renderJournalPageSheet']) {
+  Hooks.on(hookName, (_app, html) => {
+    const root = html?.[0] || html
+    if (!root) return
+    root.querySelectorAll('[data-dw-entity]').forEach((el) => {
+      if (el.dataset.dwBound) return
+      el.dataset.dwBound = '1'
+      el.addEventListener('click', (ev) => {
+        ev.preventDefault()
+        ev.stopPropagation()
+        const eid = el.getAttribute('data-dw-entity')
+        if (eid) void openEntityWindow(eid)
+      })
+    })
+  })
+}

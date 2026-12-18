@@ -144,25 +144,43 @@ export function cleanWikiHtmlForFoundry(html, opts = {}) {
     else el.classList.add('dw-secret-block')
   })
 
-  // 4. Rewrite @mentions (a[data-entity-id])
+  // 4. Rewrite @mentions (a[data-entity-id]) into non-href spans so Foundry Electron NEVER opens an external browser
   root.querySelectorAll('[data-entity-id]').forEach((el) => {
     const eid = el.getAttribute('data-entity-id') || ''
     const target = resolveEntity(eid)
     const label = el.textContent?.trim() || target?.name || ''
     if (target) {
-      const a = doc.createElement('a')
-      a.className = 'dw-mention'
-      a.setAttribute('href', '#')
-      a.setAttribute('data-dw-entity', target.id)
-      a.setAttribute('title', `Открыть: ${target.name}`)
-      a.textContent = label || target.name
-      el.replaceWith(a)
+      const linkEl = doc.createElement('span')
+      linkEl.className = 'dw-mention'
+      linkEl.setAttribute('role', 'button')
+      linkEl.setAttribute('tabindex', '0')
+      linkEl.setAttribute('data-dw-entity', target.id)
+      linkEl.setAttribute('title', `Открыть: ${target.name}`)
+      linkEl.textContent = label || target.name
+      el.replaceWith(linkEl)
     } else {
       const span = doc.createElement('span')
       span.className = 'dw-mention-plain'
       span.textContent = label || '—'
       el.replaceWith(span)
     }
+  })
+
+  // 4b. Also rewrite pasted direct wiki entity links (#/w/<wid>/e/<eid>) into internal Foundry entity links
+  root.querySelectorAll('a[href]').forEach((a) => {
+    const href = a.getAttribute('href') || ''
+    const m = href.match(/#\/w\/[A-Za-z0-9_-]+\/e\/([A-Za-z0-9_-]+)/)
+    if (!m) return
+    const target = resolveEntity(m[1])
+    if (!target) return
+    const linkEl = doc.createElement('span')
+    linkEl.className = 'dw-mention'
+    linkEl.setAttribute('role', 'button')
+    linkEl.setAttribute('tabindex', '0')
+    linkEl.setAttribute('data-dw-entity', target.id)
+    linkEl.setAttribute('title', `Открыть: ${target.name}`)
+    linkEl.textContent = a.textContent?.trim() || target.name
+    a.replaceWith(linkEl)
   })
 
   // 5. Normalize images
@@ -251,7 +269,7 @@ function cleanHtmlFallback(html, { stripInlineColors, resolveEntity, resolveImag
     const target = resolveEntity(id)
     const label = text.replace(/<[^>]+>/g, '').trim() || target?.name || '—'
     return target
-      ? `<a class="dw-mention" href="#" data-dw-entity="${escapeHtml(target.id)}">${escapeHtml(label)}</a>`
+      ? `<span class="dw-mention" role="button" tabindex="0" data-dw-entity="${escapeHtml(target.id)}">${escapeHtml(label)}</span>`
       : `<span class="dw-mention-plain">${escapeHtml(label)}</span>`
   })
 

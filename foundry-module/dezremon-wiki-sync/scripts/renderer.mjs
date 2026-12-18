@@ -262,7 +262,7 @@ export function renderEntityHtml(dataset, entityId, {
   const entityLink = (id, label = '') => {
     const t = resolveEntity(id)
     if (!t) return label ? `<span class="dw-mention-plain">${escapeHtml(label)}</span>` : ''
-    return `<a class="dw-mention" href="#" data-dw-entity="${escapeHtml(t.id)}" title="Открыть: ${escapeHtml(t.name)}">${escapeHtml(label || t.name)}</a>`
+    return `<span class="dw-mention" role="button" tabindex="0" data-dw-entity="${escapeHtml(t.id)}" title="Открыть: ${escapeHtml(t.name)}">${escapeHtml(label || t.name)}</span>`
   }
 
   const cleanRich = (html) => cleanWikiHtmlForFoundry(html || '', {
