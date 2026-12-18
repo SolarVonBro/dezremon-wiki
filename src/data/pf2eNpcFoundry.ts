@@ -1,5 +1,5 @@
 // Website-side Foundry PF2e 6.12.4 Actor JSON exporter + Custom Foundry Compendium Snapshot storage.
-// Strictly admin-only (used inside ToolsPf2eNpcView & Pf2eNpcAgentModal).
+// Strictly admin-only (used inside ToolsPf2eNpcView & Pf2eNpcAgentPanel).
 import type { Pf2eNpc } from '../model/pf2eNpc'
 import { compilePf2eNpcToFoundryActor } from '../../foundry-module/dezremon-wiki-sync/scripts/pf2e-npc-import.mjs'
 import type { Pf2eGlossaryAbility, Pf2eGlossaryEffect } from './pf2eNpcCatalog'

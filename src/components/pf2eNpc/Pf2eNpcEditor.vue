@@ -50,7 +50,6 @@ const emit = defineEmits<{
   (e: 'createCharacter'): void
   (e: 'openTables', table: TableKey): void
   (e: 'openBrowser', tab: BrowserTab, targetSpellEntryId?: string): void
-  (e: 'openAgent'): void
   (e: 'undoAgent'): void
   (e: 'exportFoundry'): void
 }>()
@@ -298,9 +297,6 @@ function rateClass(r: ReturnType<typeof rateNumericStat>) {
       <div class="tb-group">
         <button type="button" class="btn btn-primary btn-sm" :disabled="saving" @click="emit('save')">
           <Icon name="save" :size="14" /> {{ saving ? 'Сохранение…' : dirty ? 'Сохранить*' : 'Сохранено' }}
-        </button>
-        <button type="button" class="btn btn-sm btn-agent" @click="emit('openAgent')">
-          <Icon name="sparkles" :size="14" /> ИИ-агент
         </button>
         <button v-if="canUndoAgent" type="button" class="btn btn-sm" title="Вернуть NPC к состоянию до последнего запуска ИИ-агента" @click="emit('undoAgent')">
           <Icon name="undo2" :size="14" /> Откатить ИИ

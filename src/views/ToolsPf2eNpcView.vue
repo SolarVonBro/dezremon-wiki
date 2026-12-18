@@ -16,6 +16,7 @@ import {
   ensureNpcMeta,
   glossaryAbilityToNpcAbility,
   referenceNpcToPatch,
+  traitLabel,
   usePf2eNpcCatalog,
   type Pf2eGlossaryAbility,
   type Pf2eReferenceNpc,
@@ -30,7 +31,7 @@ import Pf2eNpcEditor from '@/components/pf2eNpc/Pf2eNpcEditor.vue'
 import Pf2eNpcStatblockPreview from '@/components/pf2eNpc/Pf2eNpcStatblockPreview.vue'
 import Pf2eNpcTablesModal, { type TablePickPayload } from '@/components/pf2eNpc/Pf2eNpcTablesModal.vue'
 import Pf2eNpcGlossaryModal, { type BrowserTab } from '@/components/pf2eNpc/Pf2eNpcGlossaryModal.vue'
-import Pf2eNpcAgentModal from '@/components/pf2eNpc/Pf2eNpcAgentModal.vue'
+import Pf2eNpcAgentPanel from '@/components/pf2eNpc/Pf2eNpcAgentPanel.vue'
 import Pf2eNpcWorldImg from '@/components/pf2eNpc/Pf2eNpcWorldImg.vue'
 import Icon from '@/components/common/Icon.vue'
 import { toast } from '@/components/common/toast'
@@ -54,21 +55,21 @@ const dirty = ref(false)
 const saving = ref(false)
 const search = ref('')
 const showPreview = ref(true)
+const showAgent = ref(true)
 
-// New NPC dialog
+// Manual Create NPC dialog
 const createOpen = ref(false)
 const newName = ref('')
 const newLevel = ref(1)
 const newExistingCharId = ref('')
 const creating = ref(false)
 
-// Modals
+// Reference modals
 const tablesOpen = ref(false)
 const tablesInitial = ref<TableKey>('strikeAttack')
 const browserOpen = ref(false)
 const browserTab = ref<BrowserTab>('abilities')
 const targetSpellEntryId = ref<string | null>(null)
-const agentOpen = ref(false)
 const preAgentSnapshot = ref<Pf2eNpc | null>(null)
 
 let stopNpcs: (() => void) | null = null
@@ -115,6 +116,9 @@ async function loadWorldsList() {
 
 function selectWorld(wid: string, initialNpcId = '') {
   if (!wid || wid === selectedWid.value) return
+  if (dirty.value && draft.value) {
+    if (!confirm('Есть несохранённые изменения. Переключить мир без сохранения?')) return
+  }
   stopNpcs?.()
   stopNpcs = null
   selectedWid.value = wid
@@ -123,10 +127,19 @@ function selectWorld(wid: string, initialNpcId = '') {
   worldChars.value = []
   selectedNpcId.value = initialNpcId
   draft.value = null
+  preAgentSnapshot.value = null
   dirty.value = false
+  if (route.params.wid !== wid || (route.params.npcId || '') !== initialNpcId) {
+    void router.replace({
+      name: 'toolPf2eNpc',
+      params: initialNpcId ? { wid, npcId: initialNpcId } : { wid },
+    })
+  }
 
   stopNpcs = watchWorldPf2eNpcs(wid, (rows) => {
     npcs.value = rows
+    // Only hydrate/open an NPC if one was explicitly selected (e.g. via URL or click).
+    // Never auto-open the first NPC on arrival, so the AI Agent starts cleanly in "Create New" mode!
     if (selectedNpcId.value) {
       const found = rows.find((r) => r.id === selectedNpcId.value)
       if (found) {
@@ -134,11 +147,7 @@ function selectWorld(wid: string, initialNpcId = '') {
           draft.value = JSON.parse(JSON.stringify(found))
           dirty.value = false
         }
-        return
       }
-    }
-    if (rows.length && !draft.value) {
-      openNpc(rows[0])
     }
   })
 
@@ -159,6 +168,10 @@ watch(
       const found = npcs.value.find((n) => n.id === nid)
       if (found) openNpc(found)
       else selectedNpcId.value = nid
+    } else if (!nid && selectedNpcId.value && !dirty.value) {
+      selectedNpcId.value = ''
+      draft.value = null
+      preAgentSnapshot.value = null
     }
   },
 )
@@ -195,6 +208,28 @@ function openNpc(n: Pf2eNpc) {
   if (route.params.wid !== n.worldId || route.params.npcId !== n.id) {
     void router.replace({ name: 'toolPf2eNpc', params: { wid: n.worldId, npcId: n.id } })
   }
+}
+
+function closeNpc() {
+  if (dirty.value && draft.value) {
+    if (!confirm('Есть несохранённые изменения. Закрыть редактор NPC без сохранения?')) return
+  }
+  selectedNpcId.value = ''
+  draft.value = null
+  preAgentSnapshot.value = null
+  dirty.value = false
+  if (selectedWid.value && route.params.npcId) {
+    void router.replace({ name: 'toolPf2eNpc', params: { wid: selectedWid.value } })
+  }
+}
+
+function onQuickSwitchNpc(val: string) {
+  if (!val) {
+    closeNpc()
+    return
+  }
+  const found = npcs.value.find((n) => n.id === val)
+  if (found) openNpc(found)
 }
 
 function onDraftUpdate(next: Pf2eNpc) {
@@ -281,7 +316,6 @@ async function onCreateMissingCharacter() {
       level: draft.value.level,
       initialPatch: { ...draft.value, entityId: null },
     })
-    // Re-attach the newly created entityId to current NPC and drop the duplicate temporary NPC doc
     const newEid = created.entityId
     await deletePf2eNpc(selectedWid.value, created.id).catch(() => {})
     if (newEid) {
@@ -312,6 +346,7 @@ async function submitCreateNpc() {
     newLevel.value = 1
     newExistingCharId.value = ''
     worldChars.value = await listWorldCharacters(selectedWid.value).catch(() => worldChars.value)
+    dirty.value = false
     openNpc(npc)
     toast.success(
       existingChar
@@ -331,9 +366,8 @@ async function onDeleteNpc() {
   const delId = draft.value.id
   try {
     await deletePf2eNpc(selectedWid.value, delId)
-    draft.value = null
-    selectedNpcId.value = ''
     dirty.value = false
+    closeNpc()
     toast.success('Чарник NPC удалён')
   } catch (e: any) {
     toast.error('Ошибка удаления: ' + (e?.message ?? e))
@@ -465,7 +499,7 @@ function onPickItem(it: Pf2eItemIndex) {
   toast.success(`Предмет «${it.ru || it.en}» добавлен (UUID)`)
 }
 
-function onApplyAgentNpc(nextNpc: Pf2eNpc, summary: string) {
+function onApplyAgentEdit(nextNpc: Pf2eNpc, summary: string) {
   if (draft.value) {
     preAgentSnapshot.value = JSON.parse(JSON.stringify(draft.value))
   }
@@ -474,7 +508,7 @@ function onApplyAgentNpc(nextNpc: Pf2eNpc, summary: string) {
   if (summary) console.info('[PF2e NPC Agent]', summary)
 }
 
-async function onCreateNewFromAgent(generatedNpc: Pf2eNpc, summary: string, carryArt: boolean) {
+async function onCreateNewFromAgent(generatedNpc: Pf2eNpc, summary: string, existingEntityId: string | null) {
   if (!selectedWid.value || !uid.value) return
   try {
     const {
@@ -493,17 +527,21 @@ async function onCreateNewFromAgent(generatedNpc: Pf2eNpc, summary: string, carr
       uid: uid.value,
       name: generatedNpc.name,
       level: generatedNpc.level,
-      existingEntityId: null,
+      existingEntityId,
       initialPatch: {
         ...rest,
-        portraitImageId: carryArt ? generatedNpc.portraitImageId : null,
-        tokenImageId: carryArt ? generatedNpc.tokenImageId : null,
+        portraitImageId: existingEntityId ? generatedNpc.portraitImageId : null,
+        tokenImageId: existingEntityId ? generatedNpc.tokenImageId : null,
       },
     })
     worldChars.value = await listWorldCharacters(selectedWid.value).catch(() => worldChars.value)
     dirty.value = false
     openNpc(created)
-    toast.success(`Создан новый NPC «${created.name}» и карточка персонажа в мире (видимость: только мастер)`)
+    toast.success(
+      existingEntityId
+        ? `Чарник PF2e «${created.name}» создан и привязан к персонажу Вики`
+        : `Создан новый NPC «${created.name}» и скрытая карточка персонажа в мире`,
+    )
     if (summary) console.info('[PF2e NPC Agent]', summary)
   } catch (e: any) {
     toast.error('Не удалось создать нового NPC: ' + (e?.message ?? e))
@@ -544,16 +582,32 @@ async function onExportFoundryJson() {
 
 <template>
   <div v-if="isAdmin" class="npc-page">
-    <!-- Top header (single compact bar, no duplicate buttons) -->
+    <!-- Top Header Bar -->
     <div class="npc-header">
       <div class="hdr-left">
-        <RouterLink class="btn btn-sm btn-ghost" :to="{ name: 'tools' }" title="Назад к инструментам">
+        <button v-if="draft" type="button" class="btn btn-sm" title="Вернуться к списку NPC (ИИ-агент переключится в создание нового)" @click="closeNpc">
+          <Icon name="arrow-left" :size="15" /> Все NPC ({{ npcs.length }})
+        </button>
+        <RouterLink v-else class="btn btn-sm btn-ghost" :to="{ name: 'tools' }" title="Назад к инструментам">
           <Icon name="arrow-left" :size="15" /> Инструменты
         </RouterLink>
+
         <h1 class="hdr-title">Конструктор NPC</h1>
         <span class="badge" title="Доступно только администратору сервиса">
           <Icon name="lock" :size="11" /> PF2e 6.12.4
         </span>
+
+        <!-- Quick switcher when an NPC is open -->
+        <select
+          v-if="draft && npcs.length > 0"
+          class="input input-sm hdr-npc-pick"
+          :value="draft.id"
+          title="Быстро переключиться на другого NPC или закрыть текущего"
+          @change="onQuickSwitchNpc(($event.target as HTMLSelectElement).value)"
+        >
+          <option value="">✨ — Закрыть (создать нового NPC) —</option>
+          <option v-for="n in npcs" :key="n.id" :value="n.id">{{ n.name }} (ур. {{ n.level }})</option>
+        </select>
       </div>
 
       <div class="hdr-right">
@@ -565,110 +619,168 @@ async function onExportFoundryJson() {
         >
           <option v-for="w in worlds" :key="w.id" :value="w.id">Мир: {{ w.name }}</option>
         </select>
+
         <button
+          v-if="draft"
           type="button"
           class="btn btn-sm"
+          :class="{ 'btn-on': showPreview }"
           :title="showPreview ? 'Скрыть панель статблока' : 'Показать панель статблока'"
           @click="showPreview = !showPreview"
         >
           <Icon :name="showPreview ? 'eye-off' : 'eye'" :size="14" /> Статблок
         </button>
-        <button type="button" class="btn btn-primary btn-sm" :disabled="!selectedWid" @click="createOpen = true">
-          <Icon name="plus" :size="14" /> Новый NPC
+
+        <button
+          type="button"
+          class="btn btn-sm"
+          :class="{ 'btn-on': showAgent }"
+          :title="showAgent ? 'Свернуть виджет ИИ-агента' : 'Показать виджет ИИ-агента'"
+          @click="showAgent = !showAgent"
+        >
+          <Icon name="sparkles" :size="14" /> ИИ-агент
+        </button>
+
+        <button type="button" class="btn btn-sm" :disabled="!selectedWid" title="Создать пустой чарник вручную (без ИИ)" @click="createOpen = true">
+          <Icon name="plus" :size="14" /> Вручную
         </button>
       </div>
     </div>
 
-    <!-- Main workspace -->
-    <div class="npc-workspace" :class="{ 'no-preview': !showPreview }">
-      <!-- Left sidebar: NPC list -->
-      <aside class="npc-sidebar">
-        <div class="sb-search">
-          <Icon name="search" :size="14" />
-          <input v-model="search" class="input input-sm" placeholder="Поиск NPC (имя, ур., признак)…" />
-        </div>
-        <div class="npc-list">
-          <div v-if="!filteredNpcs.length" class="muted small" style="padding: 14px; text-align: center">
-            {{ npcs.length ? 'Ничего не найдено' : 'В этом мире пока нет PF2e NPC' }}
+    <!-- Main 2-Area Layout: [Editor OR Catalog] + [Persistent AI Agent Side Widget] -->
+    <div class="npc-shell" :class="{ 'no-agent': !showAgent }">
+      <!-- LEFT / MAIN AREA -->
+      <div class="npc-stage">
+        <!-- STATE 1: NO NPC OPEN -> CLEAN CATALOG VIEW -->
+        <section v-if="!draft" class="catalog-view">
+          <div class="cat-bar">
+            <div class="cat-search">
+              <Icon name="search" :size="15" class="muted" />
+              <input v-model="search" class="input input-sm" placeholder="Поиск NPC по имени, уровню, роли, признакам…" />
+            </div>
+            <span class="muted small">Всего: <b>{{ npcs.length }}</b></span>
+            <button type="button" class="btn btn-primary btn-sm" :disabled="!selectedWid" @click="createOpen = true">
+              <Icon name="plus" :size="14" /> Создать вручную
+            </button>
           </div>
-          <button
-            v-for="n in filteredNpcs"
-            :key="n.id"
-            type="button"
-            class="npc-item"
-            :class="{ active: draft?.id === n.id }"
-            @click="openNpc(n)"
-          >
-            <div class="npc-av">
-              <Pf2eNpcWorldImg v-if="n.portraitImageId || n.tokenImageId" :wid="n.worldId" :uid="uid" :image-id="n.portraitImageId || n.tokenImageId" variant="thumb" :alt="n.name" />
-              <Icon v-else name="skull" :size="16" class="muted" />
+
+          <div class="cat-hint">
+            <Icon name="sparkles" :size="16" style="color: var(--accent); flex-shrink: 0" />
+            <div class="small">
+              <b>Ни один персонаж сейчас не открыт.</b>
+              Напишите запрос в виджете <b>ИИ-агента справа</b> — он создаст нового NPC (и скрытую карточку в мире) и сразу откроет его в редакторе.
+              Или выберите существующего NPC ниже, чтобы открыть редактор и редактировать его вручную или через ИИ.
             </div>
-            <div class="npc-item-body">
-              <div class="npc-item-top">
-                <b class="truncate">{{ n.name }}</b>
-                <span class="lvl-pill">{{ n.level }}</span>
+          </div>
+
+          <div v-if="!filteredNpcs.length" class="empty-hero">
+            <Icon name="swords" :size="36" class="muted" />
+            <h3>{{ npcs.length ? 'Ничего не найдено' : 'В этом мире пока нет PF2e NPC' }}</h3>
+            <p class="muted small" style="max-width: 440px; margin: 0">
+              {{ npcs.length ? 'Попробуйте изменить поисковый запрос.' : 'Опишите первого NPC в виджете ИИ-агента справа или создайте пустой чарник вручную.' }}
+            </p>
+            <button v-if="!npcs.length" type="button" class="btn btn-primary" :disabled="!selectedWid" @click="createOpen = true">
+              <Icon name="plus" :size="15" /> Создать вручную
+            </button>
+          </div>
+
+          <div v-else class="cat-grid">
+            <button
+              v-for="n in filteredNpcs"
+              :key="n.id"
+              type="button"
+              class="cat-card"
+              @click="openNpc(n)"
+            >
+              <div class="cat-card-head">
+                <div class="cat-av">
+                  <Pf2eNpcWorldImg v-if="n.portraitImageId || n.tokenImageId" :wid="n.worldId" :uid="uid" :image-id="n.portraitImageId || n.tokenImageId" variant="thumb" :alt="n.name" />
+                  <Icon v-else name="skull" :size="20" class="muted" />
+                </div>
+                <div class="cat-info">
+                  <div class="cat-top">
+                    <b class="truncate">{{ n.name }}</b>
+                    <span class="lvl-pill">Ур. {{ n.level }}</span>
+                  </div>
+                  <div class="muted small truncate">{{ n.blurb || 'NPC Pathfinder 2e' }}</div>
+                </div>
               </div>
-              <div class="muted small truncate">{{ n.blurb || (n.traits.slice(0, 3).join(', ') || 'NPC') }}</div>
-            </div>
-          </button>
+
+              <div v-if="n.traits.length" class="cat-traits">
+                <span v-for="t in n.traits.slice(0, 4)" :key="t" class="trait-chip">{{ traitLabel(npcCat.meta.value, t) }}</span>
+              </div>
+
+              <div class="cat-stats">
+                <span>КБ <b>{{ n.ac.value }}</b></span>
+                <span>ХП <b>{{ n.hp.max }}</b></span>
+                <span>Ударов: <b>{{ n.strikes.length }}</b></span>
+                <span>Спос.: <b>{{ n.abilities.length }}</b></span>
+              </div>
+            </button>
+          </div>
+        </section>
+
+        <!-- STATE 2: NPC OPEN -> FULL EDITOR + OPTIONAL LIVE STATBLOCK -->
+        <div v-else class="npc-editor-wrap" :class="{ 'no-preview': !showPreview }">
+          <main class="npc-main">
+            <Pf2eNpcEditor
+              :npc="draft"
+              :uid="uid"
+              :meta="npcCat.meta.value"
+              :linked-char="linkedChar"
+              :world-characters="worldChars"
+              :saving="saving"
+              :dirty="dirty"
+              :can-undo-agent="!!preAgentSnapshot"
+              @update="onDraftUpdate"
+              @save="onSave"
+              @delete="onDeleteNpc"
+              @sync-character="onSyncCharacter"
+              @pull-character="onPullFromCharacter"
+              @link-character="onLinkCharacter"
+              @create-character="onCreateMissingCharacter"
+              @open-tables="openTables"
+              @open-browser="openBrowser"
+              @undo-agent="onUndoAgent"
+              @export-foundry="onExportFoundryJson"
+            />
+          </main>
+
+          <aside v-if="showPreview" class="npc-preview">
+            <Pf2eNpcStatblockPreview
+              :npc="draft"
+              :uid="uid"
+              :meta="npcCat.meta.value"
+              @open-table="openTables"
+            />
+          </aside>
         </div>
-      </aside>
+      </div>
 
-      <!-- Center: Full Editor -->
-      <main class="npc-main">
-        <div v-if="!draft" class="empty-hero">
-          <Icon name="swords" :size="38" class="muted" />
-          <h3>Выберите NPC слева или создайте нового</h3>
-          <p class="muted" style="max-width: 460px; margin: 0">
-            При создании NPC автоматически появится связанная сущность персонажа в выбранном мире (с видимостью «Только мастер»).
-          </p>
-          <button type="button" class="btn btn-primary" :disabled="!selectedWid" @click="createOpen = true">
-            <Icon name="plus" :size="15" /> Создать первого NPC
-          </button>
-        </div>
-
-        <Pf2eNpcEditor
-          v-else
-          :npc="draft"
-          :uid="uid"
-          :meta="npcCat.meta.value"
-          :linked-char="linkedChar"
-          :world-characters="worldChars"
-          :saving="saving"
-          :dirty="dirty"
-          :can-undo-agent="!!preAgentSnapshot"
-          @update="onDraftUpdate"
-          @save="onSave"
-          @delete="onDeleteNpc"
-          @sync-character="onSyncCharacter"
-          @pull-character="onPullFromCharacter"
-          @link-character="onLinkCharacter"
-          @create-character="onCreateMissingCharacter"
-          @open-tables="openTables"
-          @open-browser="openBrowser"
-          @open-agent="agentOpen = true"
-          @undo-agent="onUndoAgent"
-          @export-foundry="onExportFoundryJson"
-        />
-      </main>
-
-      <!-- Right: Live Statblock preview -->
-      <aside v-if="showPreview && draft" class="npc-preview">
-        <Pf2eNpcStatblockPreview
-          :npc="draft"
-          :uid="uid"
-          :meta="npcCat.meta.value"
-          @open-table="openTables"
-        />
-      </aside>
+      <!-- RIGHT SIDE WIDGET: PERSISTENT AI AGENT -->
+      <Pf2eNpcAgentPanel
+        v-if="showAgent"
+        :npc="draft"
+        :world-id="selectedWid"
+        :uid="uid"
+        :world-characters="worldChars"
+        :can-undo-agent="!!preAgentSnapshot"
+        :dirty="dirty"
+        :saving="saving"
+        @create-new="onCreateNewFromAgent"
+        @apply-edit="onApplyAgentEdit"
+        @close-npc="closeNpc"
+        @undo-agent="onUndoAgent"
+        @save-npc="onSave"
+      />
     </div>
 
-    <!-- Create NPC Modal -->
+    <!-- Manual Create NPC Modal -->
     <Teleport to="body">
       <div v-if="createOpen" class="modal-bg" @click.self="createOpen = false">
         <form class="modal-card stack" @submit.prevent="submitCreateNpc">
           <div class="row gap-sm">
-            <h3 class="grow" style="margin: 0">Новый NPC Pathfinder 2e</h3>
+            <h3 class="grow" style="margin: 0">Новый NPC вручную</h3>
             <button type="button" class="btn btn-sm" @click="createOpen = false"><Icon name="x" :size="14" /></button>
           </div>
           <label class="field">
@@ -716,94 +828,206 @@ async function onExportFoundryJson() {
       @pick-spell="onPickSpell"
       @pick-item="onPickItem"
     />
-
-    <!-- AI Agent Modal (BYOK Gemini / OpenRouter / Custom Proxy + Tool Calling) -->
-    <Pf2eNpcAgentModal
-      v-if="draft"
-      :open="agentOpen"
-      :npc="draft"
-      :uid="uid"
-      @close="agentOpen = false"
-      @apply="onApplyAgentNpc"
-      @create-new="onCreateNewFromAgent"
-    />
   </div>
 </template>
 
 <style scoped>
-.npc-page { max-width: 1640px; margin: 0 auto; padding: 12px 16px 32px; display: flex; flex-direction: column; gap: 12px; }
+.npc-page {
+  max-width: 1860px;
+  margin: 0 auto;
+  padding: 12px 16px 32px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
 .npc-header {
-  display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;
-  padding-bottom: 10px; border-bottom: 1px solid var(--border);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--border);
 }
 .hdr-left, .hdr-right { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-.hdr-title { margin: 0; font-size: 20px; line-height: 1.1; }
-.hdr-world { width: 195px; flex: 0 0 auto; }
-.npc-workspace {
+.hdr-title { margin: 0; font-size: 19px; line-height: 1.1; }
+.hdr-world { width: 190px; flex: 0 0 auto; }
+.hdr-npc-pick { width: 230px; flex: 0 0 auto; }
+.btn-on {
+  background: color-mix(in srgb, var(--accent) 18%, var(--surface));
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+/* Primary 2-area layout: [Main Editor / Catalog] + [Sticky AI Agent Side Widget] */
+.npc-shell {
   display: grid;
-  grid-template-columns: 224px minmax(0, 1fr) 390px;
+  grid-template-columns: minmax(0, 1fr) 380px;
+  gap: 14px;
+  align-items: start;
+}
+.npc-shell.no-agent {
+  grid-template-columns: minmax(0, 1fr);
+}
+.npc-stage { min-width: 0; }
+
+/* Open NPC Editor + Live Statblock */
+.npc-editor-wrap {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 365px;
   gap: 12px;
   align-items: start;
 }
-.npc-workspace.no-preview {
-  grid-template-columns: 224px minmax(0, 1fr);
+.npc-editor-wrap.no-preview {
+  grid-template-columns: minmax(0, 1fr);
 }
-.npc-sidebar {
-  background: var(--surface); border: 1px solid var(--border); border-radius: 10px;
-  overflow: hidden; display: flex; flex-direction: column;
-  max-height: calc(100vh - 134px); position: sticky; top: 68px;
+.npc-main { min-width: 0; }
+.npc-preview {
+  position: sticky;
+  top: 66px;
+  max-height: calc(100vh - 82px);
+  overflow-y: auto;
 }
-.sb-search {
-  display: flex; align-items: center; gap: 6px; padding: 7px 9px;
-  border-bottom: 1px solid var(--border); background: var(--surface-2);
+
+/* Catalog View (when no NPC is open) */
+.catalog-view { display: flex; flex-direction: column; gap: 12px; }
+.cat-bar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 9px 12px;
+  border-radius: 10px;
+  background: var(--surface);
+  border: 1px solid var(--border);
 }
-.sb-search .input { border: none; background: transparent; padding: 2px 0; font-size: 13px; }
-.npc-list { overflow-y: auto; padding: 5px; display: flex; flex-direction: column; gap: 3px; }
-.npc-item {
-  display: flex; align-items: center; gap: 8px; padding: 6px 7px; border-radius: 7px;
-  border: 1px solid transparent; background: transparent; color: var(--text);
-  text-align: left; cursor: pointer; width: 100%;
+.cat-search {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 1 1 260px;
+  min-width: 180px;
 }
-.npc-item:hover { background: var(--surface-2); }
-.npc-item.active {
-  background: color-mix(in srgb, var(--accent) 16%, var(--surface-2));
+.cat-search .input { flex: 1; }
+
+.cat-hint {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 13px;
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--accent) 9%, var(--surface));
+  border: 1px solid color-mix(in srgb, var(--accent) 35%, var(--border));
+  line-height: 1.45;
+}
+
+.cat-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(265px, 1fr));
+  gap: 10px;
+}
+.cat-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 11px 12px;
+  border-radius: 11px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text);
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 0.14s, background 0.14s, transform 0.12s;
+}
+.cat-card:hover {
   border-color: var(--accent);
+  background: var(--surface-2);
+  transform: translateY(-1px);
 }
-.npc-av {
-  width: 32px; height: 32px; border-radius: 7px; overflow: hidden; flex-shrink: 0;
-  background: var(--surface-2); border: 1px solid var(--border);
-  display: flex; align-items: center; justify-content: center;
+.cat-card-head { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.cat-av {
+  width: 44px;
+  height: 44px;
+  border-radius: 9px;
+  overflow: hidden;
+  flex-shrink: 0;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  display: flex;
+  align-items: center;
+  justify-content: center;
 }
-.npc-av img { width: 100%; height: 100%; object-fit: cover; }
-.npc-item-body { min-width: 0; flex: 1; }
-.npc-item-top { display: flex; align-items: center; justify-content: space-between; gap: 6px; font-size: 13.5px; }
+.cat-av img { width: 100%; height: 100%; object-fit: cover; }
+.cat-info { min-width: 0; flex: 1; display: flex; flex-direction: column; gap: 2px; }
+.cat-top { display: flex; align-items: center; justify-content: space-between; gap: 6px; font-size: 14px; }
 .lvl-pill {
-  font-size: 11px; font-weight: 800; padding: 0 6px; border-radius: 99px;
-  background: var(--surface-2); color: var(--accent); border: 1px solid var(--border);
+  font-size: 11px;
+  font-weight: 800;
+  padding: 1px 7px;
+  border-radius: 99px;
+  background: var(--surface-2);
+  color: var(--accent);
+  border: 1px solid var(--border);
+  flex-shrink: 0;
 }
-.npc-preview { position: sticky; top: 68px; max-height: calc(100vh - 134px); overflow-y: auto; }
+.cat-traits { display: flex; flex-wrap: wrap; gap: 4px; }
+.trait-chip {
+  font-size: 10.5px;
+  padding: 1px 6px;
+  border-radius: 5px;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  color: var(--text-muted);
+}
+.cat-stats {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  font-size: 12px;
+  color: var(--text-muted);
+  padding-top: 6px;
+  border-top: 1px solid var(--border);
+}
+.cat-stats b { color: var(--text); }
+
 .empty-hero {
-  background: var(--surface); border: 1px dashed var(--border); border-radius: 10px;
-  padding: 40px 22px; text-align: center;
-  display: flex; flex-direction: column; align-items: center; gap: 10px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  text-align: center;
+  padding: 56px 20px;
+  border-radius: 12px;
+  background: var(--surface);
+  border: 1px dashed var(--border);
 }
+.empty-hero h3 { margin: 0; }
+
+/* Manual Create Modal */
 .modal-bg {
-  position: fixed; inset: 0; z-index: 900; background: rgba(8, 10, 14, 0.72);
+  position: fixed; inset: 0; z-index: 900;
+  background: rgba(8, 10, 14, 0.72);
   display: flex; align-items: center; justify-content: center; padding: 16px;
 }
 .modal-card {
-  width: min(460px, 100%); background: var(--surface); border: 1px solid var(--border);
-  border-radius: 12px; padding: 16px 18px; box-shadow: 0 20px 50px rgba(0, 0, 0, 0.55);
+  width: min(460px, 100%);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 16px 18px;
+  box-shadow: 0 18px 48px rgba(0, 0, 0, 0.55);
 }
 .field { display: flex; flex-direction: column; gap: 4px; }
 .lbl { font-size: 12px; font-weight: 600; color: var(--text-muted); }
-.truncate { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-@media (max-width: 1240px) {
-  .npc-workspace { grid-template-columns: 210px minmax(0, 1fr); }
-  .npc-preview { position: static; max-height: none; grid-column: 1 / -1; }
+
+@media (max-width: 1420px) {
+  .npc-editor-wrap { grid-template-columns: minmax(0, 1fr); }
+  .npc-preview { position: static; max-height: none; }
 }
-@media (max-width: 820px) {
-  .npc-workspace, .npc-workspace.no-preview { grid-template-columns: 1fr; }
-  .npc-sidebar { position: static; max-height: 240px; }
+@media (max-width: 1120px) {
+  .npc-shell { grid-template-columns: minmax(0, 1fr); }
 }
 </style>
