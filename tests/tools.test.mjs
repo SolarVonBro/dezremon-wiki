@@ -60,12 +60,25 @@ const {
 const {
   buildFoundryUpdatePlan, detectDocumentDescriptionTarget, mergeSyncedHtml,
 } = await import('../foundry-module/dezremon-wiki-sync/scripts/foundry-apply.mjs')
+const {
+  buildAbilityRuleElements, compilePf2eNpcToFoundryActor,
+} = await import('../foundry-module/dezremon-wiki-sync/scripts/pf2e-npc-import.mjs')
 
 let passed = 0
 let failed = 0
 function test(name, fn) {
   try {
     fn()
+    passed++
+    console.log('  ✓', name)
+  } catch (e) {
+    failed++
+    console.error('  ✗', name, '\n     ', e?.message ?? e)
+  }
+}
+async function testAsync(name, fn) {
+  try {
+    await fn()
     passed++
     console.log('  ✓', name)
   } catch (e) {
@@ -1230,6 +1243,263 @@ test('PF2e NPC AI Agent tools, JSON extractor, and strict UUID reconciliation', 
   // Equipment auto-resolved Steel Shield UUID by name!
   assert.equal(rec.npc.equipment[0].compendiumUuid, 'Compendium.pf2e.equipment-srd.Item.Yr9yCuJiAlFh3QEB')
   assert.ok(rec.warnings.length >= 2)
+})
+
+await testAsync('Stage 3: Foundry PF2e 6.12.4 Actor compiler (UUID resolution, Aura Rule Elements, prepared slots, auto-equipped gear & privacy isolation)', async () => {
+  const npc = normalizePf2eNpc({
+    ...createDefaultPf2eNpc({ id: 'npc_knight', worldId: 'w_dez', uid: 'u_admin', name: 'Рыцарь-Командор', level: 5, entityId: 'ent_knight' }),
+    nameEn: 'Knight Commander',
+    blurb: 'Закалённый командир крепости',
+    size: 'lg',
+    traits: ['humanoid', 'human'],
+    ac: { value: 23, details: '25 с поднятым щитом' },
+    hp: { max: 85, details: '' },
+    skills: { athletics: { base: 14 }, intimidation: { base: 12 } },
+    lores: [{ id: 'l1', name: 'Военное дело', mod: 11 }],
+    strikes: [
+      {
+        id: 'st1',
+        name: 'Длинный меч',
+        type: 'melee',
+        bonus: 15,
+        traits: ['versatile-p'],
+        damageRolls: [{ damage: '2d8+6', damageType: 'slashing', category: '' }],
+        attackEffects: ['knockdown'],
+      },
+    ],
+    abilities: [
+      {
+        id: 'ab1',
+        name: 'Блок щитом',
+        nameEn: 'Shield Block',
+        slug: 'shield-block',
+        category: 'defensive',
+        actionType: 'reaction',
+        actions: null,
+        traits: [],
+        description: '',
+        compendiumUuid: 'Compendium.pf2e.bestiary-ability-glossary-srd.Item.m4HQ2o5aPxjXf2kY',
+        customized: false,
+        aura: null,
+        rules: [],
+      },
+      {
+        id: 'ab2',
+        name: 'Аура командования',
+        nameEn: 'Commanding Aura',
+        slug: 'commanding-aura',
+        category: 'defensive',
+        actionType: 'passive',
+        actions: null,
+        traits: ['emotion', 'mental'],
+        description: 'Враги в ауре должны пройти спасбросок Воли или стать напуганными 1.',
+        compendiumUuid: null,
+        customized: true,
+        aura: { radius: 15, traits: ['emotion', 'mental'], save: 'will', dc: 21 },
+        rules: [{ key: 'FlatModifier', selector: 'will', value: 1, type: 'status' }],
+      },
+    ],
+    spellcasting: [
+      {
+        id: 'sc1',
+        name: 'Божественные заклинания',
+        tradition: 'divine',
+        castingType: 'prepared',
+        dc: 21,
+        attack: 13,
+        focusPoints: 1,
+        slots: { 1: 2 },
+        spells: [
+          { id: 'sp0', name: 'Направление', nameEn: 'Guidance', rank: 0, compendiumUuid: 'Compendium.pf2e.spells-srd.Item.izcxFQFwf3woCnFs', uses: 1 },
+          { id: 'sp1', name: 'Приказ', nameEn: 'Command', rank: 1, compendiumUuid: 'Compendium.pf2e.spells-srd.Item.aIHY2DArKFweIrpf', uses: 2 },
+        ],
+      },
+    ],
+    equipment: [
+      { id: 'eq1', name: 'Стальной щит', nameEn: 'Steel Shield', itemType: 'shield', quantity: 1, compendiumUuid: 'Compendium.pf2e.equipment-srd.Item.Yr9yCuJiAlFh3QEB' },
+      { id: 'eq2', name: 'Латы', nameEn: 'Full Plate', itemType: 'armor', quantity: 1, compendiumUuid: 'Compendium.pf2e.equipment-srd.Item.plate123' },
+    ],
+    tokenConfig: { ringEnabled: true, ringColor: '#c9a227', disposition: -1, scale: 1.1 },
+    publicNotes: 'Публичный лор командира.',
+    privateNotes: 'Секрет мастера: тайный культист.',
+  })
+
+  // Mock live Foundry compendium resolver
+  const mockDocs = {
+    'Compendium.pf2e.bestiary-ability-glossary-srd.Item.m4HQ2o5aPxjXf2kY': {
+      _id: 'orig123456789012',
+      name: 'Блок щитом',
+      type: 'action',
+      img: 'systems/pf2e/icons/actions/Reaction.webp',
+      system: { actionType: { value: 'reaction' }, rules: [{ key: 'Note', selector: 'ac', text: 'Shield Block' }] },
+    },
+    'Compendium.pf2e.spells-srd.Item.aIHY2DArKFweIrpf': {
+      _id: 'origspell1234567',
+      name: 'Приказ',
+      type: 'spell',
+      img: 'systems/pf2e/icons/spells/command.webp',
+      system: { level: { value: 1 }, traits: { value: ['auditory', 'linguistic', 'mental'] } },
+    },
+    'Compendium.pf2e.equipment-srd.Item.Yr9yCuJiAlFh3QEB': {
+      _id: 'origshield123456',
+      name: 'Стальной щит',
+      type: 'shield',
+      img: 'systems/pf2e/icons/equipment/shields/steel-shield.webp',
+      system: { acBonus: 2, hardness: 5, hp: { value: 20, max: 20 } },
+    },
+  }
+
+  const { actorData, stats } = await compilePf2eNpcToFoundryActor(npc, {
+    portraitPath: 'dezremon-wiki-cache/w_dez/npc-art/img1.webp',
+    tokenPath: 'dezremon-wiki-cache/w_dez/npc-art/tok1.webp',
+    resolveCompendiumItem: async (uuid) => mockDocs[uuid] || null,
+  })
+
+  assert.equal(actorData.type, 'npc')
+  assert.equal(actorData.system._migration.version, 0.935)
+  assert.equal(actorData._stats.systemVersion, '6.12.4')
+  assert.equal(actorData.prototypeToken.width, 2)
+  assert.equal(actorData.prototypeToken.height, 2)
+  assert.equal(actorData.prototypeToken.ring.enabled, true)
+  assert.equal(actorData.prototypeToken.texture.src, 'dezremon-wiki-cache/w_dez/npc-art/tok1.webp')
+  assert.equal(actorData.system.skills.athletics.base, 14)
+  assert.equal(actorData.system.resources.focus.max, 1)
+  assert.equal(actorData.flags['dezremon-wiki-sync'].npcId, 'npc_knight')
+  assert.equal(actorData.flags['dezremon-wiki-sync'].entityId, 'ent_knight')
+
+  // Every embedded item has a valid 16-char _id
+  for (const it of actorData.items) {
+    assert.ok(typeof it._id === 'string' && it._id.length === 16, `Missing valid _id on item ${it.name}`)
+  }
+
+  // Resolved Shield Block preserved its native Rule Element
+  const sb = actorData.items.find((i) => i.name === 'Блок щитом')
+  assert.ok(sb && sb.system.rules.some((r) => r.key === 'Note'))
+  assert.equal(stats.resolvedAbilities, 1)
+  assert.equal(stats.customAbilities, 1)
+  assert.equal(stats.auras, 1)
+
+  // Custom Aura synthesized valid Aura Rule Element + inline @Check + preserved custom FlatModifier
+  const auraAb = actorData.items.find((i) => i.name === 'Аура командования')
+  assert.ok(auraAb.system.traits.value.includes('aura'))
+  assert.ok(auraAb.system.rules.some((r) => r.key === 'Aura' && r.radius === 15))
+  assert.ok(auraAb.system.rules.some((r) => r.key === 'FlatModifier' && r.selector === 'will'))
+  assert.ok(auraAb.system.description.value.includes('@Check[will|dc:21]'))
+  assert.equal(buildAbilityRuleElements(npc.abilities[1])[0].key, 'Aura')
+
+  // Prepared spellcasting entry wired both cantrip slot0 & rank 1 slot1 with exact spell _ids
+  const scEntry = actorData.items.find((i) => i.type === 'spellcastingEntry')
+  const cmdSpell = actorData.items.find((i) => i.type === 'spell' && i.name === 'Приказ')
+  const guidSpell = actorData.items.find((i) => i.type === 'spell' && i.name === 'Направление')
+  assert.ok(scEntry && cmdSpell && guidSpell)
+  assert.equal(cmdSpell.system.location.value, scEntry._id)
+  assert.equal(scEntry.system.slots.slot1.prepared.length, 2)
+  assert.equal(scEntry.system.slots.slot1.prepared[0].id, cmdSpell._id)
+  assert.equal(scEntry.system.slots.slot0.prepared.length, 1)
+  assert.equal(scEntry.system.slots.slot0.max, 1)
+  assert.equal(scEntry.system.slots.slot0.prepared[0].id, guidSpell._id)
+
+  // Shield & armor auto-equipped
+  const shield = actorData.items.find((i) => i.type === 'shield')
+  const armor = actorData.items.find((i) => i.type === 'armor')
+  assert.equal(shield.system.equipped.carryType, 'held')
+  assert.equal(shield.system.equipped.handsHeld, 1)
+  assert.equal(armor.system.equipped.carryType, 'worn')
+  assert.equal(armor.system.equipped.inSlot, true)
+
+  // Strict privacy isolation: buildPlayerSafeDataset MUST NEVER leak pf2eNpcs or pf2eNpcsAccess
+  const pubDs = buildPlayerSafeDataset({
+    schemaVersion: 1,
+    world: { id: 'w_dez', name: 'Дезремон' },
+    entities: [{ id: 'e1', type: 'character', name: 'Публичный', visibility: 'public' }],
+    bodiesById: { e1: '<p>Текст</p>' },
+    secretsById: { e1: { gmNotes: 'Секрет' } },
+    tagsById: {},
+    rows: {},
+    imageMetas: {},
+    imagePaths: {},
+    pf2eNpcsAccess: true,
+    pf2eNpcs: [npc],
+  })
+  assert.equal(pubDs.pf2eNpcs, undefined)
+  assert.equal(pubDs.pf2eNpcsAccess, undefined)
+
+  // Custom Foundry pack UUIDs work in Agent tools & reconciliation
+  const dir = path.join(process.cwd(), 'public/data/pf2e')
+  const customDs = {
+    meta: JSON.parse(fs.readFileSync(path.join(dir, 'npc-meta.json'), 'utf8')),
+    glossary: {
+      ...JSON.parse(fs.readFileSync(path.join(dir, 'npc-glossary.json'), 'utf8')),
+      abilities: [
+        {
+          uuid: 'Compendium.dezremon-materialy-test.abilities.Item.customAb01',
+          id: 'customAb01',
+          pack: 'dezremon-materialy-test.abilities',
+          source: 'custom',
+          slug: 'dread-banner',
+          nameRu: 'Знамя Дезремона',
+          nameEn: 'Dread Banner',
+          category: 'defensive',
+          actionType: 'passive',
+          actions: null,
+          traits: ['aura'],
+          descRu: 'Хоумбрю способность.',
+          hasRules: true,
+        },
+      ],
+    },
+    references: [],
+    spells: [
+      {
+        id: 'customSp01',
+        uuid: 'Compendium.dezremon-materialy-test.spells.Item.customSp01',
+        slug: 'ash-bolt',
+        ru: 'Пепельный заряд',
+        en: 'Ash Bolt',
+        rank: 1,
+        traditions: ['arcane'],
+        traits: ['fire'],
+      },
+    ],
+    items: [
+      {
+        id: 'customEq01',
+        uuid: 'Compendium.dezremon-materialy-test.items.Item.customEq01',
+        slug: 'runic-halberd',
+        ru: 'Рунная алебарда',
+        en: 'Runic Halberd',
+        type: 'weapon',
+        level: 3,
+        traits: ['reach'],
+      },
+    ],
+  }
+  const foundCustomAb = executeAgentTool('search_pf2e_glossary', { query: 'Дезремона', source: 'custom' }, customDs)
+  assert.equal(foundCustomAb.abilities[0].uuid, 'Compendium.dezremon-materialy-test.abilities.Item.customAb01')
+  const foundCustomSp = executeAgentTool('search_pf2e_spells', { query: 'Пепельный' }, customDs)
+  assert.equal(foundCustomSp.spells[0].uuid, 'Compendium.dezremon-materialy-test.spells.Item.customSp01')
+  const foundCustomEq = executeAgentTool('search_pf2e_equipment', { query: 'Рунная' }, customDs)
+  assert.equal(foundCustomEq.items[0].uuid, 'Compendium.dezremon-materialy-test.items.Item.customEq01')
+
+  const customRec = reconcileAgentNpcOutput(
+    {
+      summary: 'Хоумбрю проверка',
+      npc: {
+        name: 'Страж',
+        level: 3,
+        abilities: [{ name: 'Знамя Дезремона', slug: 'dread-banner', compendiumUuid: 'Compendium.dezremon-materialy-test.abilities.Item.customAb01' }],
+        spellcasting: [{ name: 'Магия', tradition: 'arcane', castingType: 'innate', dc: 19, attack: 11, spells: [{ name: 'Пепельный заряд', rank: 1, compendiumUuid: 'Compendium.dezremon-materialy-test.spells.Item.customSp01' }] }],
+        equipment: [{ name: 'Рунная алебарда', itemType: 'weapon', compendiumUuid: 'Compendium.dezremon-materialy-test.items.Item.customEq01' }],
+      },
+    },
+    npc,
+    customDs,
+    { prompt: 'test', model: 'test' },
+  )
+  assert.equal(customRec.npc.abilities[0].compendiumUuid, 'Compendium.dezremon-materialy-test.abilities.Item.customAb01')
+  assert.equal(customRec.npc.spellcasting[0].spells[0].compendiumUuid, 'Compendium.dezremon-materialy-test.spells.Item.customSp01')
+  assert.equal(customRec.npc.equipment[0].compendiumUuid, 'Compendium.dezremon-materialy-test.items.Item.customEq01')
+  assert.equal(customRec.reusedUuidsCount, 3)
 })
 
 console.log(`\n${passed} passed, ${failed} failed`)

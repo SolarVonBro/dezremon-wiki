@@ -21,6 +21,12 @@ import {
 } from './foundry-apply.mjs'
 import { exportEntityToJournal, exportWorldToJournals } from './journal-export.mjs'
 import {
+  buildFoundryCompendiumSnapshot,
+  downloadJsonFile,
+  findImportedFoundryActor,
+  importPf2eNpcIntoFoundry,
+} from './pf2e-npc-import.mjs'
+import {
   buildEntityTree,
   buildSingleEntitySharePayload,
   filterEntities,
@@ -32,6 +38,7 @@ import {
 import {
   clearLocalCache,
   ensureEntityImagesPublic,
+  ensureImageUploadedToFoundry,
   getActiveDataset,
   getGmCredentials,
   getLocalImageUrl,
@@ -43,7 +50,45 @@ import {
 } from './storage.mjs'
 
 let browserInstance = null
+let pf2eNpcDialogInstance = null
 const popoutWindows = new Map() // entityId -> DezremonEntityWindow
+
+/** Strictly checks whether the current user is the admin GM on a PF2e world with synced PF2e NPCs access. */
+function canUsePf2eNpcImport(ds) {
+  return Boolean(game.user?.isGM && game.system?.id === 'pf2e' && ds?.pf2eNpcsAccess === true)
+}
+
+function findLinkedPf2eNpc(ds, entityId) {
+  if (!entityId || !canUsePf2eNpcImport(ds) || !Array.isArray(ds?.pf2eNpcs)) return null
+  return ds.pf2eNpcs.find((n) => n && n.entityId === entityId) || null
+}
+
+function formatNpcImportNotice(npc, res) {
+  const verb = res.updated ? 'обновлён' : 'создан'
+  const parts = []
+  if (res.stats?.resolvedAbilities) parts.push(`компенд. спос.: ${res.stats.resolvedAbilities}`)
+  if (res.stats?.customAbilities) parts.push(`уник. спос.: ${res.stats.customAbilities}`)
+  if (res.stats?.auras) parts.push(`аур: ${res.stats.auras}`)
+  if (res.stats?.resolvedSpells) parts.push(`закл.: ${res.stats.resolvedSpells}`)
+  if (res.stats?.resolvedEquipment) parts.push(`снаряж.: ${res.stats.resolvedEquipment}`)
+  const suffix = parts.length ? ` (${parts.join(', ')})` : ''
+  return `NPC «${npc.name}» (ур. ${npc.level ?? 0}) ${verb} в Foundry${suffix}.`
+}
+
+async function runExportFoundryPacksSnapshot() {
+  if (!game.user?.isGM || game.system?.id !== 'pf2e') return
+  ui.notifications.info('Сканирование кастомных компендиумов PF2e…')
+  try {
+    const snap = await buildFoundryCompendiumSnapshot({ includeSystemPacks: false })
+    downloadJsonFile('foundry-pf2e-packs-snapshot.json', snap)
+    const c = snap.counts
+    ui.notifications.info(
+      `Слепок сохранён (паков: ${snap.packs.length} — спос.: ${c.abilities}, закл.: ${c.spells}, предм.: ${c.equipment}, эфф.: ${c.effects}). Загрузите файл в ИИ-агенте на сайте.`,
+    )
+  } catch (err) {
+    ui.notifications.error(`Ошибка экспорта слепка паков: ${err?.message || err}`)
+  }
+}
 
 /** Wraps an HTML string into a trimmed jQuery root so html[0] is ALWAYS an HTMLElement (never a whitespace Text node). */
 function makeRoot(htmlStr) {
@@ -224,6 +269,8 @@ export class DezremonEntityWindow extends Application {
     let hasImage = Boolean(this.sharedPayload?.imagePath)
     let imageSrc = this.sharedPayload?.imagePath || ''
     let siteHref = ''
+    let linkedNpc = null
+    let existingActor = null
 
     if (this.sharedPayload) {
       bodyHtml = this.sharedPayload.html
@@ -243,6 +290,10 @@ export class DezremonEntityWindow extends Application {
         imageSrc = e.imageId ? (ds.imagePaths?.[e.imageId] || '') : ''
         hasImage = Boolean(e.imageId)
         siteHref = `${(ds.siteUrl || FIREBASE_CONFIG.defaultSiteUrl).replace(/\/?$/, '/')}#/w/${ds.world.id}/e/${e.id}`
+        if (isGM) {
+          linkedNpc = findLinkedPf2eNpc(ds, e.id)
+          if (linkedNpc) existingActor = findImportedFoundryActor(linkedNpc.id, linkedNpc.entityId)
+        }
       }
     }
 
@@ -251,6 +302,7 @@ export class DezremonEntityWindow extends Application {
           <button type="button" class="dw-btn dw-btn-primary" data-act="share-all"><i class="fas fa-eye"></i> Показать всем игрокам</button>
           <button type="button" class="dw-btn" data-act="share-pick"><i class="fas fa-user-check"></i> Выбрать игроков…</button>
           <button type="button" class="dw-btn" data-act="apply-foundry" title="Добавить описание в лист актёра, предмета или журнала Foundry"><i class="fas fa-user-edit"></i> В лист Foundry</button>
+          ${linkedNpc ? `<button type="button" class="dw-btn dw-btn-pf2e" data-act="import-pf2e-npc" title="Создать/обновить автоматизированного актёра PF2e в Foundry"><i class="fas fa-dragon"></i> ${existingActor ? 'Обновить NPC' : 'Импорт NPC'} (ур. ${linkedNpc.level ?? 0})</button>` : ''}
           <button type="button" class="dw-btn" data-act="chat"><i class="fas fa-comment"></i> В чат</button>
           ${hasImage ? '<button type="button" class="dw-btn" data-act="image"><i class="fas fa-image"></i> Картинка</button>' : ''}
           ${siteHref ? `<a class="dw-btn" href="${escapeHtml(siteHref)}" target="_blank" rel="noopener"><i class="fas fa-external-link-alt"></i> На сайте</a>` : ''}
@@ -258,7 +310,7 @@ export class DezremonEntityWindow extends Application {
       : ''
 
     const wrapper = makeRoot(`<div class="dw-popout-root">${actions}<div class="dw-popout-scroll">${bodyHtml}</div></div>`)
-    this._meta = { entityName, worldId, imageSrc }
+    this._meta = { entityName, worldId, imageSrc, linkedNpcId: linkedNpc?.id || null }
     return wrapper
   }
 
@@ -272,6 +324,25 @@ export class DezremonEntityWindow extends Application {
     root.querySelector('[data-act="share-all"]')?.addEventListener('click', () => void shareEntityToPlayers(this.entityId))
     root.querySelector('[data-act="share-pick"]')?.addEventListener('click', () => openSelectPlayersDialog(this.entityId, this._meta?.entityName || ''))
     root.querySelector('[data-act="apply-foundry"]')?.addEventListener('click', () => void openApplyToFoundryDialog(this.entityId, { playerPreview: this.forcePlayerView }))
+    root.querySelector('[data-act="import-pf2e-npc"]')?.addEventListener('click', async (ev) => {
+      const btn = ev.currentTarget
+      const ds = await loadDataset()
+      const npc = findLinkedPf2eNpc(ds, this.entityId)
+      if (!npc) return
+      btn.disabled = true
+      try {
+        const res = await importPf2eNpcIntoFoundry(ds, npc, {
+          ensureImagePath: ensureImageUploadedToFoundry,
+          updateExisting: true,
+          openSheet: true,
+        })
+        ui.notifications.info(formatNpcImportNotice(npc, res))
+        this.render(false)
+      } catch (err) {
+        ui.notifications.error(`Ошибка импорта NPC: ${err?.message || err}`)
+        btn.disabled = false
+      }
+    })
     root.querySelector('[data-act="chat"]')?.addEventListener('click', () => void postEntityToChat(this.entityId))
     root.querySelector('[data-act="image"]')?.addEventListener('click', async () => {
       const ds = await loadDataset()
@@ -413,6 +484,11 @@ export class DezremonWikiBrowser extends Application {
 
           <div class="dw-top-actions">
             ${isGM ? `
+              ${canUsePf2eNpcImport(ds) && !this.playerPreview ? `
+                <button type="button" class="dw-btn dw-btn-pf2e" data-act="pf2e-npcs" title="Импорт NPC Pathfinder 2e в Foundry и слепок кастомных паков">
+                  <i class="fas fa-dragon"></i> NPC PF2e (${(ds.pf2eNpcs || []).length})
+                </button>
+              ` : ''}
               <button type="button" class="dw-btn ${this.playerPreview ? 'dw-btn-accent' : ''}" data-act="toggle-preview" title="Посмотреть глазами игрока (скрыть секреты)">
                 <i class="fas ${this.playerPreview ? 'fa-eye-slash' : 'fa-eye'}"></i> ${this.playerPreview ? 'Глазами игрока' : 'Режим ГМ'}
               </button>
@@ -518,6 +594,7 @@ export class DezremonWikiBrowser extends Application {
     })
 
     // Top bar actions
+    root.querySelector('[data-act="pf2e-npcs"]')?.addEventListener('click', () => void openPf2eNpcDialog())
     root.querySelector('[data-act="toggle-preview"]')?.addEventListener('click', () => {
       this.playerPreview = !this.playerPreview
       this.render(false)
@@ -733,6 +810,12 @@ export class DezremonWikiBrowser extends Application {
 
     const revealed = new Set(getRevealedIds())
     const isGmView = this._isGmView()
+    const pf2eNpcByEnt = new Map()
+    if (isGmView && canUsePf2eNpcImport(ds)) {
+      for (const n of ds.pf2eNpcs || []) {
+        if (n?.entityId) pf2eNpcByEnt.set(n.entityId, n)
+      }
+    }
     const renderItem = (e, depth = 0, hasKids = false) => {
       const def = getTypeDef(e.type, ds.world?.customTypes)
       const thumb = e.imageId ? (ds.imageMetas?.[e.imageId]?.thumb || ds.imagePaths?.[e.imageId] || '') : ''
@@ -740,6 +823,7 @@ export class DezremonWikiBrowser extends Application {
       const isRev = isSecret && revealed.has(e.id)
       const collapsed = this.collapsedNodes.has(e.id)
       const indent = depth * 14
+      const linkedNpc = pf2eNpcByEnt.get(e.id)
       return `
         <div class="dw-row ${this.selectedEntityId === e.id ? 'on' : ''}" data-select-id="${escapeHtml(e.id)}" style="padding-left:${8 + indent}px">
           ${hasKids
@@ -752,6 +836,7 @@ export class DezremonWikiBrowser extends Application {
             <div class="dw-row-name">${escapeHtml(e.name)}</div>
             <div class="dw-row-sub">${escapeHtml(e.kind || def.label)}</div>
           </div>
+          ${linkedNpc ? `<span class="dw-badge-pf2e" title="Привязан чарник PF2e NPC (ур. ${linkedNpc.level ?? 0})">PF2e ${linkedNpc.level ?? 0}</span>` : ''}
           ${isGmView && isSecret ? `<span class="dw-row-lock ${isRev ? 'revealed' : ''}" title="${isRev ? 'Открыто игрокам в Foundry' : 'Только мастер'}"><i class="fas ${isRev ? 'fa-eye' : 'fa-lock'}"></i></span>` : ''}
         </div>
       `
@@ -835,6 +920,8 @@ export class DezremonWikiBrowser extends Application {
     const isMasterOnly = !isPlayerVisibleRow(e)
     const isRev = revealed.has(e.id)
     const siteHref = `${(ds.siteUrl || FIREBASE_CONFIG.defaultSiteUrl).replace(/\/?$/, '/')}#/w/${ds.world.id}/e/${e.id}`
+    const linkedNpc = isGmView ? findLinkedPf2eNpc(ds, e.id) : null
+    const existingNpcActor = linkedNpc ? findImportedFoundryActor(linkedNpc.id, linkedNpc.entityId) : null
 
     // Breadcrumbs
     const byId = new Map(ds.entities.map((x) => [x.id, x]))
@@ -870,6 +957,11 @@ export class DezremonWikiBrowser extends Application {
           <button type="button" class="dw-btn" data-ent-act="apply-foundry" title="Добавить описание в лист персонажа, НПС, предмета или журнала Foundry">
             <i class="fas fa-user-edit"></i> В лист Foundry
           </button>
+          ${linkedNpc ? `
+            <button type="button" class="dw-btn dw-btn-pf2e" data-ent-act="import-pf2e-npc" title="Создать/обновить автоматизированного актёра PF2e в Foundry со способностями, аурами, атаками и артом">
+              <i class="fas fa-dragon"></i> ${existingNpcActor ? 'Обновить NPC' : 'Импорт NPC'} (ур. ${linkedNpc.level ?? 0})
+            </button>
+          ` : ''}
           <button type="button" class="dw-btn" data-ent-act="chat" title="Отправить карточку в чат Foundry">
             <i class="fas fa-comment"></i> В чат
           </button>
@@ -913,6 +1005,24 @@ export class DezremonWikiBrowser extends Application {
     barSlot.querySelector('[data-ent-act="share-all"]')?.addEventListener('click', () => void shareEntityToPlayers(e.id))
     barSlot.querySelector('[data-ent-act="share-pick"]')?.addEventListener('click', () => openSelectPlayersDialog(e.id, e.name))
     barSlot.querySelector('[data-ent-act="apply-foundry"]')?.addEventListener('click', () => void openApplyToFoundryDialog(e.id, { playerPreview: this.playerPreview }))
+    barSlot.querySelector('[data-ent-act="import-pf2e-npc"]')?.addEventListener('click', async (ev) => {
+      if (!linkedNpc) return
+      const btn = ev.currentTarget
+      btn.disabled = true
+      try {
+        const res = await importPf2eNpcIntoFoundry(ds, linkedNpc, {
+          ensureImagePath: ensureImageUploadedToFoundry,
+          updateExisting: true,
+          openSheet: true,
+        })
+        ui.notifications.info(formatNpcImportNotice(linkedNpc, res))
+        this._refreshReader()
+        if (pf2eNpcDialogInstance?.rendered) pf2eNpcDialogInstance.render(false)
+      } catch (err) {
+        ui.notifications.error(`Ошибка импорта NPC: ${err?.message || err}`)
+        btn.disabled = false
+      }
+    })
     barSlot.querySelector('[data-ent-act="chat"]')?.addEventListener('click', () => void postEntityToChat(e.id))
     barSlot.querySelector('[data-ent-act="popout"]')?.addEventListener('click', () => void openEntityWindow(e.id, { forcePlayerView: this.playerPreview }))
     barSlot.querySelector('[data-ent-act="image"]')?.addEventListener('click', async () => {
@@ -1094,6 +1204,8 @@ export class DezremonConfigDialog extends FormApplication {
     const stripInlineColors = game.settings.get(MODULE_ID, 'stripInlineColors') !== false
     const allowPlayersBrowse = game.settings.get(MODULE_ID, 'allowPlayersBrowse') !== false
     const meta = getSyncMeta()
+    const activeDs = getActiveDataset()
+    const showPf2eAdminTools = canUsePf2eNpcImport(activeDs)
 
     const $form = makeRoot(`
       <form class="dw-config-form" onsubmit="return false">
@@ -1137,6 +1249,17 @@ export class DezremonConfigDialog extends FormApplication {
           ${meta.worldName ? `Последняя синхронизация: <b>${escapeHtml(meta.worldName)}</b> (${meta.entityCount || 0} сущностей · ${escapeHtml(formatSyncTime(meta.syncedAt))})` : 'Синхронизация ещё не запускалась.'}
         </div>
 
+        ${showPf2eAdminTools ? `
+          <div class="dw-cfg-card">
+            <h3><i class="fas fa-dragon"></i> PF2e NPC Studio (кастомные паки Foundry)</h3>
+            <p class="dw-cfg-hint">Выгрузите JSON-слепок ваших установленных кастомных/хоумбрю компендиумов PF2e (например, <code>dezremon-materialy-test</code>) и загрузите его во вкладке «API» ИИ-агента на сайте, чтобы агент знал точные UUID ваших способностей и предметов.</p>
+            <div class="dw-cfg-footer">
+              <button type="button" class="dw-btn dw-btn-pf2e" data-act="export-pf2e-packs"><i class="fas fa-download"></i> Скачать слепок паков PF2e (JSON)</button>
+              <button type="button" class="dw-btn" data-act="open-pf2e-npcs"><i class="fas fa-users-cog"></i> Импорт NPC (${(activeDs?.pf2eNpcs || []).length})</button>
+            </div>
+          </div>
+        ` : ''}
+
         <div class="dw-cfg-footer">
           <button type="button" class="dw-btn dw-btn-primary" data-act="save-sync"><i class="fas fa-sync-alt"></i> Сохранить и синхронизировать</button>
           <button type="button" class="dw-btn" data-act="save-only"><i class="fas fa-save"></i> Сохранить</button>
@@ -1169,6 +1292,14 @@ export class DezremonConfigDialog extends FormApplication {
       ev.preventDefault()
       await clearLocalCache()
       ui.notifications.info('Локальный кэш Вики очищен.')
+    })
+    root.querySelector('[data-act="export-pf2e-packs"]')?.addEventListener('click', (ev) => {
+      ev.preventDefault()
+      void runExportFoundryPacksSnapshot()
+    })
+    root.querySelector('[data-act="open-pf2e-npcs"]')?.addEventListener('click', (ev) => {
+      ev.preventDefault()
+      void openPf2eNpcDialog()
     })
   }
 
@@ -1593,4 +1724,235 @@ export async function openApplyToFoundryDialog(entityId, { playerPreview = false
   const dlg = new DezremonApplyDialog({ dataset, entityId, playerPreview })
   dlg.render(true)
   return dlg
+}
+
+// =====================================================================================
+// 5. Admin-only PF2e NPC Automated Importer & Custom Pack Snapshot Dialog
+//    Strictly hidden from players and non-admin GMs (requires `ds.pf2eNpcsAccess === true`).
+// =====================================================================================
+
+export class DezremonPf2eNpcDialog extends Application {
+  constructor() {
+    super({ id: 'dezremon-pf2e-npcs' })
+    this.query = ''
+    this.busy = false
+    this.statusText = ''
+  }
+
+  static get defaultOptions() {
+    const w = typeof window !== 'undefined' ? Math.max(540, Math.min(720, window.innerWidth - 120)) : 700
+    const h = typeof window !== 'undefined' ? Math.max(460, Math.min(640, window.innerHeight - 100)) : 600
+    return foundry.utils.mergeObject(super.defaultOptions, {
+      classes: ['dw-app', 'dw-npc-win'],
+      title: 'Импорт NPC Pathfinder 2e — Вики',
+      width: w,
+      height: h,
+      resizable: true,
+      minimizable: true,
+      popOut: true,
+    })
+  }
+
+  async _renderInner() {
+    const ds = await loadDataset()
+    if (!canUsePf2eNpcImport(ds)) {
+      return makeRoot('<div class="dw-empty">Раздел недоступен.</div>')
+    }
+    const npcs = Array.isArray(ds.pf2eNpcs) ? ds.pf2eNpcs : []
+    return makeRoot(`
+      <div class="dw-npc-root">
+        <div class="dw-npc-head">
+          <div class="dw-npc-bar">
+            <div class="dw-npc-title">
+              <i class="fas fa-dragon"></i>
+              <b>NPC Pathfinder 2e — ${escapeHtml(ds.world?.name || 'Вики')}</b>
+              <span class="dw-badge">${npcs.length}</span>
+            </div>
+            <div class="dw-npc-actions">
+              <button type="button" class="dw-btn dw-btn-primary" data-act="import-all" ${this.busy || !npcs.length ? 'disabled' : ''} title="Импортировать или обновить всех синхронизированных NPC в папку актёров">
+                <i class="fas fa-file-import"></i> Импортировать всех
+              </button>
+              <button type="button" class="dw-btn" data-act="export-packs" ${this.busy ? 'disabled' : ''} title="Скачать JSON-слепок кастомных/хоумбрю паков Foundry для ИИ-агента на сайте">
+                <i class="fas fa-download"></i> Слепок паков (JSON)
+              </button>
+            </div>
+          </div>
+          <div class="dw-search-box">
+            <i class="fas fa-search"></i>
+            <input type="search" class="dw-search-input dw-npc-search" value="${escapeHtml(this.query)}" placeholder="Поиск NPC по имени, уровню, роли, признакам…" autocomplete="off" />
+          </div>
+          <div class="dw-npc-status" data-slot="npc-status" style="${this.statusText ? '' : 'display:none'}">${escapeHtml(this.statusText)}</div>
+        </div>
+        <div class="dw-npc-list" data-slot="npc-list"></div>
+      </div>
+    `)
+  }
+
+  activateListeners(html) {
+    super.activateListeners(html)
+    const root = rootEl(html, this.element?.[0])
+    if (!root) return
+    this._root = root
+
+    const searchInput = root.querySelector('.dw-npc-search')
+    searchInput?.addEventListener('input', () => {
+      this.query = searchInput.value
+      this._refreshList()
+    })
+    root.querySelector('[data-act="export-packs"]')?.addEventListener('click', () => void runExportFoundryPacksSnapshot())
+    root.querySelector('[data-act="import-all"]')?.addEventListener('click', () => void this._importAll())
+
+    this._refreshList()
+  }
+
+  _setStatus(text) {
+    this.statusText = text || ''
+    const el = this._root?.querySelector('[data-slot="npc-status"]')
+    if (!el) return
+    el.textContent = this.statusText
+    el.style.display = this.statusText ? '' : 'none'
+  }
+
+  _refreshList() {
+    const slot = this._root?.querySelector('[data-slot="npc-list"]')
+    const ds = getActiveDataset()
+    if (!slot || !canUsePf2eNpcImport(ds)) return
+
+    const q = this.query.trim().toLowerCase().replace(/ё/g, 'е')
+    const list = (ds.pf2eNpcs || []).filter((n) => {
+      if (!q) return true
+      const hay = `${n.name || ''} ${n.nameEn || ''} ${n.blurb || ''} ${n.level ?? ''} ${(n.traits || []).join(' ')}`.toLowerCase().replace(/ё/g, 'е')
+      return hay.includes(q)
+    })
+
+    if (!list.length) {
+      slot.innerHTML = `<div class="dw-side-empty">${(ds.pf2eNpcs || []).length ? 'Ничего не найдено.' : 'В этом мире пока нет чарников PF2e NPC. Создайте их в Конструкторе NPC на сайте и нажмите «Синхронизировать».'}</div>`
+      return
+    }
+
+    slot.innerHTML = list.map((n) => {
+      const existing = findImportedFoundryActor(n.id, n.entityId)
+      const imgId = n.portraitImageId || n.tokenImageId
+      const thumb = imgId ? (ds.imageMetas?.[imgId]?.thumb || ds.imagePaths?.[imgId] || '') : ''
+      const strikeCnt = Array.isArray(n.strikes) ? n.strikes.length : 0
+      const abCnt = Array.isArray(n.abilities) ? n.abilities.length : 0
+      const spellCnt = Array.isArray(n.spellcasting) ? n.spellcasting.reduce((s, e) => s + (e?.spells?.length || 0), 0) : 0
+      const metaParts = [
+        `КБ ${n.ac?.value ?? 10}`,
+        `ХП ${n.hp?.max ?? 10}`,
+        `Ударов: ${strikeCnt}`,
+        `Спос.: ${abCnt}`,
+        spellCnt ? `Закл.: ${spellCnt}` : '',
+      ].filter(Boolean).join(' · ')
+
+      return `
+        <div class="dw-npc-row" data-npc-id="${escapeHtml(n.id)}">
+          ${thumb
+            ? `<img class="dw-npc-thumb" src="${escapeHtml(thumb)}" alt="" loading="lazy" />`
+            : '<span class="dw-npc-ico"><i class="fas fa-dragon"></i></span>'}
+          <div class="dw-npc-info">
+            <div class="dw-npc-top">
+              <span class="dw-npc-name">${escapeHtml(n.name || 'NPC')}</span>
+              <span class="dw-badge-pf2e">Ур. ${n.level ?? 0}</span>
+              ${existing ? '<span class="dw-badge dw-badge-ok">В Foundry</span>' : '<span class="dw-badge">Новый</span>'}
+            </div>
+            ${n.blurb ? `<div class="dw-npc-blurb">${escapeHtml(n.blurb)}</div>` : ''}
+            <div class="dw-npc-meta">${escapeHtml(metaParts)}</div>
+          </div>
+          <div class="dw-npc-row-btns">
+            ${existing ? `<button type="button" class="dw-btn" data-open-actor="${escapeHtml(existing.id)}" title="Открыть лист актёра в Foundry"><i class="fas fa-external-link-alt"></i></button>` : ''}
+            <button type="button" class="dw-btn ${existing ? '' : 'dw-btn-primary'}" data-import-npc="${escapeHtml(n.id)}" ${this.busy ? 'disabled' : ''}>
+              <i class="fas ${existing ? 'fa-sync-alt' : 'fa-file-import'}"></i> ${existing ? 'Обновить' : 'Импорт'}
+            </button>
+          </div>
+        </div>
+      `
+    }).join('')
+
+    slot.querySelectorAll('[data-open-actor]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const aid = btn.getAttribute('data-open-actor')
+        const actor = aid ? game.actors?.get(aid) : null
+        actor?.sheet?.render(true)
+      })
+    })
+    slot.querySelectorAll('[data-import-npc]').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        const nid = btn.getAttribute('data-import-npc')
+        const npc = (ds.pf2eNpcs || []).find((x) => x.id === nid)
+        if (!npc || this.busy) return
+        this.busy = true
+        btn.disabled = true
+        this._setStatus(`Импорт «${npc.name}» (подстановка UUID, способностей и арта)…`)
+        try {
+          const res = await importPf2eNpcIntoFoundry(ds, npc, {
+            ensureImagePath: ensureImageUploadedToFoundry,
+            updateExisting: true,
+            openSheet: true,
+          })
+          ui.notifications.info(formatNpcImportNotice(npc, res))
+          this._setStatus(formatNpcImportNotice(npc, res))
+          if (browserInstance?.rendered) browserInstance._refreshReader()
+        } catch (err) {
+          const msg = `Ошибка импорта «${npc.name}»: ${err?.message || err}`
+          ui.notifications.error(msg)
+          this._setStatus(msg)
+        } finally {
+          this.busy = false
+          this._refreshList()
+        }
+      })
+    })
+  }
+
+  async _importAll() {
+    const ds = getActiveDataset()
+    if (!canUsePf2eNpcImport(ds) || this.busy) return
+    const list = ds.pf2eNpcs || []
+    if (!list.length) return
+    this.busy = true
+    this._refreshList()
+    let created = 0
+    let updated = 0
+    let failed = 0
+    for (let i = 0; i < list.length; i++) {
+      const npc = list[i]
+      this._setStatus(`Импорт ${i + 1}/${list.length}: ${npc.name}…`)
+      try {
+        const res = await importPf2eNpcIntoFoundry(ds, npc, {
+          ensureImagePath: ensureImageUploadedToFoundry,
+          updateExisting: true,
+          openSheet: false,
+        })
+        if (res.updated) updated++
+        else created++
+      } catch (err) {
+        failed++
+        console.error(`[${MODULE_ID}] Failed to import PF2e NPC ${npc.name}:`, err)
+      }
+    }
+    const summary = `Импорт завершён: создано ${created}, обновлено ${updated}${failed ? `, ошибок: ${failed}` : ''}.`
+    ui.notifications.info(summary)
+    this._setStatus(summary)
+    this.busy = false
+    this._refreshList()
+    if (browserInstance?.rendered) browserInstance._refreshReader()
+  }
+
+  async close(options) {
+    pf2eNpcDialogInstance = null
+    return super.close(options)
+  }
+}
+
+export async function openPf2eNpcDialog() {
+  const ds = await loadDataset()
+  if (!canUsePf2eNpcImport(ds)) return null
+  if (pf2eNpcDialogInstance && pf2eNpcDialogInstance.rendered) {
+    pf2eNpcDialogInstance.render(true, { focus: true })
+    return pf2eNpcDialogInstance
+  }
+  pf2eNpcDialogInstance = new DezremonPf2eNpcDialog()
+  pf2eNpcDialogInstance.render(true)
+  return pf2eNpcDialogInstance
 }

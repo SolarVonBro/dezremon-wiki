@@ -24,6 +24,7 @@ import type { Pf2eNpc } from '@/model/pf2eNpc'
 import type { Entity, World } from '@/model/types'
 import type { Pf2eItemIndex, Pf2eSpellIndex } from '@/model/pf2e'
 import type { TableKey } from '@/data/pf2eNpcTables'
+import { buildFoundryActorExportJson } from '@/data/pf2eNpcFoundry'
 import { randomId } from '@/data/util'
 import Pf2eNpcEditor from '@/components/pf2eNpc/Pf2eNpcEditor.vue'
 import Pf2eNpcStatblockPreview from '@/components/pf2eNpc/Pf2eNpcStatblockPreview.vue'
@@ -516,6 +517,29 @@ function onUndoAgent() {
   dirty.value = true
   toast.info('Откачено к состоянию до запуска ИИ-агента')
 }
+
+async function onExportFoundryJson() {
+  if (!draft.value) return
+  try {
+    const actorJson = await buildFoundryActorExportJson(draft.value)
+    const slug = (draft.value.nameEn || draft.value.name || 'npc')
+      .toLowerCase()
+      .replace(/[^a-z0-9а-яё]+/gi, '-')
+      .replace(/^-+|-+$/g, '') || 'pf2e-npc'
+    const blob = new Blob([JSON.stringify(actorJson, null, 2)], { type: 'application/json;charset=utf-8' })
+    const url = URL.createObjectURL(blob)
+    const a = document.createElement('a')
+    a.href = url
+    a.download = `fvtt-Actor-${slug}.json`
+    document.body.appendChild(a)
+    a.click()
+    a.remove()
+    setTimeout(() => URL.revokeObjectURL(url), 1000)
+    toast.success(`JSON актёра «${draft.value.name}» выгружен (для полной подстановки UUID и арта лучше импортировать через модуль в Foundry).`)
+  } catch (e: any) {
+    toast.error('Ошибка экспорта Foundry JSON: ' + (e?.message ?? e))
+  }
+}
 </script>
 
 <template>
@@ -624,6 +648,7 @@ function onUndoAgent() {
           @open-browser="openBrowser"
           @open-agent="agentOpen = true"
           @undo-agent="onUndoAgent"
+          @export-foundry="onExportFoundryJson"
         />
       </main>
 

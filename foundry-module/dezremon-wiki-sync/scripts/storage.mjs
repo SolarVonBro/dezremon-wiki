@@ -423,6 +423,35 @@ export async function ensureEntityImagesPublic(dataset, entityId) {
   }
 }
 
+/**
+ * Ensures a single image (including master-only NPC portraits & tokens) is uploaded to Foundry Data
+ * so `Actor.img` and `prototypeToken.texture.src` render reliably for everyone in Foundry scenes.
+ */
+export async function ensureImageUploadedToFoundry(dataset, imageId) {
+  if (!game.user?.isGM || !dataset?.world?.id || !imageId) return ''
+  if (dataset.imagePaths?.[imageId]) return dataset.imagePaths[imageId]
+  const worldId = dataset.world.id
+  const artDir = `${CACHE_DIR_ROOT}/${worldId}/npc-art`
+  await ensureFoundryDir(artDir)
+  const existing = await browseExistingImages(artDir)
+  if (existing.has(imageId)) return existing.get(imageId)
+
+  const meta = dataset.imageMetas?.[imageId]
+  let blob = await getLocalImageBlob(worldId, imageId)
+  if (!blob && meta) {
+    try {
+      const { refreshToken } = getGmCredentials()
+      const { idToken } = await getFreshAuth(refreshToken)
+      const dl = await downloadWorldImageBlob(worldId, meta, idToken)
+      blob = dl.blob
+      await saveLocalImageBlob(worldId, imageId, blob)
+    } catch { /* ignore */ }
+  }
+  if (!blob) return ''
+  const ext = extFromMime(meta?.mime || blob.type)
+  return uploadToFoundry(artDir, `${imageId}.${ext}`, blob, meta?.mime || blob.type || 'image/webp')
+}
+
 /** Toggles whether a master-only entity is visible to players in Foundry's Wiki Browser and republishes public-data.json. */
 export async function toggleEntityRevealed(entityId) {
   if (!game.user?.isGM) return false

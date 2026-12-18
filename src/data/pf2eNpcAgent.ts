@@ -11,6 +11,7 @@ import { ensureNpcGlossary, ensureNpcMeta, ensureNpcReferences } from './pf2eNpc
 import { ensurePf2eItems, ensurePf2eSpells } from './pf2eCatalog'
 import { imageBlob } from './images'
 import { readCharacterAgentContext, type CharacterAgentContext } from './pf2eNpcs'
+import { loadCustomFoundrySnapshot } from './pf2eNpcFoundry'
 import {
   DEFAULT_PF2E_NPC_SYSTEM_PROMPT,
   PF2E_AGENT_TOOL_DEFS,
@@ -18,7 +19,9 @@ import {
   extractAgentJson,
   reconcileAgentNpcOutput,
   type AgentDatasets,
+  type AgentItemRecord,
   type AgentReconcileResult,
+  type AgentSpellRecord,
 } from './pf2eNpcAgentPrompt'
 
 export type AgentProvider = 'gemini' | 'openrouter' | 'custom'
@@ -428,14 +431,75 @@ export function buildUserPromptMessage(opts: {
 }
 
 export async function loadAllAgentDatasets(): Promise<AgentDatasets> {
-  const [meta, glossary, references, spells, items] = await Promise.all([
+  const [meta, baseGlossary, references, baseSpells, baseItems] = await Promise.all([
     ensureNpcMeta(),
     ensureNpcGlossary(),
     ensureNpcReferences(),
     ensurePf2eSpells(),
     ensurePf2eItems(),
   ])
-  return { meta, glossary, references, spells, items }
+
+  const customSnap = loadCustomFoundrySnapshot()
+  if (!customSnap) {
+    return { meta, glossary: baseGlossary, references, spells: baseSpells, items: baseItems }
+  }
+
+  const seenAb = new Set(baseGlossary.abilities.map((a) => a.uuid))
+  const extraAbilities = (customSnap.abilities || [])
+    .filter((a) => a?.uuid && !seenAb.has(a.uuid))
+    .map((a) => ({ ...a, source: 'custom' as const }))
+
+  const seenEff = new Set(baseGlossary.effects.map((e) => e.uuid))
+  const extraEffects = (customSnap.effects || []).filter((e) => e?.uuid && !seenEff.has(e.uuid))
+
+  const spells: AgentSpellRecord[] = [
+    ...baseSpells,
+    ...(customSnap.spells || []).map((s) => ({
+      id: s.id,
+      uuid: s.uuid,
+      slug: s.slug,
+      en: s.nameEn || s.nameRu,
+      ru: s.nameRu || s.nameEn,
+      rank: Number(s.rank) || 0,
+      traditions: (Array.isArray(s.traditions) ? s.traditions : []) as AgentSpellRecord['traditions'],
+      traits: Array.isArray(s.traits) ? s.traits : [],
+    })),
+  ]
+
+  const items: AgentItemRecord[] = [
+    ...baseItems,
+    ...(customSnap.equipment || []).map((it) => ({
+      id: it.id,
+      uuid: it.uuid,
+      slug: it.slug,
+      en: it.nameEn || it.nameRu,
+      ru: it.nameRu || it.nameEn,
+      type: (it.itemType || 'equipment') as AgentItemRecord['type'],
+      level: Number(it.level) || 0,
+      traits: Array.isArray(it.traits) ? it.traits : [],
+    })),
+  ]
+
+  const c = customSnap.counts || {
+    abilities: extraAbilities.length,
+    spells: customSnap.spells?.length || 0,
+    equipment: customSnap.equipment?.length || 0,
+    effects: extraEffects.length,
+  }
+  const customPackSummary = `Паков: ${customSnap.packs?.length || 0} (спос. +${c.abilities}, закл. +${c.spells}, предм. +${c.equipment}, эфф. +${c.effects})`
+
+  return {
+    meta,
+    glossary: {
+      ...baseGlossary,
+      abilities: [...baseGlossary.abilities, ...extraAbilities],
+      effects: [...baseGlossary.effects, ...extraEffects],
+    },
+    references,
+    spells,
+    items,
+    customPackSummary,
+  }
 }
 
 /** Quick connectivity check for the configured provider, API key, and model (with 25s timeout & cancel support). */
@@ -535,6 +599,9 @@ export async function runPf2eNpcAgent(opts: {
 
   pushStep('info', 'Загрузка базы PF2e 6.12.4 (таблицы GM Core, глоссарий, NPC Core, заклинания, предметы)…')
   const datasets = opts.datasets ?? (await loadAllAgentDatasets())
+  if (datasets.customPackSummary) {
+    pushStep('info', 'Подключён слепок кастомных паков Foundry (UUID)', datasets.customPackSummary)
+  }
 
   // Load linked Wiki character context & portrait art if enabled
   let wikiContext: CharacterAgentContext | null = null

@@ -28,12 +28,21 @@ import {
 } from '../model/pf2eNpc'
 import { randomId } from './util'
 
+export type AgentSpellRecord = Pick<Pf2eSpellIndex, 'id' | 'slug' | 'en' | 'ru' | 'rank' | 'traditions' | 'traits'> & {
+  uuid?: string
+}
+
+export type AgentItemRecord = Pick<Pf2eItemIndex, 'id' | 'slug' | 'en' | 'ru' | 'type' | 'level' | 'traits'> & {
+  uuid?: string
+}
+
 export interface AgentDatasets {
   meta: Pf2eNpcMeta
   glossary: Pf2eNpcGlossary
   references: Pf2eReferenceNpc[]
-  spells: Pf2eSpellIndex[]
-  items: Pf2eItemIndex[]
+  spells: AgentSpellRecord[]
+  items: AgentItemRecord[]
+  customPackSummary?: string
 }
 
 export const DEFAULT_PF2E_NPC_SYSTEM_PROMPT = `Ты — ведущий геймдизайнер Pathfinder 2e (Remaster, актуальная редакция с Player Core 1 & 2, GM Core, Monster Core, NPC Core, War of Immortals, Howl of the Wild, Rage of Elements, Dark Archive Remastered, Impossible Magic) и эксперт по автоматизации в Foundry VTT (система pf2e 6.12.4).
@@ -181,12 +190,12 @@ export const PF2E_AGENT_TOOL_DEFS: AgentToolDeclaration[] = [
   },
   {
     name: 'search_pf2e_glossary',
-    description: 'Ищет официальные переиспользуемые способности PF2e 6.12.4 (bestiary-ability-glossary-srd, bestiary-family-ability-glossary, actions) и возвращает их точные Foundry UUID, типы действий, признаки и описания.',
+    description: 'Ищет официальные и подключённые кастомные переиспользуемые способности PF2e 6.12.4 (bestiary-ability-glossary-srd, bestiary-family-ability-glossary, actions и кастомные паки Foundry, если загружен слепок) и возвращает их точные Foundry UUID, типы действий, признаки и описания.',
     parameters: {
       type: 'object',
       properties: {
         query: { type: 'string', description: 'Название или ключевые слова на русском или английском (например: "shield block", "reactive strike", "grab", "frightful", "блок щитом", "аура").' },
-        source: { type: 'string', enum: ['all', 'glossary', 'family', 'actions'], description: 'Источник поиска (по умолчанию all; glossary приоритетен).' },
+        source: { type: 'string', enum: ['all', 'glossary', 'family', 'actions', 'custom'], description: 'Источник поиска (по умолчанию all; glossary и custom приоритетны).' },
         limit: { type: 'integer', description: 'Максимум результатов (1..15, по умолчанию 10).' },
       },
       required: ['query'],
@@ -327,7 +336,7 @@ export function executeAgentTool(name: string, rawArgs: Record<string, unknown>,
     }
     case 'search_pf2e_glossary': {
       const limit = Math.max(1, Math.min(15, Number(args.limit) || 10))
-      const src = (['all', 'glossary', 'family', 'actions'].includes(String(args.source)) ? String(args.source) : 'all') as 'all' | 'glossary' | 'family' | 'actions'
+      const src = (['all', 'glossary', 'family', 'actions', 'custom'].includes(String(args.source)) ? String(args.source) : 'all') as 'all' | 'glossary' | 'family' | 'actions' | 'custom'
       const rows = searchGlossaryAbilities(ds.glossary.abilities, String(args.query || ''), { source: src, limit })
       return {
         count: rows.length,
@@ -381,7 +390,7 @@ export function executeAgentTool(name: string, rawArgs: Record<string, unknown>,
       return {
         count: rows.length,
         spells: rows.map((s) => ({
-          uuid: `Compendium.pf2e.spells-srd.Item.${s.id}`,
+          uuid: s.uuid || `Compendium.pf2e.spells-srd.Item.${s.id}`,
           slug: s.slug,
           nameRu: s.ru,
           nameEn: s.en,
@@ -408,7 +417,7 @@ export function executeAgentTool(name: string, rawArgs: Record<string, unknown>,
       return {
         count: rows.length,
         items: rows.map((it) => ({
-          uuid: `Compendium.pf2e.equipment-srd.Item.${it.id}`,
+          uuid: it.uuid || `Compendium.pf2e.equipment-srd.Item.${it.id}`,
           slug: it.slug,
           nameRu: it.ru,
           nameEn: it.en,
@@ -518,15 +527,17 @@ export function reconcileAgentNpcOutput(
   for (const a of ds.glossary.abilities) {
     if (!abilityBySlug.has(a.slug)) abilityBySlug.set(a.slug, a)
   }
-  const spellByUuid = new Map(ds.spells.map((s) => [`Compendium.pf2e.spells-srd.Item.${s.id}`, s]))
-  const spellByName = new Map<string, Pf2eSpellIndex>()
+  const spellUuidOf = (s: AgentSpellRecord) => s.uuid || `Compendium.pf2e.spells-srd.Item.${s.id}`
+  const spellByUuid = new Map(ds.spells.map((s) => [spellUuidOf(s), s]))
+  const spellByName = new Map<string, AgentSpellRecord>()
   for (const s of ds.spells) {
-    spellByName.set(s.slug, s)
-    spellByName.set(s.en.toLowerCase(), s)
-    spellByName.set(s.ru.toLowerCase(), s)
+    if (!spellByName.has(s.slug)) spellByName.set(s.slug, s)
+    if (!spellByName.has(s.en.toLowerCase())) spellByName.set(s.en.toLowerCase(), s)
+    if (!spellByName.has(s.ru.toLowerCase())) spellByName.set(s.ru.toLowerCase(), s)
   }
-  const itemByUuid = new Map(ds.items.map((it) => [`Compendium.pf2e.equipment-srd.Item.${it.id}`, it]))
-  const itemByName = new Map<string, Pf2eItemIndex>()
+  const itemUuidOf = (it: AgentItemRecord) => it.uuid || `Compendium.pf2e.equipment-srd.Item.${it.id}`
+  const itemByUuid = new Map(ds.items.map((it) => [itemUuidOf(it), it]))
+  const itemByName = new Map<string, AgentItemRecord>()
   for (const it of ds.items) {
     if (!itemByName.has(it.slug)) itemByName.set(it.slug, it)
     if (!itemByName.has(it.en.toLowerCase())) itemByName.set(it.en.toLowerCase(), it)
@@ -653,7 +664,7 @@ export function reconcileAgentNpcOutput(
         const keyEn = typeof sp?.nameEn === 'string' ? sp.nameEn.trim().toLowerCase() : ''
         const keyRu = typeof sp?.name === 'string' ? sp.name.trim().toLowerCase() : ''
         found = spellByName.get(keyEn) || spellByName.get(keyRu)
-        if (found) uuid = `Compendium.pf2e.spells-srd.Item.${found.id}`
+        if (found) uuid = spellUuidOf(found)
         else uuid = null
       }
       if (uuid) reusedUuidsCount++
@@ -677,7 +688,7 @@ export function reconcileAgentNpcOutput(
       const keyEn = typeof eq?.nameEn === 'string' ? eq.nameEn.trim().toLowerCase() : ''
       const keyRu = typeof eq?.name === 'string' ? eq.name.trim().toLowerCase() : ''
       found = itemByName.get(keyEn) || itemByName.get(keyRu)
-      if (found) uuid = `Compendium.pf2e.equipment-srd.Item.${found.id}`
+      if (found) uuid = itemUuidOf(found)
       else uuid = null
     }
     if (uuid) reusedUuidsCount++

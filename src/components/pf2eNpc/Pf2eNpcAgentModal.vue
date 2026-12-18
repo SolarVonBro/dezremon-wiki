@@ -18,6 +18,12 @@ import {
 } from '@/data/pf2eNpcAgent'
 import { DEFAULT_PF2E_NPC_SYSTEM_PROMPT } from '@/data/pf2eNpcAgentPrompt'
 import { signedMod } from '@/data/pf2eNpcCatalog'
+import {
+  clearCustomFoundrySnapshot,
+  loadCustomFoundrySnapshot,
+  saveCustomFoundrySnapshot,
+  type CustomFoundryPackSnapshot,
+} from '@/data/pf2eNpcFoundry'
 import Pf2eNpcWorldImg from './Pf2eNpcWorldImg.vue'
 import Icon from '@/components/common/Icon.vue'
 import { toast } from '@/components/common/toast'
@@ -43,6 +49,7 @@ const testing = ref(false)
 const testResult = ref<{ ok: boolean; text: string } | null>(null)
 const loadingModels = ref(false)
 const discoveredModels = ref<string[]>([])
+const customPacks = ref<CustomFoundryPackSnapshot | null>(loadCustomFoundrySnapshot())
 let testAbort: AbortController | null = null
 
 const defaultPrompt = ref(DEFAULT_PF2E_NPC_SYSTEM_PROMPT)
@@ -83,6 +90,7 @@ watch(
   async (v) => {
     if (!v) return
     config.value = loadAgentConfig()
+    customPacks.value = loadCustomFoundrySnapshot()
     mode.value = isFreshNpc.value ? 'create' : 'edit'
     includeArt.value = Boolean(artImageId.value)
     includeExistingData.value = hasExistingData.value
@@ -117,6 +125,29 @@ function onChangeProvider(p: AgentProvider) {
 function onConfigChange() {
   saveAgentConfig(config.value)
   testResult.value = null
+}
+
+async function onUploadCustomPacks(ev: Event) {
+  const input = ev.target as HTMLInputElement
+  const file = input.files?.[0]
+  input.value = ''
+  if (!file) return
+  try {
+    const text = await file.text()
+    const parsed = JSON.parse(text)
+    const saved = saveCustomFoundrySnapshot(parsed)
+    customPacks.value = saved
+    const c = saved.counts
+    toast.success(`Слепок паков Foundry загружен (паков: ${saved.packs.length} — спос.: ${c.abilities}, закл.: ${c.spells}, предм.: ${c.equipment}, эфф.: ${c.effects})`)
+  } catch (e: any) {
+    toast.error(e?.message ?? 'Не удалось прочитать файл слепка паков Foundry')
+  }
+}
+
+function onClearCustomPacks() {
+  clearCustomFoundrySnapshot()
+  customPacks.value = null
+  toast.info('Слепок кастомных паков Foundry удалён')
 }
 
 async function onTestConnection() {
@@ -596,6 +627,33 @@ const providerLabel = computed(() =>
             <Icon :name="testResult.ok ? 'circle-check' : 'triangle-alert'" :size="15" />
             <span>{{ testResult.text }}</span>
           </div>
+
+          <div class="packs-card stack-xs">
+            <div class="row gap-sm wrap">
+              <strong class="small grow"><Icon name="database" :size="14" style="vertical-align: -2px; margin-right: 4px" />Кастомные паки Foundry (хоумбрю UUID)</strong>
+              <label class="btn btn-sm" style="cursor: pointer">
+                <Icon name="upload" :size="13" /> Загрузить слепок (.json)
+                <input type="file" accept=".json,application/json" style="display: none" @change="onUploadCustomPacks" />
+              </label>
+              <button v-if="customPacks" type="button" class="btn btn-sm btn-danger-soft" @click="onClearCustomPacks">
+                <Icon name="trash2" :size="13" /> Очистить
+              </button>
+            </div>
+            <p v-if="!customPacks" class="muted small" style="margin: 0">
+              Официальные UUID PF2e 6.12.4 уже встроены. Чтобы агент знал и ваши личные/модульные паки Foundry (например, <code>dezremon-materialy-test</code>), откройте в Foundry <b>Вики → NPC PF2e → «Слепок паков (JSON)»</b> и загрузите файл сюда.
+            </p>
+            <div v-else class="small">
+              <div>
+                Подключено паков: <b>{{ customPacks.packs.length }}</b> ·
+                спос.: <b>{{ customPacks.counts.abilities }}</b>, закл.: <b>{{ customPacks.counts.spells }}</b>,
+                снаряж.: <b>{{ customPacks.counts.equipment }}</b>, эфф.: <b>{{ customPacks.counts.effects }}</b>
+                <span v-if="customPacks.worldTitle" class="muted"> (мир «{{ customPacks.worldTitle }}»)</span>
+              </div>
+              <div v-if="customPacks.packs.length" class="muted" style="margin-top: 2px">
+                {{ customPacks.packs.map((p) => p.label).slice(0, 8).join(', ') }}<template v-if="customPacks.packs.length > 8"> и ещё {{ customPacks.packs.length - 8 }}</template>
+              </div>
+            </div>
+          </div>
         </div>
       </div>
     </div>
@@ -698,6 +756,12 @@ const providerLabel = computed(() =>
 .test-box { display: flex; align-items: center; gap: 8px; padding: 9px 12px; border-radius: 8px; font-size: 13px; }
 .test-box.ok { background: rgba(44, 169, 106, 0.14); border: 1px solid rgba(44, 169, 106, 0.45); color: #4ade80; }
 .test-box.fail { background: rgba(239, 68, 68, 0.12); border: 1px solid rgba(239, 68, 68, 0.45); color: #fca5a5; }
+.packs-card {
+  padding: 10px 12px;
+  border-radius: 9px;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+}
 .field { display: flex; flex-direction: column; gap: 4px; }
 .lbl { font-size: 12px; font-weight: 600; color: var(--text-muted); }
 .grid-2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }

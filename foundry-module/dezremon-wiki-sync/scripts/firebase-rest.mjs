@@ -418,8 +418,29 @@ export async function pullWorldFromFirestore({
     messages: aliveValues(raw.messages, (x) => allowedIds.has(x.conversationId)),
   }
 
-  // Filter image metadata to referenced, non-deleted images
-  const refImgIds = collectReferencedImageIds(entities, fullHtmlById, rows)
+  // Admin-only PF2e NPC Studio records (firestore.rules enforces `allow read: if isAdmin()`).
+  // Regular masters and players never receive pf2eNpcs or pf2eNpcsAccess.
+  let pf2eNpcsAccess = false
+  let pf2eNpcs = []
+  if (isMaster && uid && FIREBASE_CONFIG.serviceAdminUids.includes(uid)) {
+    onProgress('Загрузка PF2e NPC…', 50, 100)
+    try {
+      const npcMap = await fsListCollection(worldId, 'pf2eNpcs', idToken)
+      pf2eNpcsAccess = true
+      pf2eNpcs = [...npcMap.values()].sort((a, b) => (Number(b.updatedAt) || 0) - (Number(a.updatedAt) || 0))
+    } catch {
+      pf2eNpcsAccess = false
+      pf2eNpcs = []
+    }
+  }
+
+  // Filter image metadata to referenced, non-deleted images (including admin PF2e NPC portraits & tokens)
+  const refImgIdSet = new Set(collectReferencedImageIds(entities, fullHtmlById, rows))
+  for (const n of pf2eNpcs) {
+    if (n?.portraitImageId) refImgIdSet.add(n.portraitImageId)
+    if (n?.tokenImageId) refImgIdSet.add(n.tokenImageId)
+  }
+  const refImgIds = [...refImgIdSet]
   const imageMetas = {}
   for (const id of refImgIds) {
     const m = raw.images?.get(id)
@@ -457,5 +478,7 @@ export async function pullWorldFromFirestore({
     rows,
     imageMetas,
     imagePaths: {}, // imageId -> relative Foundry static URL (for player-visible images)
+    pf2eNpcsAccess,
+    pf2eNpcs,
   }
 }

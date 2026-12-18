@@ -39,7 +39,7 @@ export interface Pf2eGlossaryAbility {
   uuid: string
   id: string
   pack: string
-  source: 'glossary' | 'family' | 'actions'
+  source: 'glossary' | 'family' | 'actions' | 'custom'
   slug: string
   nameEn: string
   nameRu: string
@@ -229,11 +229,11 @@ export function usePf2eNpcCatalog() {
   }
 }
 
-/** Searches reusable PF2e abilities (glossary -> family -> actions) by Russian/English name, slug, or text. */
+/** Searches reusable PF2e abilities (glossary -> custom -> family -> actions) by Russian/English name, slug, or text. */
 export function searchGlossaryAbilities(
   abilities: Pf2eGlossaryAbility[],
   query: string,
-  opts: { source?: 'all' | 'glossary' | 'family' | 'actions'; limit?: number } = {},
+  opts: { source?: 'all' | 'glossary' | 'family' | 'actions' | 'custom'; limit?: number } = {},
 ): Pf2eGlossaryAbility[] {
   const q = query.trim().toLowerCase()
   const src = opts.source ?? 'all'
@@ -251,7 +251,7 @@ export function searchGlossaryAbilities(
   })
   if (!q) return filtered.slice(0, limit)
   const score = (a: Pf2eGlossaryAbility) => {
-    let s = a.source === 'glossary' ? 40 : a.source === 'actions' ? 20 : 10
+    let s = a.source === 'glossary' ? 40 : a.source === 'custom' ? 35 : a.source === 'actions' ? 20 : 10
     const nr = a.nameRu.toLowerCase()
     const ne = a.nameEn.toLowerCase()
     if (nr === q || ne === q || a.slug === q) s += 100

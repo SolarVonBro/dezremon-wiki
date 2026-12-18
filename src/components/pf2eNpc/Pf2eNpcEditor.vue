@@ -52,6 +52,7 @@ const emit = defineEmits<{
   (e: 'openBrowser', tab: BrowserTab, targetSpellEntryId?: string): void
   (e: 'openAgent'): void
   (e: 'undoAgent'): void
+  (e: 'exportFoundry'): void
 }>()
 
 type EditorTab = 'basics' | 'stats' | 'skills' | 'strikes' | 'abilities' | 'spells' | 'gear' | 'lore'
@@ -323,6 +324,14 @@ function rateClass(r: ReturnType<typeof rateNumericStat>) {
       </div>
 
       <div class="tb-group tb-right">
+        <button
+          type="button"
+          class="btn btn-sm"
+          title="Скачать JSON актёра для ручного импорта в Foundry VTT (pf2e 6.12.4)"
+          @click="emit('exportFoundry')"
+        >
+          <Icon name="download" :size="14" /> Foundry JSON
+        </button>
         <RouterLink
           v-if="linkedChar"
           class="btn btn-sm btn-ghost"
