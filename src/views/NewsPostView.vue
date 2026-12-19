@@ -11,7 +11,6 @@ import { openLightbox } from '@/components/viewer/lightbox'
 import Icon from '@/components/common/Icon.vue'
 import ServiceImage from '@/components/common/ServiceImage.vue'
 import RichView from '@/components/viewer/RichView.vue'
-import ChangelogModal from '@/components/common/ChangelogModal.vue'
 import type { NewsPost } from '@/model/types'
 
 const route = useRoute()
@@ -19,7 +18,6 @@ const session = useSession()
 const admin = computed(() => isServiceAdmin(session.user?.uid))
 
 const post = ref<NewsPost | null | undefined>(undefined)
-const changelogVer = ref<string | null>(null)
 const showLead = computed(() => !!post.value && isDistinctNewsSummary(post.value.summary, post.value.html))
 
 onMounted(async () => {
@@ -78,7 +76,7 @@ async function openCoverLightbox() {
         <header class="na-head">
           <div class="row gap-sm wrap">
             <span v-if="post.pinned" class="badge badge-pin"><Icon name="pin" :size="11" /> Закреплено</span>
-            <button v-for="v in post.versions" :key="v" type="button" class="ver-chip" title="Посмотреть описание версии" @click="changelogVer = v">v{{ v }}</button>
+            <RouterLink v-for="v in post.versions" :key="v" class="ver-chip" :to="{ name: 'changelog', query: { v } }" title="Посмотреть описание версии">v{{ v }}</RouterLink>
             <span class="faint small">{{ formatDateLong(post.publishedAt || post.createdAt) }}</span>
             <span v-if="post.authorName" class="faint small">· {{ post.authorName }}</span>
           </div>
@@ -89,8 +87,6 @@ async function openCoverLightbox() {
         <RichView :html="post.html" />
       </div>
     </article>
-
-    <ChangelogModal v-if="changelogVer !== null" :highlight-version="changelogVer" @close="changelogVer = null" />
   </div>
 </template>
 

@@ -17,6 +17,7 @@ export const router = createRouter({
       component: () => import('@/components/layout/HubLayout.vue'),
       children: [
         { path: '', name: 'home', component: () => import('@/views/HomeView.vue') },
+        { path: 'changelog', name: 'changelog', component: () => import('@/views/ChangelogView.vue') },
         { path: 'news/:id', name: 'newsPost', component: () => import('@/views/NewsPostView.vue') },
         { path: 'worlds', name: 'worlds', component: () => import('@/views/WorldsView.vue') },
         {
