@@ -86,8 +86,8 @@ onBeforeUnmount(() => links.forEach((l) => l.remove()))
 .wt-prev b { font: 600 26px/1.05 var(--font-head); color: var(--text); }
 .wt-prev em { font: italic 12px/1.3 var(--font-text); color: var(--text-muted); white-space: nowrap; }
 .wt-prev i { position: absolute; right: 9px; top: 9px; width: 24px; height: 7px; border-radius: 4px; background: var(--accent); }
-.wt-own { background: linear-gradient(135deg, #f4f6fa 50%, #0e0e10 50%); }
-.wt-own b { color: #dfa324; text-shadow: 0 1px 6px rgb(0 0 0 / 55%); }
+.wt-own { background: linear-gradient(135deg, #f4f6fa 50%, #1c1c1e 50%); }
+.wt-own b { color: #c9b07a; text-shadow: 0 1px 4px rgb(0 0 0 / 45%); }
 .wt-name { display: flex; align-items: center; gap: 5px; font-weight: 600; font-size: 14px; }
 .wt-check { color: var(--accent); }
 .wt-mood { font-size: 12px; line-height: 1.3; color: var(--text-faint); }

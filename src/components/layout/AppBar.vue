@@ -122,16 +122,16 @@ const sections = computed(() => [
   padding: 5px 12px; border-radius: 999px; white-space: nowrap;
   font-size: 13px; font-weight: 600; text-decoration: none !important;
   color: var(--text);
-  background: linear-gradient(135deg, color-mix(in srgb, var(--accent) 18%, var(--surface-2)), var(--surface-2));
-  border: 1px solid color-mix(in srgb, var(--accent) 48%, var(--border));
-  box-shadow: 0 1px 6px -2px color-mix(in srgb, var(--accent) 28%, transparent);
+  background: linear-gradient(135deg, color-mix(in srgb, var(--accent) 13%, var(--surface-2)), var(--surface-2));
+  border: 1px solid color-mix(in srgb, var(--accent) 40%, var(--border));
+  box-shadow: 0 1px 4px -1px rgb(0 0 0 / 20%);
   transition: border-color .14s, background .14s, box-shadow .14s, transform .14s;
 }
 .ab-admin .icon { color: var(--accent); }
 .ab-admin:hover {
-  border-color: var(--accent);
-  background: color-mix(in srgb, var(--accent) 24%, var(--surface-2));
-  box-shadow: 0 3px 12px -3px color-mix(in srgb, var(--accent) 40%, transparent);
+  border-color: color-mix(in srgb, var(--accent) 70%, var(--border));
+  background: color-mix(in srgb, var(--accent) 19%, var(--surface-2));
+  box-shadow: 0 2px 10px -2px rgb(0 0 0 / 28%);
 }
 .ab-admin.on {
   background: var(--accent);

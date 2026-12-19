@@ -66,8 +66,8 @@ async function deleteAccount() {
 
 // ---------- appearance ----------
 const THEMES: Array<{ v: ThemeMode; label: string; bg: string; fg: string; accent: string }> = [
-  { v: 'auto', label: 'Как в системе', bg: 'linear-gradient(135deg,#f4f6fa 50%,#0e0e10 50%)', fg: '#132039', accent: '#dfa324' },
-  { v: 'dark', label: 'Тёмная', bg: '#0e0e10', fg: '#f2f0eb', accent: '#dfa324' },
+  { v: 'auto', label: 'Как в системе', bg: 'linear-gradient(135deg,#f4f6fa 50%,#1c1c1e 50%)', fg: '#132039', accent: '#c9b07a' },
+  { v: 'dark', label: 'Тёмная', bg: '#1c1c1e', fg: '#e6e4e0', accent: '#c9b07a' },
   { v: 'light', label: 'Светлая', bg: '#f4f6fa', fg: '#132039', accent: '#b88200' },
 ]
 </script>
