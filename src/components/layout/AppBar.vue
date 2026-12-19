@@ -47,6 +47,10 @@ const isExtraSection = computed(() => section.value === 'tools' || section.value
         <DelveLogo variant="mark" class="ab-logo" />
         <span class="ab-brand-text">DELVE</span>
       </RouterLink>
+      <template v-if="inWorld">
+        <span class="ab-sep" />
+        <slot name="context" />
+      </template>
     </div>
 
     <!-- Primary equal-weight nav + "Дополнительно" dropdown -->
@@ -94,11 +98,6 @@ const isExtraSection = computed(() => section.value === 'tools' || section.value
       </Dropdown>
     </nav>
 
-    <template v-if="inWorld">
-      <span class="ab-sep" />
-      <slot name="context" />
-    </template>
-
     <div class="ab-right">
       <slot name="actions" />
 
@@ -123,20 +122,20 @@ const isExtraSection = computed(() => section.value === 'tools' || section.value
 
 <style scoped>
 .app-bar { gap: 10px; }
-.ab-left { display: flex; align-items: center; gap: 6px; flex-shrink: 0; }
-.ab-right { display: flex; align-items: center; gap: 8px; flex-shrink: 0; margin-left: auto; }
+.ab-left { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.ab-right { display: flex; align-items: center; gap: 8px; flex-shrink: 0; min-width: 0; margin-left: auto; }
 
 @media (min-width: 900px) {
-  .app-bar:not(.in-world) {
+  .app-bar {
     display: grid;
-    grid-template-columns: 1fr auto 1fr;
+    grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
     align-items: center;
     padding: 0 clamp(20px, 3vw, 40px);
   }
-  .app-bar:not(.in-world) .ab-left { justify-self: start; }
-  .app-bar:not(.in-world) .app-nav { justify-self: center; }
-  .app-bar:not(.in-world) .ab-right { justify-self: end; margin-left: 0; }
-  .app-bar:not(.in-world) .ab-primary-item { min-width: 112px; justify-content: center; }
+  .ab-left { justify-self: start; max-width: 100%; }
+  .app-nav { justify-self: center; }
+  .ab-right { justify-self: end; margin-left: 0; max-width: 100%; }
+  .ab-primary-item { min-width: 112px; justify-content: center; }
 }
 
 .ab-brand {
@@ -149,8 +148,6 @@ const isExtraSection = computed(() => section.value === 'tools' || section.value
   font: 700 20px/1 var(--font-brand, var(--font-head));
   letter-spacing: .16em;
 }
-/* inside a world the brand matches the sidebar width so nav aligns with the page column */
-.in-world .ab-brand { width: calc(var(--sidebar-w) - 28px); }
 
 .app-nav { display: flex; align-items: center; gap: 4px; min-width: 0; }
 .ab-nav-item {
@@ -178,7 +175,8 @@ const isExtraSection = computed(() => section.value === 'tools' || section.value
   font: 600 11px var(--font-mono); color: var(--text-muted);
 }
 
-.ab-sep { width: 1px; height: 24px; background: var(--border); flex-shrink: 0; margin: 0 4px; }
+.ab-sep { width: 1px; height: 22px; background: var(--border); flex-shrink: 0; margin: 0 2px; }
+.ab-sep:has(+ .crumbs:empty) { display: none; }
 
 /* Highlighted Admin Panel pill positioned right next to the user avatar */
 .ab-admin {
@@ -205,20 +203,25 @@ const isExtraSection = computed(() => section.value === 'tools' || section.value
 .ab-admin.on .icon { color: var(--accent-fg); }
 
 @media (max-width: 1280px) {
-  .in-world .ab-brand { width: auto; }
   .in-world .ab-brand-text { display: none; }
+  .in-world .ab-primary-item { min-width: auto; }
 }
-@media (max-width: 1100px) {
+@media (max-width: 1120px) {
+  .in-world .ab-admin-label { display: none; }
+  .in-world .ab-admin { padding: 6px 8px; }
+  .in-world .ab-nav-item { padding: 7px 10px; }
+}
+@media (max-width: 980px) {
   .in-world .ab-label { display: none; }
   .in-world .ab-nav-item { padding: 7px 9px; }
   .in-world .ab-caret { display: none; }
-  .in-world .ab-admin-label { display: none; }
-  .in-world .ab-admin { padding: 6px 8px; }
 }
 @media (max-width: 899px) {
   .ab-brand-text { display: none; }
   .ab-nav-item { padding: 7px 10px; font-size: 13.5px; gap: 5px; }
   .ab-sep { margin: 0 2px; }
+  .in-world .ab-left :deep(.crumbs) { display: none; }
+  .in-world .ab-sep { display: none; }
 }
 @media (max-width: 680px) {
   .ab-admin-label { display: none; }
