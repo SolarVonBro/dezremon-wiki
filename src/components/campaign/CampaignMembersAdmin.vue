@@ -7,12 +7,14 @@ import { useWorld } from '@/stores/world'
 import {
   ROLE_LABELS, addParticipants, createCampaignInvite, deleteCampaignInvite, inviteUrl, removeParticipant, setParticipantRole, watchCampaignInvites,
 } from '@/data/campaigns'
+import { watchCampaignApplications } from '@/data/campaignApplications'
 import { characterIdsOf } from '@/data/access'
 import { formatDate, relativeTime, errorText } from '@/data/util'
+import CampaignApplicationRow from './CampaignApplicationRow.vue'
 import Icon from '@/components/common/Icon.vue'
 import MemberPicker from '@/components/common/MemberPicker.vue'
 import { toast } from '@/components/common/toast'
-import type { Campaign, CampaignInvite, CampaignParticipant, CampaignRole } from '@/model/types'
+import type { Campaign, CampaignApplication, CampaignInvite, CampaignParticipant, CampaignRole } from '@/model/types'
 
 const props = defineProps<{ campaign: Campaign; participants: CampaignParticipant[] }>()
 const session = useSession()
@@ -47,14 +49,18 @@ function remove(p: CampaignParticipant) {
   void run(() => removeParticipant(props.campaign.id, p.uid), `${nameOf(p)} больше не в игре`)
 }
 
-// ---------- invites (people who are not in the world yet) ----------
+// ---------- invites & applications ----------
 const invites = ref<CampaignInvite[]>([])
-let stop: (() => void) | null = null
+const applications = ref<CampaignApplication[]>([])
+let stopInv: (() => void) | null = null
+let stopApps: (() => void) | null = null
 watch(() => props.campaign.id, (cid) => {
-  stop?.()
-  stop = watchCampaignInvites(cid, (r) => { invites.value = r.filter((i) => !i.expiresAt || i.expiresAt > Date.now()) })
+  stopInv?.(); stopApps?.()
+  stopInv = watchCampaignInvites(cid, (r) => { invites.value = r.filter((i) => !i.expiresAt || i.expiresAt > Date.now()) })
+  stopApps = watchCampaignApplications(cid, (r) => { applications.value = r })
 }, { immediate: true })
-onBeforeUnmount(() => stop?.())
+onBeforeUnmount(() => { stopInv?.(); stopApps?.() })
+const pendingApps = computed(() => applications.value.filter((a) => a.status === 'pending'))
 const inv = ref({ role: 'player' as CampaignRole, days: 14 as number | null })
 async function createInvite() {
   if (!session.user) return
@@ -70,7 +76,18 @@ function revoke(i: CampaignInvite) { void run(() => deleteCampaignInvite(props.c
 </script>
 
 <template>
-  <div class="cma-grid">
+  <div class="stack">
+    <section v-if="applications.length" class="card card-pad stack-sm">
+      <div class="row gap">
+        <h3 class="panel-title grow" style="margin: 0">
+          <Icon name="mail" /> Заявки в игру
+          <span v-if="pendingApps.length" class="badge" style="background: var(--danger); color: #fff">{{ pendingApps.length }}</span>
+        </h3>
+      </div>
+      <CampaignApplicationRow v-for="a in applications" :key="a.uid" :campaign="campaign" :application="a" />
+    </section>
+
+    <div class="cma-grid">
     <section class="card card-pad stack-sm">
       <h3 class="panel-title" style="margin: 0"><Icon name="users" /> Участники игры</h3>
       <div v-for="p in people" :key="p.uid" class="rel-row cma-row">
@@ -111,6 +128,7 @@ function revoke(i: CampaignInvite) { void run(() => deleteCampaignInvite(props.c
         </div>
       </div>
     </section>
+  </div>
   </div>
 </template>
 

@@ -19,7 +19,23 @@ export async function publishProfile(u: { uid: string; displayName: string | nul
   try { localStorage.setItem(KEY + u.uid, sig) } catch { /* private mode */ }
 }
 
+const profileCache = new Map<string, PublicProfile | null>()
+
 export async function readProfile(uid: string): Promise<PublicProfile | null> {
+  if (profileCache.has(uid)) return profileCache.get(uid) ?? null
   const s = await getDoc(doc(db, 'profiles', uid)).catch(() => null)
-  return s?.exists() ? (s.data() as PublicProfile) : null
+  const p = s?.exists() ? (s.data() as PublicProfile) : null
+  profileCache.set(uid, p)
+  return p
+}
+
+/** Batch-reads public profile cards for catalog owners/GMs (deduplicated and memoized per session). */
+export async function readProfiles(uids: string[]): Promise<Record<string, PublicProfile>> {
+  const unique = [...new Set(uids.filter(Boolean))]
+  const out: Record<string, PublicProfile> = {}
+  await Promise.all(unique.map(async (u) => {
+    const p = await readProfile(u)
+    if (p) out[u] = p
+  }))
+  return out
 }

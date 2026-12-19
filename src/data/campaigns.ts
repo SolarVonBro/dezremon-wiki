@@ -3,7 +3,7 @@
 // masters run every campaign of their world; its players are members of the world (added by a GM or a world
 // master) or people who joined by a campaign invite. World-side helpers (the campaign's tag…) are in worldCampaigns.ts.
 import {
-  arrayRemove, arrayUnion, collection, deleteDoc, deleteField, doc, getDoc, onSnapshot, query, setDoc, updateDoc, where, writeBatch,
+  arrayRemove, arrayUnion, collection, deleteDoc, deleteField, doc, getDoc, getDocs, onSnapshot, query, setDoc, updateDoc, where, writeBatch,
 } from 'firebase/firestore'
 import { db } from '@/firebase'
 import { now, randomId } from './util'
@@ -31,8 +31,10 @@ const nameOf = (u: UserLike) => u.displayName || u.email || 'Без имени'
 
 export function normalizeCampaign(id: string, d: any): Campaign {
   return {
-    name: '', description: '', cover: null, worldId: null, worldName: '', ownerId: '', gmUids: [], memberUids: [], status: 'active',
-    schedule: '', nextSessionAt: null, tagId: null, characters: {}, format: null, intro: [], createdAt: 0, updatedAt: 0, ...d, id,
+    name: '', description: '', cover: null, worldId: null, worldName: '', ownerId: '', ownerName: '', gmUids: [], memberUids: [], status: 'active',
+    schedule: '', nextSessionAt: null, tagId: null, characters: {}, format: null, intro: [],
+    isListed: false, recruiting: false, maxPlayers: null, system: '', genres: [], contact: '',
+    createdAt: 0, updatedAt: 0, ...d, id,
   }
 }
 
@@ -46,17 +48,48 @@ export function currentCharacters(c: Campaign, p: Pick<CampaignParticipant, 'uid
 // ---------- campaigns ----------
 export const newCampaignId = () => doc(collection(db, 'campaigns')).id
 
-export async function createCampaign(user: UserLike, data: Pick<Campaign, 'name' | 'description' | 'worldId' | 'worldName' | 'status' | 'schedule' | 'cover'> & Partial<Pick<Campaign, 'tagId' | 'format' | 'intro'>>, id = newCampaignId()): Promise<string> {
+export async function createCampaign(
+  user: UserLike,
+  data: Pick<Campaign, 'name' | 'description' | 'worldId' | 'worldName' | 'status' | 'schedule' | 'cover'>
+    & Partial<Pick<Campaign, 'tagId' | 'format' | 'intro' | 'isListed' | 'recruiting' | 'maxPlayers' | 'system' | 'genres' | 'contact'>>,
+  id = newCampaignId(),
+): Promise<string> {
   if (!data.worldId) throw new Error('Игра создаётся в мире')
   const ref = doc(db, 'campaigns', id)
   const t = now()
-  const c: Omit<Campaign, 'id'> = { tagId: null, characters: {}, format: null, intro: [], ...data, ownerId: user.uid, gmUids: [user.uid], memberUids: [user.uid], nextSessionAt: null, createdAt: t, updatedAt: t }
+  const recruiting = !!data.recruiting
+  const isListed = recruiting || !!data.isListed
+  const c: Omit<Campaign, 'id'> = {
+    tagId: null, characters: {}, format: null, intro: [],
+    maxPlayers: null, system: '', genres: [], contact: '',
+    ...data,
+    isListed,
+    recruiting,
+    ownerId: user.uid,
+    ownerName: nameOf(user),
+    gmUids: [user.uid],
+    memberUids: [user.uid],
+    nextSessionAt: null,
+    createdAt: t,
+    updatedAt: t,
+  }
   const p: CampaignParticipant = { uid: user.uid, role: 'gm', displayName: nameOf(user), photoURL: user.photoURL ?? null, characterId: null, characterName: '', joinedAt: t }
   const b = writeBatch(db)
   b.set(ref, c)
   b.set(doc(db, 'campaigns', ref.id, 'participants', user.uid), p)
   await b.commit()
   return ref.id
+}
+
+/** Public catalog of games published by their GMs (`isListed == true`). Readable by all users and guests. */
+export async function listPublicCampaigns(): Promise<Campaign[]> {
+  const s = await getDocs(query(collection(db, 'campaigns'), where('isListed', '==', true)))
+  return s.docs.map((d) => normalizeCampaign(d.id, d.data()))
+}
+
+export async function readCampaign(cid: string): Promise<Campaign | null> {
+  const s = await getDoc(campRef(cid)).catch(() => null)
+  return s?.exists() ? normalizeCampaign(s.id, s.data()) : null
 }
 
 export function watchMyCampaigns(uid: string, cb: (rows: Campaign[]) => void, onErr: (e: unknown) => void = () => {}) {

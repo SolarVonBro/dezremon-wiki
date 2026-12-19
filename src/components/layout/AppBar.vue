@@ -32,7 +32,7 @@ const section = computed<Section | null>(() => {
 const sections = computed(() => [
   { key: 'worlds', label: 'Миры', icon: 'globe', to: { name: 'worlds' } },
   { key: 'campaigns', label: 'Игры', icon: 'swords', to: { name: 'campaigns' } },
-  ...(router.hasRoute('rooms') ? [{ key: 'rooms', label: 'Комнаты', icon: 'headphones', to: { name: 'rooms' } }] : []),
+  ...(session.user && router.hasRoute('rooms') ? [{ key: 'rooms', label: 'Комнаты', icon: 'headphones', to: { name: 'rooms' } }] : []),
   { key: 'tools', label: 'Инструменты', icon: 'wrench', to: { name: 'tools' } },
   ...(isServiceAdmin(session.user?.uid) ? [{ key: 'admin', label: 'Админка', icon: 'shield-check', to: { name: 'admin' } }] : []),
 ])
@@ -45,7 +45,7 @@ const sections = computed(() => [
       <img :src="logo" alt="" /><span class="ab-brand-text">Вики сеттинга</span>
     </RouterLink>
     <!-- active-class off: the section is decided by `section` (a world page belongs to «Миры») -->
-    <nav v-if="session.user" class="app-nav" aria-label="Разделы">
+    <nav class="app-nav" aria-label="Разделы">
       <RouterLink v-for="s in sections" :key="s.key" :to="s.to" :class="{ on: section === s.key }" :title="s.label" active-class="" exact-active-class="">
         <Icon :name="s.icon" :size="16" /><span class="ab-label">{{ s.label }}</span>
       </RouterLink>

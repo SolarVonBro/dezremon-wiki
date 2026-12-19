@@ -104,13 +104,15 @@ const FEATURES = [
           </p>
           <div class="hero-actions">
             <template v-if="session.user">
-              <RouterLink class="btn btn-primary btn-lg" :to="{ name: 'worlds' }"><Icon name="globe" :size="18" /> Мои миры</RouterLink>
+              <RouterLink class="btn btn-primary btn-lg" :to="{ name: 'worlds' }"><Icon name="globe" :size="18" /> Миры</RouterLink>
               <RouterLink class="btn" :to="{ name: 'campaigns' }"><Icon name="swords" :size="16" /> Игры</RouterLink>
               <RouterLink class="btn" :to="{ name: 'rooms' }"><Icon name="headphones" :size="16" /> Комнаты</RouterLink>
               <RouterLink class="btn" :to="{ name: 'tools' }"><Icon name="wrench" :size="16" /> Инструменты</RouterLink>
             </template>
             <template v-else>
               <RouterLink class="btn btn-primary btn-lg" :to="{ name: 'login' }"><Icon name="log-in" :size="18" /> Войти или зарегистрироваться</RouterLink>
+              <RouterLink class="btn btn-lg" :to="{ name: 'worlds' }"><Icon name="globe" :size="17" /> Каталог миров</RouterLink>
+              <RouterLink class="btn btn-lg" :to="{ name: 'campaigns' }"><Icon name="swords" :size="17" /> Поиск игр</RouterLink>
               <RouterLink class="btn btn-lg" :to="{ name: 'tools' }"><Icon name="wrench" :size="17" /> Инструменты НРИ</RouterLink>
             </template>
           </div>

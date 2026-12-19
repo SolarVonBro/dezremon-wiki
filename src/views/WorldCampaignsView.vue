@@ -6,10 +6,12 @@ import { useRoute, useRouter } from 'vue-router'
 import { useSession } from '@/stores/session'
 import { useWorld } from '@/stores/world'
 import { FORMAT_HINTS, FORMAT_LABELS, STATUS_LABELS, cleanIntro } from '@/data/campaigns'
+import { SYSTEM_PRESETS, normalizeCatalogTags, normalizeSystem } from '@/data/catalog'
 import { createWorldCampaign, setCampaignImage, worldCampaigns } from '@/data/worldCampaigns'
 import { formatDate, plural, errorText } from '@/data/util'
 import { cropStyle, type ImageCrop } from '@/data/crop'
 import { imageUrl } from '@/data/images'
+import CatalogTagPicker from '@/components/common/CatalogTagPicker.vue'
 import Icon from '@/components/common/Icon.vue'
 import Modal from '@/components/common/Modal.vue'
 import CampaignCover from '@/components/campaign/CampaignCover.vue'
@@ -29,13 +31,23 @@ const uid = computed(() => world.uid ?? '')
 
 const creating = ref(false)
 const blankIntro = () => ['Жанр', 'Настроение', 'Система', 'Уровень персонажей'].map((name) => ({ name, value: '' }))
-const form = ref({ name: '', description: '', status: 'active' as CampaignStatus, schedule: '', format: null as CampaignFormat | null, intro: blankIntro() })
+const form = ref({
+  name: '', description: '', status: 'active' as CampaignStatus, schedule: '', format: null as CampaignFormat | null,
+  intro: blankIntro(),
+  isListed: false, recruiting: false, maxPlayers: '', system: '', genres: [] as string[], contact: '',
+})
 // the cover: a file to upload into the world's gallery on creation, or a picture of the gallery
 const coverPick = ref<{ file?: File | null; imageId?: string | null; preview?: string; crop?: ImageCrop | null } | null>(null)
 const choosingCover = ref(false)
 const busy = ref(false)
 function openCreate() {
-  form.value = { name: '', description: '', status: 'active', schedule: '', format: null, intro: blankIntro() }
+  form.value = {
+    name: '', description: '', status: 'active', schedule: '', format: null, intro: blankIntro(),
+    isListed: false, recruiting: false, maxPlayers: '',
+    system: world.world?.system ?? '',
+    genres: [...(world.world?.genres ?? [])],
+    contact: '',
+  }
   setCoverPick(null)
   creating.value = true
 }
@@ -68,9 +80,18 @@ async function create() {
   if (!session.user || !form.value.name.trim() || busy.value) return
   busy.value = true
   try {
+    const maxP = Number(form.value.maxPlayers)
+    const maxPlayers = form.value.maxPlayers.trim() && Number.isFinite(maxP) && maxP >= 1 ? Math.min(30, Math.floor(maxP)) : null
+    const recruiting = !!form.value.recruiting
     const cid = await createWorldCampaign(session.me!, {
       name: form.value.name.trim(), description: form.value.description.trim(), status: form.value.status, schedule: form.value.schedule.trim(), cover: null,
       format: form.value.format, intro: cleanIntro(form.value.intro),
+      isListed: recruiting || !!form.value.isListed,
+      recruiting,
+      maxPlayers,
+      system: normalizeSystem(form.value.system),
+      genres: normalizeCatalogTags(form.value.genres),
+      contact: form.value.contact.trim().slice(0, 200),
     })
     if (coverPick.value) await setCampaignImage(cid, 'cover', coverPick.value).catch((e) => toast.error('Обложку сохранить не удалось: ' + errorText(e)))
     creating.value = false
@@ -108,6 +129,8 @@ async function create() {
           <div class="row gap-sm wrap" style="margin-top: 4px">
             <span class="badge" :class="{ 'badge-public': c.status === 'active' }">{{ STATUS_LABELS[c.status] }}</span>
             <span v-if="c.format" class="badge">{{ FORMAT_LABELS[c.format] }}</span>
+            <span v-if="c.recruiting && c.status !== 'finished'" class="badge badge-public">набор открыт</span>
+            <span v-else-if="c.isListed" class="badge">в каталоге</span>
             <span v-if="c.memberUids.includes(uid)" class="badge">{{ c.gmUids.includes(uid) ? 'вы ведёте' : 'вы играете' }}</span>
             <span class="faint small"><Icon name="users" :size="12" /> {{ c.memberUids.length }} {{ plural(c.memberUids.length, 'участник', 'участника', 'участников') }}</span>
           </div>
@@ -139,6 +162,33 @@ async function create() {
           </label>
           <label class="field grow"><span>Расписание</span><input v-model="form.schedule" class="input" placeholder="По пятницам, 19:00" /></label>
         </div>
+        <div class="row gap wrap">
+          <label class="field grow">
+            <span>Игровая система</span>
+            <input v-model="form.system" class="input" list="new-camp-sys" maxlength="60" placeholder="Pathfinder 2e, D&D 5e…" />
+            <datalist id="new-camp-sys"><option v-for="s in SYSTEM_PRESETS" :key="s" :value="s" /></datalist>
+          </label>
+          <label class="field" style="width: 150px">
+            <span>Лимит игроков</span>
+            <input v-model="form.maxPlayers" class="input" type="number" min="1" max="30" placeholder="Без лимита" />
+          </label>
+        </div>
+        <div class="field">
+          <span>Жанры игры</span>
+          <CatalogTagPicker v-model="form.genres" />
+        </div>
+        <label class="check">
+          <input v-model="form.isListed" type="checkbox" @change="!form.isListed && (form.recruiting = false)" />
+          Показывать игру в общем каталоге «Игры»
+        </label>
+        <label class="check">
+          <input v-model="form.recruiting" type="checkbox" @change="form.recruiting && (form.isListed = true)" />
+          Открыт набор игроков (желающие смогут подать заявку)
+        </label>
+        <label v-if="form.isListed" class="field">
+          <span>Контакт для связи (необязательно)</span>
+          <input v-model="form.contact" class="input" maxlength="200" placeholder="Discord / Telegram…" />
+        </label>
         <div class="field"><span>Обложка (необязательно)</span>
           <div class="row gap">
             <button v-if="coverPick" type="button" class="new-cover" title="Открыть крупно" @click="viewCoverPick">

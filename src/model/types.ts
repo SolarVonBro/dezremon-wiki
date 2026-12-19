@@ -24,7 +24,19 @@ export interface World {
   name: string
   description: string
   ownerId: string
+  /** Denormalized display name of the owner for catalog cards (fallback: profiles/{ownerId}). */
+  ownerName?: string
   isPublic: boolean
+  /** If true, an open world is accessible by direct link but omitted from the public catalog. */
+  hiddenFromCatalog?: boolean
+  /** Main TTRPG system of the setting (e.g. "Pathfinder 2e", "D&D 5e") for catalog filtering. */
+  system?: string
+  /** Setting genres / theme tags (e.g. "Тёмное фэнтези", "Интриги") for catalog filtering. */
+  genres?: string[]
+  /** True when the world's masters are actively looking for new players or GMs. */
+  recruiting?: boolean
+  /** Denormalized member count for public catalog cards (updated gently by masters). */
+  memberCount?: number
   imageId: string | null
   headerImageId: string | null
   imageCrop?: { x: number; y: number; zoom: number } | null
@@ -146,6 +158,8 @@ export interface Member {
   lastSeenAt?: number
   /** Joined by an accepted join request (not an invite link). */
   viaRequest?: boolean
+  /** Joined via an accepted application to a campaign of this world. */
+  viaCampaignId?: string
 }
 
 export interface Ban {
@@ -632,6 +646,39 @@ export interface Campaign {
   format?: CampaignFormat | null
   /** «Вводная»: what to know before the game — genre, mood, system, level… as name/value lines. */
   intro?: Array<{ name: string; value: string }>
+  /** Explicit opt-in: show this game's public card in the service-wide «Игры» catalog. */
+  isListed?: boolean
+  /** True when the GM is recruiting players (allows applications from the catalog). */
+  recruiting?: boolean
+  /** Optional target number of players (excluding GMs) for free-seat display and filtering. */
+  maxPlayers?: number | null
+  /** Main TTRPG system (also falls back to intro['Система'] when empty). */
+  system?: string
+  /** Genre / mood tags (also enriched from intro['Жанр'/'Настроение']). */
+  genres?: string[]
+  /** Denormalized creator/GM display name for catalog cards (fallback: profiles/{ownerId}). */
+  ownerName?: string
+  /** Optional contact info for applicants (Discord, Telegram, etc.). */
+  contact?: string
+  createdAt: number
+  updatedAt: number
+}
+
+export type CampaignApplicationStatus = 'pending' | 'rejected'
+
+/** campaigns/{cid}/applications/{uid} — a signed-in user's request to join a recruiting game from the catalog. */
+export interface CampaignApplication {
+  uid: string
+  displayName: string
+  email: string
+  photoURL: string | null
+  message: string
+  campaignName: string
+  worldId: string | null
+  worldName: string
+  status: CampaignApplicationStatus
+  decidedBy?: string
+  decidedAt?: number
   createdAt: number
   updatedAt: number
 }

@@ -73,6 +73,11 @@ const {
 const { downloadFandomImageBlob, parseFandomUrl, parsePageListInput } = await import('../src/data/fandom/api.ts')
 const { parseHtmlFragment } = await import('../src/data/fandom/htmlTree.ts')
 const { campaignTagIdFor, planCampaignTagReconcile } = await import('../src/data/campaignTags.ts')
+const {
+  campaignGenresOf, campaignPlayerCounts, campaignSystemOf, countActiveCampaignFilters, countActiveWorldFilters,
+  defaultCampaignFilters, defaultWorldFilters, extractCampaignFacets, extractWorldFacets,
+  filterCampaigns, filterWorlds, normalizeCatalogTags,
+} = await import('../src/data/catalog.ts')
 
 let passed = 0
 let failed = 0
@@ -2106,6 +2111,113 @@ test('planCampaignTagReconcile merges duplicate members+public campaign tags, mi
   ])
   // c2 has a trashed tag -> must NOT recreate; only c3 is genuinely missing
   assert.deepEqual(plan.missingTagCampaignIds, ['c3'])
+})
+
+test('World catalog filters, facets, multi-token Russian search (ё/е), and sorting', () => {
+  assert.deepEqual(normalizeCatalogTags('Фэнтези, стимпанк; фэнтези / Интриги'), ['Фэнтези', 'стимпанк', 'Интриги'])
+
+  const worlds = [
+    {
+      id: 'w1', name: 'Дезремон', description: 'Тёмное фэнтези о забытых богах', ownerId: 'u1', ownerName: 'Солар',
+      isPublic: true, system: 'Pathfinder 2e', genres: ['Тёмное фэнтези', 'Интриги'], recruiting: true,
+      memberCount: 7, usage: { bytes: 1000, docs: 100, at: 1, byCollection: { entities: { docs: 80, bytes: 800 } } },
+      imageId: null, headerImageId: null, aclVersion: 0, settings: {}, createdAt: 100, updatedAt: 500,
+    },
+    {
+      id: 'w2', name: 'Аврора-9', description: 'Космическая станция на краю сектора', ownerId: 'u2', ownerName: 'Михаил',
+      isPublic: true, system: 'Cyberpunk RED', genres: ['Научная фантастика', 'Хоррор'], recruiting: false,
+      memberCount: 3, imageId: null, headerImageId: null, aclVersion: 0, settings: {}, createdAt: 300, updatedAt: 400,
+    },
+    {
+      id: 'w3', name: 'Скрытый Орден', description: 'Приватный мир для друзей', ownerId: 'u1',
+      isPublic: false, system: 'D&D 5e', genres: ['Фэнтези'], recruiting: false,
+      memberCount: 12, imageId: null, headerImageId: null, aclVersion: 0, settings: {}, createdAt: 200, updatedAt: 600,
+    },
+  ]
+
+  const facets = extractWorldFacets(worlds)
+  assert.equal(facets.recruitingCount, 1)
+  assert.equal(facets.systems.length, 3)
+  assert.ok(facets.genres.some((g) => g.value === 'Тёмное фэнтези' && g.count === 1))
+
+  // ё/е folding + multi-token search across description + system + owner
+  const qRes = filterWorlds(worlds, { ...defaultWorldFilters(), query: 'темное pathfinder солар' })
+  assert.deepEqual(qRes.map((w) => w.id), ['w1'])
+
+  // Recruiting + system + genre filtering
+  const fState = { ...defaultWorldFilters(), recruitingOnly: true, system: 'pathfinder 2e', genres: ['интриги'] }
+  assert.equal(countActiveWorldFilters(fState), 3)
+  assert.deepEqual(filterWorlds(worlds, fState).map((w) => w.id), ['w1'])
+
+  // Access & role filtering (My Worlds tab)
+  const privOnly = filterWorlds(worlds, { ...defaultWorldFilters(), access: 'private', role: 'owner' }, { roles: { w1: 'owner', w2: 'player', w3: 'owner' } })
+  assert.deepEqual(privOnly.map((w) => w.id), ['w3'])
+
+  // Sorting: popular, newest, name, updated
+  assert.deepEqual(filterWorlds(worlds, { ...defaultWorldFilters(), sort: 'popular' }).map((w) => w.id), ['w3', 'w1', 'w2'])
+  assert.deepEqual(filterWorlds(worlds, { ...defaultWorldFilters(), sort: 'newest' }).map((w) => w.id), ['w2', 'w3', 'w1'])
+  assert.deepEqual(filterWorlds(worlds, { ...defaultWorldFilters(), sort: 'name' }).map((w) => w.id), ['w2', 'w1', 'w3'])
+  assert.deepEqual(filterWorlds(worlds, { ...defaultWorldFilters(), sort: 'updated' }).map((w) => w.id), ['w3', 'w1', 'w2'])
+})
+
+test('Campaign catalog extracts system/genres from intro, calculates free seats, filters, and sorts', () => {
+  const nowMs = 1_700_000_000_000
+  const camps = [
+    {
+      id: 'c1', name: 'Тени над Вельмором', description: 'Детектив в портовом городе', cover: null,
+      worldId: 'w1', worldName: 'Дезремон', ownerId: 'gm1', ownerName: 'Солар',
+      gmUids: ['gm1'], memberUids: ['gm1', 'p1', 'p2'], status: 'active', format: 'long',
+      schedule: 'Пятница 19:00', nextSessionAt: nowMs + 86400000,
+      intro: [{ name: 'Система', value: 'Pathfinder 2e' }, { name: 'Жанр', value: 'Детектив, Тёмное фэнтези' }],
+      isListed: true, recruiting: true, maxPlayers: 4, system: '', genres: [], createdAt: 100, updatedAt: 500,
+    },
+    {
+      id: 'c2', name: 'Ваншот в таверне', description: 'Быстрая весёлая игра на вечер', cover: null,
+      worldId: 'w2', worldName: 'Аврора-9', ownerId: 'gm2', ownerName: 'Анна',
+      gmUids: ['gm2'], memberUids: ['gm2', 'p1', 'p2', 'p3'], status: 'planning', format: 'oneshot',
+      schedule: 'Суббота 15:00', nextSessionAt: nowMs + 3600000,
+      intro: [], isListed: true, recruiting: true, maxPlayers: 3, system: 'D&D 5e', genres: ['Комедия'],
+      createdAt: 300, updatedAt: 400,
+    },
+    {
+      id: 'c3', name: 'Завершённая хроника', description: 'Старый кампейн', cover: null,
+      worldId: 'w1', worldName: 'Дезремон', ownerId: 'gm1', ownerName: 'Солар',
+      gmUids: ['gm1'], memberUids: ['gm1', 'p1'], status: 'finished', format: 'short',
+      schedule: '', nextSessionAt: null, intro: [], isListed: true, recruiting: false, maxPlayers: null,
+      system: 'Pathfinder 2e', genres: ['Фэнтези'], createdAt: 50, updatedAt: 900,
+    },
+  ]
+
+  assert.equal(campaignSystemOf(camps[0]), 'Pathfinder 2e')
+  assert.deepEqual(campaignGenresOf(camps[0]), ['Детектив', 'Тёмное фэнтези'])
+  assert.deepEqual(campaignPlayerCounts(camps[0]), { total: 3, gms: 1, players: 2, maxPlayers: 4, freeSeats: 2, hasFreeSeats: true })
+  assert.deepEqual(campaignPlayerCounts(camps[1]), { total: 4, gms: 1, players: 3, maxPlayers: 3, freeSeats: 0, hasFreeSeats: false })
+
+  const facets = extractCampaignFacets(camps, nowMs)
+  assert.equal(facets.recruitingCount, 2)
+  assert.equal(facets.freeSeatsCount, 1) // c2 is full (3/3)
+  assert.equal(facets.upcomingCount, 2)
+  assert.equal(facets.worlds.length, 2)
+
+  // Free seats filter excludes full recruiting game c2 and non-recruiting c3
+  const openSeats = filterCampaigns(camps, { ...defaultCampaignFilters(), freeSeatsOnly: true }, { nowMs })
+  assert.deepEqual(openSeats.map((c) => c.id), ['c1'])
+
+  // Format + system + world filter
+  const f = { ...defaultCampaignFilters(), formats: ['oneshot'], system: 'D&D 5e', worldId: 'w2' }
+  assert.equal(countActiveCampaignFilters(f), 3)
+  assert.deepEqual(filterCampaigns(camps, f, { nowMs }).map((c) => c.id), ['c2'])
+
+  // Role filter on My Games
+  const asPlayer = filterCampaigns(camps, { ...defaultCampaignFilters(), role: 'player' }, { uid: 'p1', nowMs })
+  assert.equal(asPlayer.length, 3)
+  const asGm = filterCampaigns(camps, { ...defaultCampaignFilters(), role: 'gm' }, { uid: 'gm1', nowMs })
+  assert.deepEqual(asGm.map((c) => c.id), ['c1', 'c3'])
+
+  // Sorting: relevant (recruiting active/planning first), nextSession (soonest first), seats
+  assert.deepEqual(filterCampaigns(camps, { ...defaultCampaignFilters('relevant') }, { nowMs }).map((c) => c.id), ['c1', 'c2', 'c3'])
+  assert.deepEqual(filterCampaigns(camps, { ...defaultCampaignFilters('nextSession') }, { nowMs }).map((c) => c.id), ['c2', 'c1', 'c3'])
+  assert.deepEqual(filterCampaigns(camps, { ...defaultCampaignFilters('seats') }, { nowMs }).map((c) => c.id), ['c1', 'c2', 'c3'])
 })
 
 console.log(`\n${passed} passed, ${failed} failed`)

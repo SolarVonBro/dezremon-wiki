@@ -7,7 +7,9 @@ import { BUILTIN_TYPES, allTypes, typeDef } from '@/model/entityTypes'
 import { formatDate, randomId, relativeTime } from '@/data/util'
 import { VISIBILITY_LABELS } from '@/data/access'
 import { ICON_NAMES } from '@/components/common/icons'
-import { imageUrl } from '@/data/images'
+import { SYSTEM_PRESETS, normalizeCatalogTags, normalizeSystem } from '@/data/catalog'
+import { ensureImageAccess, imageUrl } from '@/data/images'
+import CatalogTagPicker from '@/components/common/CatalogTagPicker.vue'
 import Icon from '@/components/common/Icon.vue'
 import Thumb from '@/components/common/Thumb.vue'
 import ImageModal, { type ImageSavePayload } from '@/components/common/ImageModal.vue'
@@ -33,10 +35,30 @@ const TABS = [
 // general
 const name = ref(world.world?.name ?? '')
 const description = ref(world.world?.description ?? '')
-watch(() => world.world, (w) => { if (w) { name.value = w.name; description.value = w.description } })
+const system = ref(world.world?.system ?? '')
+const genres = ref<string[]>([...(world.world?.genres ?? [])])
+const recruiting = ref(!!world.world?.recruiting)
+watch(() => world.world, (w) => {
+  if (w) {
+    name.value = w.name
+    description.value = w.description
+    system.value = w.system ?? ''
+    genres.value = [...(w.genres ?? [])]
+    recruiting.value = !!w.recruiting
+  }
+})
 const imgDialog = ref<false | 'imageId' | 'headerImageId'>(false)
 const imgBusy = ref(false)
-async function saveGeneral() { await world.updateWorld({ name: name.value.trim() || 'Мир', description: description.value.trim() }); toast.success('Сохранено') }
+async function saveGeneral() {
+  await world.updateWorld({
+    name: name.value.trim() || 'Мир',
+    description: description.value.trim(),
+    system: normalizeSystem(system.value),
+    genres: normalizeCatalogTags(genres.value),
+    recruiting: recruiting.value,
+  })
+  toast.success('Сохранено')
+}
 async function saveWorldImage(payload: ImageSavePayload) {
   const field = imgDialog.value
   if (!field || !world.world) return
@@ -72,9 +94,17 @@ async function viewWorldImage(field: 'imageId' | 'headerImageId') {
 }
 async function togglePublic() {
   const next = !world.world?.isPublic
-  if (next && !confirm('Открыть мир для гостей? Все статьи с видимостью «всем» станут доступны любому по ссылке без входа.')) return
+  if (next && !confirm('Открыть мир для гостей? Он появится в общем каталоге (если не скрыт), а статьи с видимостью «всем» станут доступны любому по ссылке без входа.')) return
   await world.updateWorld({ isPublic: next })
-  if (!next) await world.bumpAcl()
+  if (next) {
+    const coverIds = [world.world?.imageId, world.world?.headerImageId].filter((id): id is string => !!id)
+    if (coverIds.length) void ensureImageAccess(world.access, coverIds, { visibility: 'public', allowedUids: [] }).catch(() => {})
+  } else {
+    await world.bumpAcl()
+  }
+}
+async function toggleHiddenFromCatalog() {
+  await world.updateWorld({ hiddenFromCatalog: !world.world?.hiddenFromCatalog })
 }
 const calendars = computed(() => world.byType.get('calendar') ?? [])
 
@@ -185,7 +215,17 @@ async function publishAll(to: 'public' | 'members') {
     <div v-if="tab === 'general'" class="stack">
       <section class="card card-pad stack">
         <label class="field"><span>Название мира</span><input v-model="name" class="input" /></label>
-        <label class="field"><span>Описание (на главной)</span><textarea v-model="description" class="input" rows="3" /></label>
+        <label class="field"><span>Описание (на главной и в каталоге)</span><textarea v-model="description" class="input" rows="3" /></label>
+        <label class="field">
+          <span>Игровая система <span class="faint">(для поиска в каталоге)</span></span>
+          <input v-model="system" class="input" list="settings-world-sys" maxlength="60" placeholder="Например: Pathfinder 2e, D&D 5e…" />
+          <datalist id="settings-world-sys"><option v-for="s in SYSTEM_PRESETS" :key="s" :value="s" /></datalist>
+        </label>
+        <div class="field">
+          <span>Жанры и теги сеттинга</span>
+          <CatalogTagPicker v-model="genres" />
+        </div>
+        <label class="check"><input v-model="recruiting" type="checkbox" /> Ищем игроков или мастеров (отметка в каталоге миров)</label>
         <div><button class="btn btn-primary" @click="saveGeneral">Сохранить</button></div>
       </section>
       <section class="card card-pad stack">
@@ -214,7 +254,8 @@ async function publishAll(to: 'public' | 'members') {
       <WorldThemePicker />
       <section class="card card-pad stack">
         <h3 class="panel-title"><Icon name="globe" /> Доступ</h3>
-        <label class="check"><input type="checkbox" :checked="world.world?.isPublic" @change="togglePublic" /> Открытый мир: статьи с видимостью «всем» читаются без входа</label>
+        <label class="check"><input type="checkbox" :checked="world.world?.isPublic" @change="togglePublic" /> Открытый мир: статьи с видимостью «всем» читаются без входа и мир виден в каталоге</label>
+        <label v-if="world.world?.isPublic" class="check"><input type="checkbox" :checked="!!world.world?.hiddenFromCatalog" @change="toggleHiddenFromCatalog" /> Скрыть мир из общего каталога (останется доступен по прямой ссылке)</label>
         <p v-if="world.world?.isPublic" class="small muted" style="margin: 0">Ссылка для гостей: <code>{{ guestUrl }}</code></p>
         <div class="row gap wrap">
           <button v-if="world.world?.isPublic" class="btn btn-sm" :disabled="!!publishBusy" @click="publishAll('public')"><Icon name="globe" :size="14" /> Открыть гостям всё, что видят участники</button>

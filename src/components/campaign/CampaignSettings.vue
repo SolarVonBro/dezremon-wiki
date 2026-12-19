@@ -3,10 +3,12 @@ import { errorText } from '@/data/util'
 import { ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { updateCampaign, FORMAT_HINTS, FORMAT_LABELS, STATUS_LABELS, cleanIntro } from '@/data/campaigns'
+import { SYSTEM_PRESETS, campaignSystemOf, normalizeCatalogTags, normalizeSystem } from '@/data/catalog'
 import { deleteWorldCampaign, setCampaignImage, syncCampaignTag } from '@/data/worldCampaigns'
 import { imageUrl } from '@/data/images'
 import { useWorld } from '@/stores/world'
 import { toLocalInput, fromLocalInput } from './dates'
+import CatalogTagPicker from '@/components/common/CatalogTagPicker.vue'
 import Icon from '@/components/common/Icon.vue'
 import Thumb from '@/components/common/Thumb.vue'
 import CampaignCover from './CampaignCover.vue'
@@ -24,8 +26,21 @@ const form = ref({
   name: c.name, description: c.description, status: c.status as CampaignStatus, schedule: c.schedule,
   next: toLocalInput(c.nextSessionAt), format: (c.format ?? null) as CampaignFormat | null,
   intro: (c.intro?.length ? c.intro : [{ name: 'Жанр', value: '' }, { name: 'Система', value: '' }]).map((r) => ({ ...r })),
+  isListed: !!c.isListed,
+  recruiting: !!c.recruiting,
+  maxPlayers: c.maxPlayers ? String(c.maxPlayers) : '',
+  system: c.system || campaignSystemOf(c) || world.world?.system || '',
+  genres: [...(c.genres ?? [])],
+  contact: c.contact ?? '',
 })
 const busy = ref(false)
+
+function onToggleRecruiting() {
+  if (form.value.recruiting) form.value.isListed = true
+}
+function onToggleListed() {
+  if (!form.value.isListed) form.value.recruiting = false
+}
 
 async function save() {
   if (!form.value.name.trim()) return
@@ -34,9 +49,19 @@ async function save() {
     const name = form.value.name.trim()
     // the live campaign may already carry the new name when the write returns: remember the old one first
     const before = { ...props.campaign }
+    const maxP = Number(form.value.maxPlayers)
+    const maxPlayers = form.value.maxPlayers.trim() && Number.isFinite(maxP) && maxP >= 1 ? Math.min(30, Math.floor(maxP)) : null
+    const recruiting = !!form.value.recruiting
+    const isListed = recruiting || !!form.value.isListed
     await updateCampaign(c.id, {
       name, description: form.value.description.trim(), status: form.value.status, schedule: form.value.schedule.trim(),
       nextSessionAt: fromLocalInput(form.value.next), format: form.value.format, intro: cleanIntro(form.value.intro),
+      isListed,
+      recruiting,
+      maxPlayers,
+      system: normalizeSystem(form.value.system),
+      genres: normalizeCatalogTags(form.value.genres),
+      contact: form.value.contact.trim().slice(0, 200),
     })
     if (name !== before.name || form.value.status !== before.status) {
       await syncCampaignTag(before, { name: name !== before.name ? name : undefined, status: form.value.status !== before.status ? form.value.status : undefined })
@@ -113,6 +138,39 @@ async function remove() {
         <label class="field grow"><span>Следующая встреча</span><input v-model="form.next" type="datetime-local" class="input" /></label>
       </div>
       <p class="faint small" style="margin: 0">Тег игры в мире и её музыкальная комната переименуются вместе с ней.</p>
+      <div class="cat-box stack-sm">
+        <h4 class="cat-title"><Icon name="globe" :size="15" /> Каталог и набор игроков</h4>
+        <label class="check">
+          <input v-model="form.isListed" type="checkbox" @change="onToggleListed" />
+          Показывать игру в общем каталоге «Игры»
+        </label>
+        <p class="faint small" style="margin: -2px 0 2px">
+          Все пользователи сервиса увидят карточку игры, описание, вводную и расписание. Журнал сессий, участники и заметки останутся закрытыми.
+        </p>
+        <label class="check">
+          <input v-model="form.recruiting" type="checkbox" @change="onToggleRecruiting" />
+          Открыт набор игроков (желающие смогут подать заявку прямо из каталога)
+        </label>
+        <div class="row gap wrap" style="margin-top: 4px">
+          <label class="field grow">
+            <span>Игровая система</span>
+            <input v-model="form.system" class="input" list="camp-sys-presets" maxlength="60" placeholder="Pathfinder 2e, D&D 5e…" />
+            <datalist id="camp-sys-presets"><option v-for="s in SYSTEM_PRESETS" :key="s" :value="s" /></datalist>
+          </label>
+          <label class="field" style="width: 170px">
+            <span>Лимит игроков</span>
+            <input v-model="form.maxPlayers" class="input" type="number" min="1" max="30" placeholder="Без лимита" />
+          </label>
+        </div>
+        <div class="field">
+          <span>Жанры и теги игры</span>
+          <CatalogTagPicker v-model="form.genres" />
+        </div>
+        <label class="field">
+          <span>Контакт для связи (необязательно)</span>
+          <input v-model="form.contact" class="input" maxlength="200" placeholder="Например: Discord @nickname или Telegram" />
+        </label>
+      </div>
       <div><button class="btn btn-primary" :disabled="busy || !form.name.trim()" @click="save"><Icon name="check" :size="15" /> Сохранить</button></div>
     </section>
 
@@ -176,6 +234,8 @@ async function remove() {
 
 <style scoped>
 .danger-zone { border-color: color-mix(in srgb, var(--danger) 40%, var(--border)); }
+.cat-box { padding: 12px 14px; border-radius: 10px; background: var(--surface-2); border: 1px solid var(--border); }
+.cat-title { margin: 0 0 4px; display: inline-flex; align-items: center; gap: 6px; font-size: 14.5px; }
 .pic-row { display: flex; gap: 14px; align-items: flex-start; }
 .pic-row + .pic-row { border-top: 1px solid var(--border); padding-top: 12px; }
 .pic-prev { width: 160px; height: 90px; border-radius: 10px; flex: none; overflow: hidden; }

@@ -37,7 +37,13 @@ await t('owner creates world + owner member in one batch', async () => {
 })
 await t('stranger cannot claim ownership of a foreign world', () => assertFails(setDoc(doc(stranger, 'worlds', 'w1', 'members', 'stranger'), { uid: 'stranger', role: 'owner' })))
 await t('stranger cannot read a closed world', () => assertFails(getDoc(doc(stranger, 'worlds', 'w1'))))
-await t('guest can read a public world', () => assertSucceeds(getDoc(doc(guest, 'worlds', 'w2'))))
+await t('guest can read a public world and list public worlds only', async () => {
+  await assertSucceeds(getDoc(doc(guest, 'worlds', 'w2')))
+  const pub = await assertSucceeds(getDocs(query(collection(guest, 'worlds'), where('isPublic', '==', true))))
+  if (pub.size !== 1 || pub.docs[0].id !== 'w2') throw new Error('expected only w2, got ' + pub.size)
+  await assertFails(getDocs(collection(guest, 'worlds')))
+  await assertFails(getDocs(collection(stranger, 'worlds')))
+})
 await t('master creates invites', async () => {
   await assertSucceeds(setDoc(doc(owner, 'worlds', 'w1', 'invites', 'inv1'), { code: 'inv1', role: 'player', createdBy: 'owner', createdAt: now, expiresAt: now + 86400000, note: '', worldName: 'w1' }))
   await assertSucceeds(setDoc(doc(owner, 'worlds', 'w1', 'invites', 'old'), { code: 'old', role: 'player', createdBy: 'owner', createdAt: now, expiresAt: now - 1000, note: '' }))
@@ -472,6 +478,38 @@ await t('a world master edits a campaign of the world but cannot move it to anot
   await assertSucceeds(setDoc(doc(master2, 'campaigns', 'c2', 'sessions', 's9'), { number: 9, title: 'x', createdBy: 'm2', createdAt: now, updatedAt: now }))
 })
 await t('world players do not see campaigns they are not in', () => assertFails(getDoc(doc(p3, 'campaigns', 'c1'))))
+
+console.log('public campaigns catalog & applications')
+await t('listed campaigns are readable/listable by guests & strangers, while sessions & participants stay private', async () => {
+  await assertSucceeds(updateDoc(doc(owner, 'campaigns', 'c2'), { isListed: true, recruiting: true, updatedAt: now }))
+  await assertSucceeds(getDoc(doc(guest, 'campaigns', 'c2')))
+  const listed = await assertSucceeds(getDocs(query(collection(guest, 'campaigns'), where('isListed', '==', true))))
+  if (listed.size !== 1 || listed.docs[0].id !== 'c2') throw new Error('expected only c2, got ' + listed.size)
+  await assertFails(getDoc(doc(guest, 'campaigns', 'c1')))
+  await assertFails(getDocs(collection(guest, 'campaigns')))
+  await assertFails(getDocs(collection(guest, 'campaigns', 'c2', 'sessions')))
+  await assertFails(getDocs(collection(guest, 'campaigns', 'c2', 'participants')))
+  await assertFails(getDocs(collection(player2, 'campaigns', 'c2', 'sessions')))
+})
+await t('signed-in non-member applies to a listed recruiting campaign; cannot apply to private campaign', async () => {
+  const app = { uid: 'player2', displayName: 'P2', email: '', photoURL: null, message: 'Хочу играть!', campaignName: 'C2', worldId: 'wA', worldName: 'wA', status: 'pending', createdAt: now, updatedAt: now }
+  await assertFails(setDoc(doc(player2, 'campaigns', 'c1', 'applications', 'player2'), app))
+  await assertSucceeds(setDoc(doc(player2, 'campaigns', 'c2', 'applications', 'player2'), app))
+  const mine = await assertSucceeds(getDocs(query(collectionGroup(player2, 'applications'), where('uid', '==', 'player2'))))
+  if (mine.size !== 1) throw new Error('expected 1 application, got ' + mine.size)
+  await assertFails(getDoc(doc(stranger, 'campaigns', 'c2', 'applications', 'player2')))
+})
+await t('world master accepts a campaign application (adds to world + campaign in one batch)', async () => {
+  const c = (await getDoc(doc(owner, 'campaigns', 'c2'))).data()
+  const b = writeBatch(owner)
+  b.set(doc(owner, 'worlds', 'wA', 'members', 'player2'), { uid: 'player2', role: 'player', displayName: 'P2', email: '', photoURL: null, joinedAt: now, favorites: [], viaCampaignId: 'c2' })
+  b.set(doc(owner, 'campaigns', 'c2', 'participants', 'player2'), part('player2', 'player'))
+  b.update(doc(owner, 'campaigns', 'c2'), { memberUids: [...c.memberUids, 'player2'], updatedAt: now })
+  b.delete(doc(owner, 'campaigns', 'c2', 'applications', 'player2'))
+  await assertSucceeds(b.commit())
+  await assertSucceeds(getDoc(doc(player2, 'worlds', 'wA', 'members', 'player2')))
+  await assertSucceeds(getDocs(collection(player2, 'campaigns', 'c2', 'participants')))
+})
 
 // ======================= music rooms =======================
 function room(ownerUid, extra = {}) {

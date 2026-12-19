@@ -369,6 +369,12 @@ export const useWorld = defineStore('world', () => {
       }, () => {}))
       unsubs.push(onSnapshot(collection(db, 'worlds', id, 'members'), (s) => {
         members.value = s.docs.map((d) => d.data() as Member).sort((a, b) => a.displayName.localeCompare(b.displayName))
+        if (token !== openToken || !world.value || !isMaster.value || adminReadOnly.value || preview.value) return
+        const patch: Record<string, unknown> = {}
+        if (members.value.length > 0 && world.value.memberCount !== members.value.length) patch.memberCount = members.value.length
+        const ownerMem = members.value.find((m) => m.uid === world.value!.ownerId)
+        if (ownerMem?.displayName && world.value.ownerName !== ownerMem.displayName) patch.ownerName = ownerMem.displayName
+        if (Object.keys(patch).length) void updateDoc(doc(db, 'worlds', id), patch).catch(() => {})
       }, () => { members.value = [] }))
     }
   }
@@ -896,8 +902,9 @@ export const useWorld = defineStore('world', () => {
   }
   /** Owner hands the world over to another member and becomes a master. */
   async function transferOwnership(toUid: string) {
+    const target = members.value.find((m) => m.uid === toUid)
     const batch = writeBatch(db)
-    batch.update(doc(db, 'worlds', wid.value!), { ownerId: toUid, updatedAt: now() })
+    batch.update(doc(db, 'worlds', wid.value!), { ownerId: toUid, ...(target?.displayName ? { ownerName: target.displayName } : {}), updatedAt: now() })
     batch.update(docRef(wid.value!, 'members', toUid), { role: 'owner' })
     batch.update(docRef(wid.value!, 'members', uid.value!), { role: 'master' })
     await track(batch.commit(), 'Передача владения')
@@ -1066,16 +1073,55 @@ export async function myWorlds(uid: string): Promise<MyWorld[]> {
   return out.sort((a, b) => (b.membership.lastSeenAt ?? b.updatedAt) - (a.membership.lastSeenAt ?? a.updatedAt))
 }
 
+/** Public catalog of open worlds across the service (`isPublic == true`, excluding worlds hidden from catalog). */
+export async function listPublicWorlds(): Promise<World[]> {
+  const s = await getDocs(query(collection(db, 'worlds'), where('isPublic', '==', true)))
+  return s.docs
+    .map((d) => ({ ...(d.data() as World), id: d.id }))
+    .filter((w) => !w.hiddenFromCatalog)
+}
+
 /** Leave a world from outside of it (personal cabinet). Owners cannot leave. */
 export async function leaveWorldById(wid: string, uid: string) {
   await deleteDoc(doc(db, 'worlds', wid, 'members', uid))
 }
 
-export async function createWorld(user: { uid: string; displayName: string | null; email: string | null; photoURL: string | null }, name: string, description: string, isPublic: boolean): Promise<string> {
+export interface CreateWorldMeta {
+  system?: string
+  genres?: string[]
+  recruiting?: boolean
+  hiddenFromCatalog?: boolean
+}
+
+export async function createWorld(
+  user: { uid: string; displayName: string | null; email: string | null; photoURL: string | null },
+  name: string,
+  description: string,
+  isPublic: boolean,
+  meta: CreateWorldMeta = {},
+): Promise<string> {
   const ref = doc(collection(db, 'worlds'))
   const t = now()
-  const w: Omit<World, 'id'> = { name, description, ownerId: user.uid, isPublic, imageId: null, headerImageId: null, aclVersion: 0, settings: DEFAULT_SETTINGS, createdAt: t, updatedAt: t }
-  const m: Member = { uid: user.uid, role: 'owner', displayName: user.displayName || user.email || 'Мастер', email: user.email ?? '', photoURL: user.photoURL ?? null, joinedAt: t, favorites: [] }
+  const ownerName = user.displayName || user.email || 'Мастер'
+  const w: Omit<World, 'id'> = {
+    name,
+    description,
+    ownerId: user.uid,
+    ownerName,
+    isPublic,
+    hiddenFromCatalog: !!meta.hiddenFromCatalog,
+    system: meta.system ?? '',
+    genres: meta.genres ?? [],
+    recruiting: !!meta.recruiting,
+    memberCount: 1,
+    imageId: null,
+    headerImageId: null,
+    aclVersion: 0,
+    settings: DEFAULT_SETTINGS,
+    createdAt: t,
+    updatedAt: t,
+  }
+  const m: Member = { uid: user.uid, role: 'owner', displayName: ownerName, email: user.email ?? '', photoURL: user.photoURL ?? null, joinedAt: t, favorites: [] }
   const batch = writeBatch(db)
   batch.set(ref, w)
   batch.set(doc(db, 'worlds', ref.id, 'members', user.uid), m)

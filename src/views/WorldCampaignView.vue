@@ -3,6 +3,7 @@ import { computed, defineAsyncComponent, onBeforeUnmount, ref, watch } from 'vue
 import { useRoute, useRouter } from 'vue-router'
 import { useWorld } from '@/stores/world'
 import { currentCharacters, watchCampaign, watchParticipants, watchSessions, removeParticipant, updateCampaign, FORMAT_LABELS, STATUS_LABELS, ROLE_LABELS } from '@/data/campaigns'
+import { watchCampaignApplications } from '@/data/campaignApplications'
 import { setCampaignImage } from '@/data/worldCampaigns'
 import { formatDate, untilTime, plural, errorText } from '@/data/util'
 import { cropOf } from '@/data/crop'
@@ -31,7 +32,9 @@ const cid = route.params.cid as string
 const campaign = ref<Campaign | null | undefined>(undefined) // undefined = loading, null = missing or no access
 const participants = ref<CampaignParticipant[]>([])
 const sessions = ref<CampaignSession[]>([])
+const pendingAppCount = ref(0)
 let stops: Array<() => void> = []
+let stopApps: (() => void) | null = null
 watch(() => [world.uid, world.status] as const, ([u, st]) => {
   stops.forEach((s) => s()); stops = []
   if (!u || st !== 'ready') return
@@ -39,7 +42,7 @@ watch(() => [world.uid, world.status] as const, ([u, st]) => {
   stops.push(watchParticipants(cid, (r) => { participants.value = r }))
   stops.push(watchSessions(cid, (r) => { sessions.value = r }))
 }, { immediate: true })
-onBeforeUnmount(() => stops.forEach((s) => s()))
+onBeforeUnmount(() => { stops.forEach((s) => s()); stopApps?.() })
 // no world access at all (a guest, or not signed in): the campaign cannot be shown either
 watch(() => world.status, (st) => { if (st === 'denied' || (st === 'ready' && !world.uid)) campaign.value = null }, { immediate: true })
 
@@ -48,6 +51,10 @@ const uid = computed(() => world.uid ?? '')
 const isGM = computed(() => !!campaign.value && !world.preview && !world.adminReadOnly && (campaign.value.gmUids.includes(uid.value) || world.isMaster))
 const isOwner = computed(() => !!campaign.value && !world.preview && !world.adminReadOnly && (campaign.value.ownerId === uid.value || world.isOwner || world.adminEdit))
 const isMember = computed(() => !!campaign.value?.memberUids.includes(uid.value))
+watch(isGM, (gm) => {
+  stopApps?.(); stopApps = null; pendingAppCount.value = 0
+  if (gm) stopApps = watchCampaignApplications(cid, (rows) => { pendingAppCount.value = rows.filter((a) => a.status === 'pending').length })
+}, { immediate: true })
 
 type Tab = 'overview' | 'sessions' | 'people' | 'rooms' | 'settings'
 const tab = computed<Tab>(() => (route.params.tab as Tab) || 'overview')
@@ -137,6 +144,8 @@ async function leave() {
           <div class="row gap-sm wrap">
             <span class="badge" :class="{ 'badge-public': campaign.status === 'active' }">{{ STATUS_LABELS[campaign.status] }}</span>
             <span v-if="campaign.format" class="badge">{{ FORMAT_LABELS[campaign.format] }}</span>
+            <span v-if="campaign.recruiting && campaign.status !== 'finished'" class="badge badge-public"><Icon name="user-plus" :size="11" /> Набор открыт</span>
+            <span v-else-if="campaign.isListed" class="badge"><Icon name="globe" :size="11" /> В каталоге</span>
             <span v-if="isGM && !isMember" class="badge badge-secret">вы — мастер мира</span>
           </div>
           <h1>{{ campaign.name }}</h1>
@@ -154,7 +163,10 @@ async function leave() {
         <button class="tab" :class="{ on: tab === 'sessions' }" @click="setTab('sessions')"><Icon name="book-open" :size="16" /> Сессии <span v-if="sessions.length" class="count">{{ sessions.length }}</span></button>
         <button class="tab" :class="{ on: tab === 'people' }" @click="setTab('people')"><Icon name="users" :size="16" /> Игроки <span class="count">{{ participants.length }}</span></button>
         <button class="tab" :class="{ on: tab === 'rooms' }" @click="setTab('rooms')"><Icon name="headphones" :size="16" /> Комнаты</button>
-        <button v-if="isGM" class="tab" :class="{ on: tab === 'settings' }" @click="setTab('settings')"><Icon name="settings" :size="16" /> Настройки</button>
+        <button v-if="isGM" class="tab" :class="{ on: tab === 'settings' }" @click="setTab('settings')">
+          <Icon name="settings" :size="16" /> Настройки
+          <span v-if="pendingAppCount" class="count" style="background: var(--danger); color: #fff">{{ pendingAppCount }}</span>
+        </button>
       </div>
 
       <div v-if="tab === 'overview'" class="ov-grid">

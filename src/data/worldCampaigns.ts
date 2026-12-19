@@ -54,7 +54,24 @@ async function createCampaignRoom(user: UserLike, cid: string, name: string): Pr
 }
 
 /** A master creates a campaign in the open world; its tag «⚔ name» appears in the world and its music room opens. */
-export async function createWorldCampaign(user: UserLike, data: { name: string; description: string; status: CampaignStatus; schedule: string; cover: string | null; format: CampaignFormat | null; intro: Array<{ name: string; value: string }> }): Promise<string> {
+export async function createWorldCampaign(
+  user: UserLike,
+  data: {
+    name: string
+    description: string
+    status: CampaignStatus
+    schedule: string
+    cover: string | null
+    format: CampaignFormat | null
+    intro: Array<{ name: string; value: string }>
+    isListed?: boolean
+    recruiting?: boolean
+    maxPlayers?: number | null
+    system?: string
+    genres?: string[]
+    contact?: string
+  },
+): Promise<string> {
   const world = useWorld()
   if (!world.wid || !world.world) throw new Error('Мир не открыт')
   const cid = newCampaignId()

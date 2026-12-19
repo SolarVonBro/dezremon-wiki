@@ -134,10 +134,14 @@ service cloud.firestore {
     match /{path=**}/joinRequests/{r} {
       allow read: if signedIn() && resource.data.uid == uid();
     }
+    // "My campaign applications" (Игры → Заявки) — collection group on applications(uid == me).
+    match /{path=**}/applications/{r} {
+      allow read: if signedIn() && resource.data.uid == uid();
+    }
 
     match /worlds/{w} {
       allow get: if isMember(w) || resource.data.isPublic == true || isAdmin();
-      allow list: if isAdmin();
+      allow list: if isAdmin() || resource.data.isPublic == true;
       allow create: if signedIn() && request.resource.data.ownerId == uid() && !serviceBanned();
       // ownerId changes only through a transfer: the new owner must be a member promoted to owner in the same batch
       allow update: if isMaster(w) && (
@@ -154,10 +158,13 @@ service cloud.firestore {
           || (request.resource.data.role in ['master', 'player'] && inviteOk(w, request.resource.data.inviteCode, request.resource.data.role)
               && !exists(/databases/$(database)/documents/worlds/$(w)/bans/$(uid())) && !serviceBanned())
         ))
-          // a master accepts a join request: players by any master, masters only by the owner
+          // a master accepts a join request or a campaign application for a campaign in this world
           || (isMaster(w) && m != uid() && request.resource.data.uid == m
               && (request.resource.data.role == 'player' || (isOwner(w) && request.resource.data.role == 'master'))
-              && exists(/databases/$(database)/documents/worlds/$(w)/joinRequests/$(m))
+              && (exists(/databases/$(database)/documents/worlds/$(w)/joinRequests/$(m))
+                  || (request.resource.data.get('viaCampaignId', null) is string
+                      && get(/databases/$(database)/documents/campaigns/$(request.resource.data.viaCampaignId)).data.get('worldId', null) == w
+                      && exists(/databases/$(database)/documents/campaigns/$(request.resource.data.viaCampaignId)/applications/$(m))))
               && !exists(/databases/$(database)/documents/worlds/$(w)/bans/$(m)));
         function sameIdentity() { return request.resource.data.uid == resource.data.uid; }
         function sameRole() { return request.resource.data.role == resource.data.role; }
@@ -356,8 +363,8 @@ service cloud.firestore {
       function partAfter() { return getAfter(/databases/$(database)/documents/campaigns/$(c)/participants/$(uid())).data; }
       function worldOk(d) { return d.get('worldId', null) is string && isMaster(d.worldId); }
 
-      allow get: if isAdmin() || inCamp(resource.data) || worldMaster(resource.data);
-      allow list: if isAdmin() || (signedIn() && uid() in resource.data.memberUids) || worldMaster(resource.data);
+      allow get: if isAdmin() || inCamp(resource.data) || worldMaster(resource.data) || resource.data.isListed == true;
+      allow list: if isAdmin() || (signedIn() && uid() in resource.data.memberUids) || worldMaster(resource.data) || resource.data.isListed == true;
       allow create: if signedIn() && !serviceBanned() && request.resource.data.ownerId == uid()
         && request.resource.data.gmUids == [uid()] && request.resource.data.memberUids == [uid()]
         && worldOk(request.resource.data);
@@ -398,10 +405,11 @@ service cloud.firestore {
             (request.resource.data.role == 'gm' && getAfter(campPath()).data.ownerId == uid())
             || (request.resource.data.role in ['gm', 'player'] && cinviteOk(request.resource.data.inviteCode, request.resource.data.role))
           ))
-          // whoever runs the campaign adds a member of its world (in one batch with memberUids)
+          // whoever runs the campaign adds a member of its world (in one batch with memberUids) or accepts a campaign application
           || (runs(getAfter(campPath()).data) && request.resource.data.uid == u && request.resource.data.role in ['gm', 'player']
-              && getAfter(campPath()).data.get('worldId', null) is string
-              && exists(/databases/$(database)/documents/worlds/$(getAfter(campPath()).data.worldId)/members/$(u)));
+              && ((getAfter(campPath()).data.get('worldId', null) is string
+                   && existsAfter(/databases/$(database)/documents/worlds/$(getAfter(campPath()).data.worldId)/members/$(u)))
+                  || exists(/databases/$(database)/documents/campaigns/$(c)/applications/$(u))));
         allow update: if (runs(camp()) && request.resource.data.uid == resource.data.uid)
           // a participant edits his own name/character, not his role
           || (signedIn() && u == uid() && request.resource.data.uid == uid() && request.resource.data.role == resource.data.role);
@@ -417,6 +425,20 @@ service cloud.firestore {
         allow get: if signedIn();
         allow list, create, delete: if runs(camp());
         allow update: if false;
+      }
+
+      // "Please let me join this game": one application per user (doc id = uid), only for listed & recruiting games.
+      match /applications/{u} {
+        allow read: if runs(camp()) || (signedIn() && u == uid());
+        allow create: if signedIn() && u == uid() && request.resource.data.uid == uid()
+          && request.resource.data.status == 'pending' && !inCamp(camp())
+          && camp().get('isListed', false) == true && camp().get('recruiting', false) == true
+          && !(camp().get('worldId', null) is string && exists(/databases/$(database)/documents/worlds/$(camp().worldId)/bans/$(uid())))
+          && !serviceBanned();
+        allow update: if (signedIn() && u == uid() && resource.data.status == 'pending' && request.resource.data.status == 'pending'
+                          && request.resource.data.uid == uid())
+          || (runs(camp()) && request.resource.data.uid == resource.data.uid);
+        allow delete: if (signedIn() && u == uid()) || runs(camp());
       }
     }
 

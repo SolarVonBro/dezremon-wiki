@@ -258,7 +258,7 @@ export async function measureService(onProgress: (name: string) => void = () => 
   // Users + their personal subcollections (PF2e characters, D&D stat sets)
   for (const [top, subs] of [
     ['users', ['pf2eCharacters', 'statSets']],
-    ['campaigns', ['participants', 'sessions', 'invites']],
+    ['campaigns', ['participants', 'sessions', 'invites', 'applications']],
     ['rooms', ['tracks', 'playlists', 'listeners', 'messages']],
   ] as const) {
     onProgress(top)
