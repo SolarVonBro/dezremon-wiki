@@ -122,23 +122,23 @@ const sections = computed(() => [
   padding: 5px 12px; border-radius: 999px; white-space: nowrap;
   font-size: 13px; font-weight: 600; text-decoration: none !important;
   color: var(--text);
-  background: linear-gradient(135deg, color-mix(in srgb, var(--brand-gold, var(--accent)) 22%, var(--surface-2)), color-mix(in srgb, var(--brand-navy, var(--surface-3)) 18%, var(--surface-2)));
-  border: 1px solid color-mix(in srgb, var(--brand-gold, var(--accent)) 55%, var(--border));
-  box-shadow: 0 1px 6px -2px color-mix(in srgb, var(--brand-gold, var(--accent)) 35%, transparent);
+  background: linear-gradient(135deg, color-mix(in srgb, var(--accent) 18%, var(--surface-2)), var(--surface-2));
+  border: 1px solid color-mix(in srgb, var(--accent) 48%, var(--border));
+  box-shadow: 0 1px 6px -2px color-mix(in srgb, var(--accent) 28%, transparent);
   transition: border-color .14s, background .14s, box-shadow .14s, transform .14s;
 }
 .ab-admin .icon { color: var(--accent); }
 .ab-admin:hover {
   border-color: var(--accent);
-  background: color-mix(in srgb, var(--brand-gold, var(--accent)) 26%, var(--surface-2));
-  box-shadow: 0 3px 12px -3px color-mix(in srgb, var(--brand-gold, var(--accent)) 45%, transparent);
+  background: color-mix(in srgb, var(--accent) 24%, var(--surface-2));
+  box-shadow: 0 3px 12px -3px color-mix(in srgb, var(--accent) 40%, transparent);
 }
 .ab-admin.on {
-  background: linear-gradient(180deg, #f3c123, #dfa404);
-  border-color: #c79000;
-  color: #132039;
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--accent-fg);
 }
-.ab-admin.on .icon { color: #132039; }
+.ab-admin.on .icon { color: var(--accent-fg); }
 
 @media (max-width: 1280px) {
   .in-world .ab-brand { width: auto; }

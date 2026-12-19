@@ -33,9 +33,9 @@ const route = useRoute()
   z-index: -1;
   pointer-events: none;
   background:
-    radial-gradient(760px 440px at 14% -6%, color-mix(in srgb, var(--brand-gold, var(--accent)) 14%, transparent), transparent 64%),
-    radial-gradient(640px 480px at 88% 12%, color-mix(in srgb, var(--brand-navy, #132039) 14%, transparent), transparent 65%),
-    radial-gradient(600px 420px at 50% 105%, color-mix(in srgb, var(--brand-gold, var(--accent)) 7%, transparent), transparent 65%);
+    radial-gradient(760px 440px at 14% -6%, var(--hub-glow-1, color-mix(in srgb, var(--accent) 12%, transparent)), transparent 64%),
+    radial-gradient(640px 480px at 88% 12%, var(--hub-glow-2, transparent), transparent 65%),
+    radial-gradient(600px 420px at 50% 105%, var(--hub-glow-3, transparent), transparent 65%);
 }
 .hub-body { position: relative; z-index: 1; }
 </style>

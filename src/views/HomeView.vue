@@ -250,8 +250,8 @@ const FEATURES = [
   position: relative; overflow: hidden;
   padding: 28px 32px 32px;
   background:
-    radial-gradient(560px 320px at 0% 0%, color-mix(in srgb, var(--brand-gold, var(--accent)) 14%, transparent), transparent 65%),
-    radial-gradient(480px 300px at 100% 100%, color-mix(in srgb, var(--brand-navy, #132039) 18%, transparent), transparent 65%),
+    radial-gradient(560px 320px at 0% 0%, var(--hub-glow-1, color-mix(in srgb, var(--accent) 12%, transparent)), transparent 65%),
+    radial-gradient(480px 300px at 100% 100%, var(--hub-glow-2, transparent), transparent 65%),
     var(--surface);
   border-color: color-mix(in srgb, var(--brand-gold, var(--accent)) 32%, var(--border));
   display: flex; flex-direction: column; gap: 18px;
@@ -276,7 +276,7 @@ const FEATURES = [
   width: 112px; height: 112px; border-radius: 22px; padding: 12px; flex-shrink: 0;
   background: color-mix(in srgb, var(--surface-2) 78%, var(--surface));
   border: 1px solid color-mix(in srgb, var(--brand-gold, var(--accent)) 36%, var(--border));
-  box-shadow: 0 10px 28px -12px color-mix(in srgb, var(--brand-navy, #132039) 45%, transparent);
+  box-shadow: 0 10px 28px -12px rgb(0 0 0 / 42%);
   display: flex; align-items: center; justify-content: center;
 }
 .hero-logo { width: 100%; height: 100%; }

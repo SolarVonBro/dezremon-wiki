@@ -1,4 +1,4 @@
-/* ============ Design tokens (Delve brand: midnight navy #132039 + radiant gold #E8AF09) ============ */
+/* ============ Design tokens (Delve: light cartographer ink + gold; dark obsidian, alabaster & burnished amber-gold) ============ */
 :root {
   --font-ui: 'Inter', system-ui, -apple-system, 'Segoe UI', sans-serif;
   --font-text: 'Lora', 'PT Serif', Georgia, serif;
@@ -14,6 +14,15 @@
   --brand-navy: #132039;
   --brand-gold: #e8af09;
   --brand-gold-2: #f5c636;
+  --hub-glow-1: color-mix(in srgb, #e8af09 14%, transparent);
+  --hub-glow-2: color-mix(in srgb, #132039 11%, transparent);
+  --hub-glow-3: color-mix(in srgb, #e8af09 6%, transparent);
+  --btn-primary-bg: linear-gradient(180deg, #f1bd23, #daa006);
+  --btn-primary-bg-hover: linear-gradient(180deg, #f6c93b, #e6aa0b);
+  --btn-primary-border: #c28b00;
+  --btn-primary-fg: #132039;
+  --btn-primary-shadow: inset 0 1px 0 rgb(255 255 255 / 38%), 0 2px 8px -2px rgb(232 175 9 / 38%);
+  --btn-primary-shadow-hover: inset 0 1px 0 rgb(255 255 255 / 45%), 0 6px 16px -4px rgb(232 175 9 / 50%);
 
   /* light (Delve cartographer alabaster & midnight-navy ink) */
   --bg: #f4f6fa;
@@ -43,54 +52,78 @@
 
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme='light']) {
-    --bg: #0a101d;
-    --surface: #111a2c;
-    --surface-2: #17233a;
-    --surface-3: #20304f;
-    --border: #243556;
-    --border-strong: #354a73;
-    --text: #eaf0fa;
-    --text-muted: #9aaac8;
-    --text-faint: #677a9e;
-    --accent: #e8af09;
-    --accent-2: #f5c636;
-    --accent-fg: #101b30;
-    --accent-soft: color-mix(in srgb, #e8af09 15%, transparent);
-    --danger: #f06969;
-    --success: #4fd18b;
-    --warning: #f5b83d;
-    --info: #5eb3f6;
-    --link: #f3c63d;
-    --code-bg: #0c1424;
-    --shadow: 0 2px 6px rgb(2 6 16 / 38%), 0 12px 28px -8px rgb(2 6 16 / 54%);
-    --shadow-lg: 0 18px 48px rgb(2 6 16 / 68%);
-    --secret: #b392ff;
+    /* dark (Delve obsidian, warm alabaster & burnished amber-gold — zero blue cast) */
+    --brand-gold: #dfa324;
+    --brand-gold-2: #ebb948;
+    --hub-glow-1: color-mix(in srgb, #dfa324 10%, transparent);
+    --hub-glow-2: color-mix(in srgb, #f2f0ec 4.5%, transparent);
+    --hub-glow-3: color-mix(in srgb, #b87814 6%, transparent);
+    --btn-primary-bg: linear-gradient(180deg, #e5ab2d, #c28510);
+    --btn-primary-bg-hover: linear-gradient(180deg, #eeb943, #d39418);
+    --btn-primary-border: #a9720b;
+    --btn-primary-fg: #14110b;
+    --btn-primary-shadow: inset 0 1px 0 rgb(255 246 218 / 30%), 0 2px 10px -2px rgb(223 163 36 / 30%);
+    --btn-primary-shadow-hover: inset 0 1px 0 rgb(255 246 218 / 40%), 0 6px 18px -4px rgb(223 163 36 / 42%);
+    --bg: #0e0e10;
+    --surface: #161619;
+    --surface-2: #1f1f23;
+    --surface-3: #29292f;
+    --border: #2c2c33;
+    --border-strong: #41414b;
+    --text: #f2f0eb;
+    --text-muted: #a39f98;
+    --text-faint: #73706a;
+    --accent: #dfa324;
+    --accent-2: #ebb948;
+    --accent-fg: #14110b;
+    --accent-soft: color-mix(in srgb, #dfa324 14%, transparent);
+    --danger: #ea6b6b;
+    --success: #52c987;
+    --warning: #e8ad3a;
+    --info: #78b4e6;
+    --link: #e5be69;
+    --code-bg: #121215;
+    --shadow: 0 2px 6px rgb(0 0 0 / 42%), 0 12px 28px -8px rgb(0 0 0 / 58%);
+    --shadow-lg: 0 18px 48px rgb(0 0 0 / 72%);
+    --secret: #b695f8;
     color-scheme: dark;
   }
 }
 :root[data-theme='dark'] {
-  --bg: #0a101d;
-  --surface: #111a2c;
-  --surface-2: #17233a;
-  --surface-3: #20304f;
-  --border: #243556;
-  --border-strong: #354a73;
-  --text: #eaf0fa;
-  --text-muted: #9aaac8;
-  --text-faint: #677a9e;
-  --accent: #e8af09;
-  --accent-2: #f5c636;
-  --accent-fg: #101b30;
-  --accent-soft: color-mix(in srgb, #e8af09 15%, transparent);
-  --danger: #f06969;
-  --success: #4fd18b;
-  --warning: #f5b83d;
-  --info: #5eb3f6;
-  --link: #f3c63d;
-  --code-bg: #0c1424;
-  --shadow: 0 2px 6px rgb(2 6 16 / 38%), 0 12px 28px -8px rgb(2 6 16 / 54%);
-  --shadow-lg: 0 18px 48px rgb(2 6 16 / 68%);
-  --secret: #b392ff;
+  /* dark (Delve obsidian, warm alabaster & burnished amber-gold — zero blue cast) */
+  --brand-gold: #dfa324;
+  --brand-gold-2: #ebb948;
+  --hub-glow-1: color-mix(in srgb, #dfa324 10%, transparent);
+  --hub-glow-2: color-mix(in srgb, #f2f0ec 4.5%, transparent);
+  --hub-glow-3: color-mix(in srgb, #b87814 6%, transparent);
+  --btn-primary-bg: linear-gradient(180deg, #e5ab2d, #c28510);
+  --btn-primary-bg-hover: linear-gradient(180deg, #eeb943, #d39418);
+  --btn-primary-border: #a9720b;
+  --btn-primary-fg: #14110b;
+  --btn-primary-shadow: inset 0 1px 0 rgb(255 246 218 / 30%), 0 2px 10px -2px rgb(223 163 36 / 30%);
+  --btn-primary-shadow-hover: inset 0 1px 0 rgb(255 246 218 / 40%), 0 6px 18px -4px rgb(223 163 36 / 42%);
+  --bg: #0e0e10;
+  --surface: #161619;
+  --surface-2: #1f1f23;
+  --surface-3: #29292f;
+  --border: #2c2c33;
+  --border-strong: #41414b;
+  --text: #f2f0eb;
+  --text-muted: #a39f98;
+  --text-faint: #73706a;
+  --accent: #dfa324;
+  --accent-2: #ebb948;
+  --accent-fg: #14110b;
+  --accent-soft: color-mix(in srgb, #dfa324 14%, transparent);
+  --danger: #ea6b6b;
+  --success: #52c987;
+  --warning: #e8ad3a;
+  --info: #78b4e6;
+  --link: #e5be69;
+  --code-bg: #121215;
+  --shadow: 0 2px 6px rgb(0 0 0 / 42%), 0 12px 28px -8px rgb(0 0 0 / 58%);
+  --shadow-lg: 0 18px 48px rgb(0 0 0 / 72%);
+  --secret: #b695f8;
   color-scheme: dark;
 }
 
@@ -300,24 +333,26 @@ code { overflow-wrap: anywhere; }
 
 /* ============ Delve default theme signature polish (scoped so custom world themes stay untouched) ============ */
 :root:not([data-wtheme]) .btn-primary {
-  background: linear-gradient(180deg, #f3c123, #dfa404);
-  border-color: #c79000;
-  color: #132039;
+  background: var(--btn-primary-bg);
+  border-color: var(--btn-primary-border);
+  color: var(--btn-primary-fg);
   font-weight: 600;
-  box-shadow: inset 0 1px 0 rgb(255 255 255 / 38%), 0 2px 8px -2px rgb(232 175 9 / 40%);
+  box-shadow: var(--btn-primary-shadow);
 }
 :root:not([data-wtheme]) .btn-primary:hover:not(:disabled) {
-  background: linear-gradient(180deg, #f7cb3d, #e8af09);
-  border-color: #b88200;
-  color: #132039;
-  box-shadow: inset 0 1px 0 rgb(255 255 255 / 45%), 0 6px 16px -4px rgb(232 175 9 / 52%);
+  background: var(--btn-primary-bg-hover);
+  border-color: var(--btn-primary-border);
+  color: var(--btn-primary-fg);
+  box-shadow: var(--btn-primary-shadow-hover);
 }
-:root:not([data-wtheme]) .chip.on {
-  background: linear-gradient(180deg, #f3c123, #e2a706);
-  border-color: #c79000;
-  color: #132039;
+:root:not([data-wtheme]) .chip.on,
+:root:not([data-wtheme]) .ab-admin.on {
+  background: var(--btn-primary-bg);
+  border-color: var(--btn-primary-border);
+  color: var(--btn-primary-fg);
   font-weight: 600;
 }
+:root:not([data-wtheme]) .ab-admin.on .icon { color: var(--btn-primary-fg); }
 :root:not([data-wtheme])[data-theme='dark'] .card,
 :root:not([data-wtheme])[data-theme='dark'] .modal,
 :root:not([data-wtheme])[data-theme='dark'] .menu {
@@ -331,11 +366,11 @@ code { overflow-wrap: anywhere; }
   }
 }
 :root:not([data-wtheme]) .topbar {
-  background: color-mix(in srgb, var(--surface) 84%, transparent);
+  background: color-mix(in srgb, var(--surface) 86%, transparent);
   backdrop-filter: blur(12px);
   border-bottom-color: color-mix(in srgb, var(--brand-gold) 18%, var(--border));
 }
 :root:not([data-wtheme]) .modal-backdrop {
-  background: rgb(8 14 26 / 62%);
+  background: rgb(6 6 8 / 66%);
   backdrop-filter: blur(4px);
 }
