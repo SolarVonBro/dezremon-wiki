@@ -1,6 +1,6 @@
 <script setup lang="ts">
 // Theme-aware Delve brand mark / full lockup derived from the official logo.
-// Automatically switches between midnight-navy rings (light theme) and starlight-ivory rings (dark & world themes) via CSS.
+// Automatically switches between dark-ink rings (light theme) and warm-alabaster rings (dark & world themes).
 const props = withDefaults(defineProps<{
   variant?: 'mark' | 'full'
   alt?: string
@@ -21,18 +21,19 @@ const darkSrc = props.variant === 'full' ? base + 'logo-full-dark.png' : base + 
   </span>
 </template>
 
-<style scoped>
+<style>
+/* Unscoped intentionally so Vite/LightningCSS preserves root theme ancestor selectors accurately. */
 .delve-logo { display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; }
-.dl-img { width: 100%; height: 100%; object-fit: contain; display: block; }
-.dl-dark { display: none; }
+.delve-logo .dl-img { width: 100%; height: 100%; object-fit: contain; display: block; }
+.delve-logo .dl-dark { display: none; }
 
-:global(:root[data-theme='dark']) .dl-light,
-:global(:root[data-wtheme]) .dl-light { display: none; }
-:global(:root[data-theme='dark']) .dl-dark,
-:global(:root[data-wtheme]) .dl-dark { display: block; }
+html[data-theme='dark'] .delve-logo .dl-light,
+[data-wtheme] .delve-logo .dl-light { display: none; }
+html[data-theme='dark'] .delve-logo .dl-dark,
+[data-wtheme] .delve-logo .dl-dark { display: block; }
 
 @media (prefers-color-scheme: dark) {
-  :global(:root:not([data-theme='light'])) .dl-light { display: none; }
-  :global(:root:not([data-theme='light'])) .dl-dark { display: block; }
+  html:not([data-theme='light']) .delve-logo .dl-light { display: none; }
+  html:not([data-theme='light']) .delve-logo .dl-dark { display: block; }
 }
 </style>
