@@ -143,7 +143,7 @@ function actionGlyph(type: string, actions: number | null | undefined): string {
         <div class="br-controls">
           <div class="search-wrap grow">
             <Icon name="search" :size="15" />
-            <input v-model="query" class="input" placeholder="Поиск по русскому или английскому названию, трейтам, описанию…" autofocus />
+            <input v-model="query" class="input" placeholder="Поиск по названию, трейтам, описанию…" autofocus />
           </div>
 
           <template v-if="tab === 'abilities'">

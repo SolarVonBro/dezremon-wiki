@@ -490,10 +490,7 @@ async function doImport() {
   <section class="card card-pad block fandom-block">
     <h3 class="panel-title"><Icon name="globe" /> Импорт сеттинга из Fandom Wiki</h3>
     <p class="muted small">
-      Загружает статьи напрямую с любой <code>*.fandom.com</code> (или совместимой MediaWiki) через API прямо в браузере.
-      Умеет разбирать инфобоксы в структурированные поля, атрибуты, родственные и прочие связи и состав организаций,
-      превращать wiki-ссылки в живые <code>@упоминания</code>, категории — в теги, редиректы — в псевдонимы,
-      а изображения — сжимать и загружать в галерею мира с защитой от дубликатов.
+      Загружает статьи с <code>*.fandom.com</code> или MediaWiki: разбирает инфобоксы, связи, ссылки, теги и изображения.
     </p>
 
     <!-- ================= Step 1: Connect ================= -->
@@ -502,7 +499,7 @@ async function doImport() {
         <input
           v-model="urlInput"
           class="input grow"
-          placeholder="https://witcher.fandom.com/ru  или  forgottenrealms.fandom.com  или ссылка на статью/категорию"
+          placeholder="https://witcher.fandom.com/ru"
           :disabled="isBusy"
           @keydown.enter="doConnect"
         />
@@ -512,7 +509,7 @@ async function doImport() {
         </button>
         <button v-if="phaseBusy === 'connect' || phaseBusy === 'cats'" class="btn btn-ghost btn-sm" type="button" @click="cancelOp">Отмена</button>
       </div>
-      <p class="faint small">Можно вставить адрес главной, языковой раздел (<code>/ru</code>), ссылку на категорию или конкретную статью.</p>
+      <p class="faint small">Подойдёт адрес вики, категории или конкретной статьи.</p>
       <p v-if="connectError" class="result err small"><Icon name="triangle-alert" :size="16" /> {{ connectError }}</p>
     </div>
 
@@ -538,21 +535,21 @@ async function doImport() {
           <input v-model="scopeMode" type="radio" value="categories" :disabled="isBusy" />
           <div>
             <b>По категориям</b>
-            <div class="small muted">Выберите нужные разделы лора и глубину подкатегорий. Лучше всего для крупных вики.</div>
+            <div class="small muted">Нужные разделы и глубина подкатегорий.</div>
           </div>
         </label>
         <label class="mode" :class="{ on: scopeMode === 'all' }">
           <input v-model="scopeMode" type="radio" value="all" :disabled="isBusy" />
           <div>
             <b>Вся вики целиком</b>
-            <div class="small muted">Все статьи основного пространства имён (с опциональным лимитом).</div>
+            <div class="small muted">Все статьи основного пространства.</div>
           </div>
         </label>
         <label class="mode" :class="{ on: scopeMode === 'pages' }">
           <input v-model="scopeMode" type="radio" value="pages" :disabled="isBusy" />
           <div>
             <b>Список страниц / URL</b>
-            <div class="small muted">Вставьте конкретные названия или ссылки (+ опция подтянуть связанные статьи).</div>
+            <div class="small muted">Названия или ссылки вручную.</div>
           </div>
         </label>
       </div>
@@ -600,7 +597,7 @@ async function doImport() {
           <input
             v-model="customCatInput"
             class="input input-sm grow"
-            placeholder="Добавить категорию по точному названию (если не нашлась в списке)…"
+            placeholder="Добавить категорию по названию…"
             :disabled="isBusy"
             @keydown.enter="addCustomCat"
           />
@@ -630,7 +627,7 @@ async function doImport() {
           v-model="pagesInput"
           class="input"
           rows="4"
-          placeholder="По одной статье или полной ссылке на строку, например:&#10;Геральт из Ривии&#10;Вызима&#10;https://vedmak.fandom.com/wiki/Школа_Волка"
+          placeholder="По одной статье или ссылке на строку…"
           :disabled="isBusy"
         />
         <div class="row gap wrap">
@@ -896,12 +893,12 @@ async function doImport() {
         </div>
 
         <div class="stack-sm opts">
-          <label class="check small"><input v-model="optParseInfoboxes" type="checkbox" :disabled="isBusy" /> Разбирать инфобоксы в поля сущностей, атрибуты, родственные/прочие связи и состав организаций</label>
-          <label class="check small"><input v-model="optImportTags" type="checkbox" :disabled="isBusy" /> Создавать и назначать теги из категорий вики (объединяются с существующими по названию)</label>
-          <label class="check small"><input v-model="optSkipMetaInfoboxRows" type="checkbox" :disabled="isBusy || !optParseInfoboxes" /> Пропускать служебные строки инфобоксов (появления в играх/комиксах, актёры озвучки…)</label>
-          <label class="check small"><input v-model="optStripMetaSections" type="checkbox" :disabled="isBusy" /> Убирать служебные разделы в конце статей («Примечания», «Ссылки», «Источники», «Появления»…)</label>
-          <label class="check small"><input v-model="optAddSourceLink" type="checkbox" :disabled="isBusy" /> Добавлять ссылку на оригинал статьи Fandom в блок «Ссылки» (используется и для дедупликации)</label>
-          <label class="check small"><input v-model="optKeepUnresolved" type="checkbox" :disabled="isBusy" /> Оставлять ссылки на неимпортированные статьи внешними ссылками на Fandom (иначе — обычный текст)</label>
+          <label class="check small"><input v-model="optParseInfoboxes" type="checkbox" :disabled="isBusy" /> Разбирать инфобоксы в поля, атрибуты и связи</label>
+          <label class="check small"><input v-model="optImportTags" type="checkbox" :disabled="isBusy" /> Создавать теги из категорий вики</label>
+          <label class="check small"><input v-model="optSkipMetaInfoboxRows" type="checkbox" :disabled="isBusy || !optParseInfoboxes" /> Пропускать служебные строки инфобоксов</label>
+          <label class="check small"><input v-model="optStripMetaSections" type="checkbox" :disabled="isBusy" /> Убирать служебные разделы («Примечания», «Источники»…)</label>
+          <label class="check small"><input v-model="optAddSourceLink" type="checkbox" :disabled="isBusy" /> Добавлять ссылку на оригинал статьи</label>
+          <label class="check small"><input v-model="optKeepUnresolved" type="checkbox" :disabled="isBusy" /> Оставлять ссылки на неимпортированные статьи внешними</label>
         </div>
 
         <p v-if="previewStats.estimatedWrites > SAFE_DAILY_WRITES" class="result err small">

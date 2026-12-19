@@ -42,8 +42,7 @@ onBeforeUnmount(() => links.forEach((l) => l.remove()))
   <section class="card card-pad stack">
     <h3 class="panel-title" style="margin: 0"><Icon name="palette" /> Тема мира</h3>
     <p class="small muted" style="margin: 0">
-      Тема действует только на страницах этого мира — у всех, кто его открывает, — и заменяет светлую или тёмную тему,
-      которую человек выбрал у себя. Все темы мира тёмные.
+      Действует только на страницах этого мира поверх темы пользователя. Все темы мира тёмные.
     </p>
     <div class="wt-grid">
       <button class="wt-tile" :class="{ on: !current }" :disabled="busy" @click="pick(null)">
@@ -87,8 +86,8 @@ onBeforeUnmount(() => links.forEach((l) => l.remove()))
 .wt-prev b { font: 600 26px/1.05 var(--font-head); color: var(--text); }
 .wt-prev em { font: italic 12px/1.3 var(--font-text); color: var(--text-muted); white-space: nowrap; }
 .wt-prev i { position: absolute; right: 9px; top: 9px; width: 24px; height: 7px; border-radius: 4px; background: var(--accent); }
-.wt-own { background: linear-gradient(135deg, #f4f1ea 50%, #14120f 50%); }
-.wt-own b { color: #9c7a1c; text-shadow: 0 0 6px #fff; }
+.wt-own { background: linear-gradient(135deg, #f4f6fa 50%, #0a101d 50%); }
+.wt-own b { color: #e8af09; text-shadow: 0 1px 6px rgb(19 32 57 / 55%); }
 .wt-name { display: flex; align-items: center; gap: 5px; font-weight: 600; font-size: 14px; }
 .wt-check { color: var(--accent); }
 .wt-mood { font-size: 12px; line-height: 1.3; color: var(--text-faint); }

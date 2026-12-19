@@ -181,7 +181,7 @@ function applyJson() {
 
     <section v-if="showJson" class="card card-pad stack-sm">
       <h4 class="section-title">Импорт / экспорт</h4>
-      <p class="muted small">Скопируйте настройки, чтобы перенести календарь в другой мир, или вставьте JSON (поддерживается и формат календаря Kanka).</p>
+      <p class="muted small">JSON для переноса календаря (поддерживается формат Kanka).</p>
       <textarea v-model="jsonText" class="input cale-json" rows="10" spellcheck="false" />
       <div class="row gap-sm"><span class="grow" /><button type="button" class="btn btn-sm" @click="applyJson">Применить</button></div>
     </section>
@@ -241,7 +241,7 @@ function applyJson() {
         </table>
       </div>
       <button type="button" class="btn btn-sm" @click="addMonth"><Icon name="plus" :size="15" /> Месяц</button>
-      <p class="muted small cale-note">«Вне недели» — межкалендарные дни (праздники между месяцами): они не сдвигают дни недели. Месяц с 0 дней появляется только в високосные годы, если ему добавлены дни.</p>
+      <p class="muted small cale-note">«Вне недели» — межкалендарные дни, не сдвигающие дни недели. Месяц с 0 дней появляется только в високосные годы.</p>
     </section>
 
     <!-- weekdays -->

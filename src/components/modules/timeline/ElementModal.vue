@@ -124,7 +124,7 @@ async function save() {
     <form class="stack" @submit.prevent="save">
       <div v-if="fromEntity && !src" class="field from-entity">
         <span>Статья</span>
-        <EntityPicker v-model="form.entityId" placeholder="Выберите статью — название, дата и значок подставятся сами" :allow-create="false" />
+        <EntityPicker v-model="form.entityId" placeholder="Выбрать статью…" :allow-create="false" />
       </div>
 
       <div class="el-grid">

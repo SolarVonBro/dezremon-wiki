@@ -458,7 +458,7 @@ export function buildUserPromptMessage(opts: {
     const loreBlock = formatContextEntitiesBlock(opts.contextEntities)
     if (loreBlock) {
       parts.push(
-        `СПРАВОЧНЫЙ КОНТЕКСТ ИЗ ВИКИ СЕТТИНГА (сущности, выбранные Мастером — используй их лор, культуру, фракции, расы, локации, термины и секреты при создании/правке NPC):\n${loreBlock}`,
+        `СПРАВОЧНЫЙ КОНТЕКСТ ИЗ DELVE (сущности, выбранные Мастером — используй их лор, культуру, фракции, расы, локации, термины и секреты при создании/правке NPC):\n${loreBlock}`,
       )
     }
   }
@@ -598,8 +598,8 @@ export async function testAgentConnection(cfg: AgentConfig, signal?: AbortSignal
     Authorization: `Bearer ${key}`,
   }
   if (cfg.provider === 'openrouter') {
-    headers['HTTP-Referer'] = typeof window !== 'undefined' ? window.location.origin : 'https://dezremon-wiki'
-    headers['X-Title'] = 'Dezremon Wiki PF2e NPC Studio'
+    headers['HTTP-Referer'] = typeof window !== 'undefined' ? window.location.origin : 'https://delve.app'
+    headers['X-Title'] = 'Delve PF2e NPC Studio'
   }
   const res = await fetchWithTimeout(url, {
     method: 'POST',
@@ -919,8 +919,8 @@ async function runOpenAiLoop(ctx: {
     Authorization: `Bearer ${cfg.apiKey.trim()}`,
   }
   if (cfg.provider === 'openrouter') {
-    headers['HTTP-Referer'] = typeof window !== 'undefined' ? window.location.origin : 'https://dezremon-wiki'
-    headers['X-Title'] = 'Dezremon Wiki PF2e NPC Studio'
+    headers['HTTP-Referer'] = typeof window !== 'undefined' ? window.location.origin : 'https://delve.app'
+    headers['X-Title'] = 'Delve PF2e NPC Studio'
   }
 
   const maxRounds = cfg.maxToolRounds

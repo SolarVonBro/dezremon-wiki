@@ -1,88 +1,96 @@
-/* ============ Design tokens ============ */
+/* ============ Design tokens (Delve brand: midnight navy #132039 + radiant gold #E8AF09) ============ */
 :root {
   --font-ui: 'Inter', system-ui, -apple-system, 'Segoe UI', sans-serif;
   --font-text: 'Lora', 'PT Serif', Georgia, serif;
   --font-head: 'Cormorant Garamond', 'Lora', Georgia, serif;
+  --font-brand: 'Cinzel', 'Cormorant Garamond', Georgia, serif;
   --font-mono: 'JetBrains Mono', Consolas, monospace;
-  --radius: 10px;
-  --radius-sm: 6px;
+  --radius: 12px;
+  --radius-sm: 8px;
   --sidebar-w: 268px;
-  --topbar-h: 56px;
+  --topbar-h: 58px;
 
-  /* light */
-  --bg: #f4f1ea;
-  --surface: #fffdf8;
-  --surface-2: #f1ece2;
-  --surface-3: #e7e0d2;
-  --border: #ddd4c3;
-  --border-strong: #c7bba5;
-  --text: #2a241c;
-  --text-muted: #6f6556;
-  --text-faint: #9b907f;
-  --accent: #9c7a1c;
-  --accent-2: #7a5d12;
-  --accent-fg: #fffaf0;
-  --accent-soft: color-mix(in srgb, var(--accent) 14%, transparent);
-  --danger: #b03a2e;
-  --success: #3f7f45;
-  --warning: #b7791f;
-  --info: #2f6f95;
-  --link: #8a5a14;
-  --code-bg: #f3efe6;
-  --shadow: 0 1px 2px rgb(60 40 10 / 8%), 0 8px 24px rgb(60 40 10 / 10%);
-  --shadow-lg: 0 10px 40px rgb(40 25 5 / 22%);
-  --secret: #7c3aed;
+  /* brand constants */
+  --brand-navy: #132039;
+  --brand-gold: #e8af09;
+  --brand-gold-2: #f5c636;
+
+  /* light (Delve cartographer alabaster & midnight-navy ink) */
+  --bg: #f4f6fa;
+  --surface: #ffffff;
+  --surface-2: #eceff6;
+  --surface-3: #e0e5f0;
+  --border: #d5dded;
+  --border-strong: #b6c3dc;
+  --text: #132039;
+  --text-muted: #4b5c7a;
+  --text-faint: #7b8ba7;
+  --accent: #b88200;
+  --accent-2: #986a00;
+  --accent-fg: #132039;
+  --accent-soft: color-mix(in srgb, #e8af09 16%, transparent);
+  --danger: #c43a3a;
+  --success: #227a4c;
+  --warning: #b77700;
+  --info: #1f64a3;
+  --link: #1c478a;
+  --code-bg: #edf1f7;
+  --shadow: 0 1px 2px rgb(19 32 57 / 6%), 0 8px 24px -6px rgb(19 32 57 / 10%);
+  --shadow-lg: 0 16px 42px -6px rgb(19 32 57 / 20%);
+  --secret: #6d3be0;
   color-scheme: light;
 }
 
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme='light']) {
-    --bg: #14120f;
-    --surface: #1c1915;
-    --surface-2: #24201b;
-    --surface-3: #2e2922;
-    --border: #3a332a;
-    --border-strong: #4d4437;
-    --text: #ebe3d3;
-    --text-muted: #a89d8a;
-    --text-faint: #7a705f;
-    --accent: #d4ad4a;
-    --accent-2: #e8c76c;
-    --accent-fg: #1b160d;
-    --danger: #e0685b;
-    --success: #74b97b;
-    --warning: #e0a948;
-    --info: #6fb0d8;
-    --link: #e2bd62;
-    --code-bg: #191612;
-    --shadow: 0 1px 2px rgb(0 0 0 / 30%), 0 8px 24px rgb(0 0 0 / 35%);
-    --shadow-lg: 0 10px 40px rgb(0 0 0 / 55%);
-    --secret: #a78bfa;
+    --bg: #0a101d;
+    --surface: #111a2c;
+    --surface-2: #17233a;
+    --surface-3: #20304f;
+    --border: #243556;
+    --border-strong: #354a73;
+    --text: #eaf0fa;
+    --text-muted: #9aaac8;
+    --text-faint: #677a9e;
+    --accent: #e8af09;
+    --accent-2: #f5c636;
+    --accent-fg: #101b30;
+    --accent-soft: color-mix(in srgb, #e8af09 15%, transparent);
+    --danger: #f06969;
+    --success: #4fd18b;
+    --warning: #f5b83d;
+    --info: #5eb3f6;
+    --link: #f3c63d;
+    --code-bg: #0c1424;
+    --shadow: 0 2px 6px rgb(2 6 16 / 38%), 0 12px 28px -8px rgb(2 6 16 / 54%);
+    --shadow-lg: 0 18px 48px rgb(2 6 16 / 68%);
+    --secret: #b392ff;
     color-scheme: dark;
   }
 }
 :root[data-theme='dark'] {
-  --bg: #14120f;
-  --surface: #1c1915;
-  --surface-2: #24201b;
-  --surface-3: #2e2922;
-  --border: #3a332a;
-  --border-strong: #4d4437;
-  --text: #ebe3d3;
-  --text-muted: #a89d8a;
-  --text-faint: #7a705f;
-  --accent: #d4ad4a;
-  --accent-2: #e8c76c;
-  --accent-fg: #1b160d;
-  --danger: #e0685b;
-  --success: #74b97b;
-  --warning: #e0a948;
-  --info: #6fb0d8;
-  --link: #e2bd62;
-  --code-bg: #191612;
-  --shadow: 0 1px 2px rgb(0 0 0 / 30%), 0 8px 24px rgb(0 0 0 / 35%);
-  --shadow-lg: 0 10px 40px rgb(0 0 0 / 55%);
-  --secret: #a78bfa;
+  --bg: #0a101d;
+  --surface: #111a2c;
+  --surface-2: #17233a;
+  --surface-3: #20304f;
+  --border: #243556;
+  --border-strong: #354a73;
+  --text: #eaf0fa;
+  --text-muted: #9aaac8;
+  --text-faint: #677a9e;
+  --accent: #e8af09;
+  --accent-2: #f5c636;
+  --accent-fg: #101b30;
+  --accent-soft: color-mix(in srgb, #e8af09 15%, transparent);
+  --danger: #f06969;
+  --success: #4fd18b;
+  --warning: #f5b83d;
+  --info: #5eb3f6;
+  --link: #f3c63d;
+  --code-bg: #0c1424;
+  --shadow: 0 2px 6px rgb(2 6 16 / 38%), 0 12px 28px -8px rgb(2 6 16 / 54%);
+  --shadow-lg: 0 18px 48px rgb(2 6 16 / 68%);
+  --secret: #b392ff;
   color-scheme: dark;
 }
 
@@ -289,3 +297,45 @@ code { overflow-wrap: anywhere; }
 [data-drag-handle]:hover { color: var(--text); }
 .sort-dragging { position: relative; z-index: 20; background: var(--surface) !important; box-shadow: var(--shadow-lg); border-radius: 8px; cursor: grabbing; }
 .sort-moving { transition: transform .15s ease; }
+
+/* ============ Delve default theme signature polish (scoped so custom world themes stay untouched) ============ */
+:root:not([data-wtheme]) .btn-primary {
+  background: linear-gradient(180deg, #f3c123, #dfa404);
+  border-color: #c79000;
+  color: #132039;
+  font-weight: 600;
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 38%), 0 2px 8px -2px rgb(232 175 9 / 40%);
+}
+:root:not([data-wtheme]) .btn-primary:hover:not(:disabled) {
+  background: linear-gradient(180deg, #f7cb3d, #e8af09);
+  border-color: #b88200;
+  color: #132039;
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 45%), 0 6px 16px -4px rgb(232 175 9 / 52%);
+}
+:root:not([data-wtheme]) .chip.on {
+  background: linear-gradient(180deg, #f3c123, #e2a706);
+  border-color: #c79000;
+  color: #132039;
+  font-weight: 600;
+}
+:root:not([data-wtheme])[data-theme='dark'] .card,
+:root:not([data-wtheme])[data-theme='dark'] .modal,
+:root:not([data-wtheme])[data-theme='dark'] .menu {
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 4%), var(--shadow);
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-wtheme]):not([data-theme='light']) .card,
+  :root:not([data-wtheme]):not([data-theme='light']) .modal,
+  :root:not([data-wtheme]):not([data-theme='light']) .menu {
+    box-shadow: inset 0 1px 0 rgb(255 255 255 / 4%), var(--shadow);
+  }
+}
+:root:not([data-wtheme]) .topbar {
+  background: color-mix(in srgb, var(--surface) 84%, transparent);
+  backdrop-filter: blur(12px);
+  border-bottom-color: color-mix(in srgb, var(--brand-gold) 18%, var(--border));
+}
+:root:not([data-wtheme]) .modal-backdrop {
+  background: rgb(8 14 26 / 62%);
+  backdrop-filter: blur(4px);
+}

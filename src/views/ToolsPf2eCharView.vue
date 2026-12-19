@@ -22,6 +22,7 @@ const router = useRouter()
 
 const cid = computed(() => String(route.params.cid ?? ''))
 const character = ref<Pf2eCharacter | null>(null)
+watch(() => character.value?.name, (n) => { document.title = n ? `${n} — PF2e | Delve` : 'Персонаж PF2e — Delve' }, { immediate: true })
 const loading = ref(true)
 const tab = ref<'spells' | 'inventory'>(route.query.tab === 'inventory' ? 'inventory' : 'spells')
 watch(() => route.query.tab, (t) => {

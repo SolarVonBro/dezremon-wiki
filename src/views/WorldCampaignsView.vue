@@ -111,10 +111,7 @@ async function create() {
       <h1 class="grow">Игры <span class="faint" style="font-size: 20px">{{ worldCampaigns.length }}</span></h1>
       <button v-if="canCreate" class="btn btn-primary" @click="openCreate"><Icon name="plus" :size="16" /> Новая игра</button>
     </div>
-    <p class="muted" style="margin: -8px 0 18px; max-width: 760px">
-      Игра — то, что идёт за столом в этом мире: участники и их текущие персонажи, вводная, журнал сессий, расписание, музыкальная комната.
-      У каждой игры есть тег «⚔ название»: им отмечают статьи, которые к ней относятся.
-    </p>
+    <p class="muted" style="margin: -8px 0 18px">Кампании и ваншоты в этом мире.</p>
 
     <div v-if="!worldCampaigns.length" class="card empty">
       <Icon name="swords" :size="34" />
@@ -147,7 +144,7 @@ async function create() {
     <Modal v-if="creating" title="Новая игра" width="560px" @close="creating = false">
       <form class="stack" @submit.prevent="create">
         <label class="field"><span>Название</span><input v-model="form.name" class="input" maxlength="120" placeholder="Тени над Вельмором" autofocus /></label>
-        <p class="faint small" style="margin: -6px 0 0">Игра пройдёт в мире «{{ world.world?.name }}». В мире появится тег «⚔ {{ form.name.trim() || 'название' }}» и музыкальная комната с тем же названием (её владелец — вы).</p>
+        <p class="faint small" style="margin: -6px 0 0">Мир «{{ world.world?.name }}» · создастся тег «⚔ {{ form.name.trim() || 'название' }}» и музыкальная комната.</p>
         <label class="field"><span>Формат</span>
           <select v-model="form.format" class="input" aria-label="Формат игры">
             <option :value="null">— не указан —</option>
@@ -155,7 +152,7 @@ async function create() {
           </select>
         </label>
         <label class="field"><span>Описание</span><textarea v-model="form.description" class="input" rows="3" placeholder="О чём игра, тон, ожидания…" /></label>
-        <div class="field"><span>Вводная <span class="faint">(что знать до игры; пустые пункты не сохранятся)</span></span><CampaignIntroEditor v-model="form.intro" /></div>
+        <div class="field"><span>Вводная</span><CampaignIntroEditor v-model="form.intro" /></div>
         <div class="row gap wrap">
           <label class="field grow"><span>Статус</span>
             <select v-model="form.status" class="input"><option v-for="(l, k) in STATUS_LABELS" :key="k" :value="k">{{ l }}</option></select>

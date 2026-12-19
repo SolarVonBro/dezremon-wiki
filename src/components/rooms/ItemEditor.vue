@@ -76,7 +76,7 @@ function save() {
       </label>
       <p v-if="error" class="small" style="margin: 0; color: var(--danger)">{{ error }}</p>
       <p v-else-if="summary" class="faint small" style="margin: 0">{{ summary }}</p>
-      <p class="faint small" style="margin: 0">Время — в виде 1:20 или 80 (секунд). Интервал и скорость действуют для всех слушателей; при повторе трек повторяется внутри интервала.</p>
+      <p class="faint small" style="margin: 0">Формат времени: 1:20 или 80. Интервал и скорость общие для комнаты.</p>
     </form>
     <template #footer>
       <button class="btn btn-ghost" style="margin-right: auto" :disabled="isDefault" title="Всё видео целиком, обычная скорость; название не меняется" @click="reset"><Icon name="rotate-ccw" :size="14" /> Вернуть по умолчанию</button>

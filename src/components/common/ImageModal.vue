@@ -304,7 +304,7 @@ function submitUrl() {
         <div v-else-if="hint" class="im-hint small">
           <Icon name="triangle-alert" :size="14" /> <span>{{ hint }}</span>
         </div>
-        <p class="muted small" style="margin: 0">Щёлкните или потяните по картинке, чтобы выбрать главный фокус — он останется видимым во всех рамках. Стрелки двигают точку, колесо мыши меняет масштаб.</p>
+        <p class="muted small" style="margin: 0">Кликните по картинке, чтобы задать фокус; колёсико меняет масштаб.</p>
         <div class="field">
           <span class="row gap-sm">
             <span class="grow">Масштаб: {{ crop.zoom.toFixed(2) }}×</span>
@@ -327,8 +327,8 @@ function submitUrl() {
     <div v-else-if="tab === 'upload'" class="dropzone" :class="{ drag }" tabindex="0"
       @dragover.prevent="drag = true" @dragleave="drag = false" @drop.prevent="onDrop" @click="fileInput?.click()">
       <Icon name="cloud-upload" :size="40" />
-      <p><b>Перетащите {{ multiple ? 'файлы' : 'файл' }} сюда</b>, нажмите, чтобы выбрать, или вставьте из буфера (Ctrl+V)</p>
-      <p class="muted">JPG, PNG, WebP, GIF, SVG. Большие изображения автоматически сжимаются.</p>
+      <p><b>Перетащите {{ multiple ? 'файлы' : 'файл' }}</b>, выберите с диска или вставьте (Ctrl+V)</p>
+      <p class="muted small">JPG, PNG, WebP, GIF, SVG</p>
       <input ref="fileInput" type="file" accept="image/*" :multiple="multiple" hidden @change="takeFiles(($event.target as HTMLInputElement).files); ($event.target as HTMLInputElement).value = ''" />
     </div>
 

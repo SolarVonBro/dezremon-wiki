@@ -38,6 +38,7 @@ const SVC_LABELS: Record<string, string> = {
   'campaigns/participants': 'Участники игр',
   'campaigns/sessions': 'Журналы сессий игр',
   'campaigns/invites': 'Приглашения в игры',
+  'campaigns/applications': 'Заявки в игры',
   rooms: 'Музыкальные комнаты',
   'rooms/tracks': 'Дорожки комнат',
   'rooms/playlists': 'Плейлисты комнат',
@@ -47,7 +48,7 @@ const SVC_LABELS: Record<string, string> = {
   serviceImages: 'Изображения новостей (метаданные)',
   serviceImageChunks: 'Изображения новостей (файлы)',
   service: 'Конфиг сервиса',
-  serviceSecrets: 'Секреты админки (Telegram и др.)',
+  serviceSecrets: 'Секреты админ-панели (Telegram и др.)',
   serviceBans: 'Блокировки сервиса',
   usage: 'Счётчики объёма',
 }
@@ -167,9 +168,7 @@ const consoleProject = `https://console.firebase.google.com/project/${firebaseCo
         </table>
       </div>
       <p class="faint small" style="margin: 0">
-        Бесплатный 1 ГБ Firebase (Spark) — один на весь проект: его делят все миры всех мастеров и служебные данные. Google не отдаёт
-        реальный объём через API на бесплатном тарифе, поэтому объём считается приложением по официальной формуле размера документов
-        и индексов Firestore (может отличаться от консоли на несколько процентов). Пересчёт мира читает все его документы, кроме байтов картинок.
+        Общий лимит Firebase Spark — 1 ГБ на проект. Объём рассчитывается приблизительно по документам и индексам.
       </p>
     </section>
 
@@ -183,8 +182,7 @@ const consoleProject = `https://console.firebase.google.com/project/${firebaseCo
         </tbody>
       </table>
       <p class="muted small" style="margin: 0">
-        Счётчики общие на весь проект и сбрасываются в полночь по тихоокеанскому времени (около 11:00 по Москве). Сколько израсходовано
-        сегодня, Google показывает только в консоли. Музыкальные комнаты пишут в базу при каждом действии с плеером и раз в минуту отмечают слушателей.
+        Счётчики общие на проект и сбрасываются около 11:00 МСК. Расход за сегодня отображается в консоли Firebase.
       </p>
       <div class="row gap wrap">
         <a class="btn btn-sm" :href="consoleUsage" target="_blank" rel="noopener"><Icon name="external-link" :size="14" /> Статистика базы в консоли Firebase</a>

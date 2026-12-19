@@ -137,8 +137,7 @@ async function removeGroup(g: MapGroup) {
 
     <template v-if="tab === 'layers'">
       <p class="muted small mm-intro">
-        Слои — изображения поверх основной карты (например, границы, дороги или та же местность в другую эпоху). Слой-«основа»
-        можно выбрать в легенде вместо основного изображения. Изображения растягиваются на всю карту, поэтому их пропорции должны совпадать с картой.
+        Наложения рисуются поверх карты, а «Основа» подменяет фон целиком. Пропорции должны совпадать с картой.
       </p>
       <div class="mm-list">
         <div v-for="(l, i) in sortedLayers" :key="l.id" class="mm-row">
@@ -179,7 +178,7 @@ async function removeGroup(g: MapGroup) {
     </template>
 
     <template v-else>
-      <p class="muted small mm-intro">Группы объединяют метки: их можно скрывать и показывать на карте и в списке. «Показывать сразу» — видна ли группа при открытии карты.</p>
+      <p class="muted small mm-intro">Группы позволяют включать и скрывать наборы меток в легенде.</p>
       <div class="mm-list">
         <div v-for="(g, i) in sortedGroups" :key="g.id" class="mm-row">
           <div class="mm-main">
@@ -201,7 +200,7 @@ async function removeGroup(g: MapGroup) {
         <p v-if="!groups.length" class="muted small">Групп пока нет.</p>
       </div>
       <form class="row gap-sm" @submit.prevent="addGroup">
-        <input v-model="newGroup" class="input input-sm grow" placeholder="Новая группа: города, подземелья, лагеря…" />
+        <input v-model="newGroup" class="input input-sm grow" placeholder="Новая группа…" />
         <button class="btn btn-sm" :disabled="!newGroup.trim()"><Icon name="plus" :size="15" /> Добавить</button>
       </form>
     </template>

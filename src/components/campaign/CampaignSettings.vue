@@ -129,7 +129,7 @@ async function remove() {
         </select>
       </label>
       <label class="field"><span>Описание</span><textarea v-model="form.description" class="input" rows="5" /></label>
-      <div class="field"><span>Вводная <span class="faint">(жанр, настроение, система, уровень…)</span></span><CampaignIntroEditor v-model="form.intro" /></div>
+      <div class="field"><span>Вводная</span><CampaignIntroEditor v-model="form.intro" /></div>
       <div class="row gap wrap">
         <label class="field grow"><span>Статус</span>
           <select v-model="form.status" class="input"><option v-for="(l, k) in STATUS_LABELS" :key="k" :value="k">{{ l }}</option></select>
@@ -142,14 +142,14 @@ async function remove() {
         <h4 class="cat-title"><Icon name="globe" :size="15" /> Каталог и набор игроков</h4>
         <label class="check">
           <input v-model="form.isListed" type="checkbox" @change="onToggleListed" />
-          Показывать игру в общем каталоге «Игры»
+          Показывать игру в каталоге
         </label>
         <p class="faint small" style="margin: -2px 0 2px">
-          Все пользователи сервиса увидят карточку игры, описание, вводную и расписание. Журнал сессий, участники и заметки останутся закрытыми.
+          Карточка видна всем; сессии, участники и заметки остаются закрытыми.
         </p>
         <label class="check">
           <input v-model="form.recruiting" type="checkbox" @change="onToggleRecruiting" />
-          Открыт набор игроков (желающие смогут подать заявку прямо из каталога)
+          Открыт набор игроков
         </label>
         <div class="row gap wrap" style="margin-top: 4px">
           <label class="field grow">
@@ -196,7 +196,7 @@ async function remove() {
         </div>
         <div class="grow stack-sm">
           <b>Фон страницы</b>
-          <span class="faint small">Лежит под всей страницей игры (меню не затрагивает), слегка размыт и притемнён, чтобы не мешать читать.</span>
+          <span class="faint small">Отображается под страницей игры с лёгким размытием.</span>
           <div class="row gap-sm wrap">
             <button class="btn btn-sm" :disabled="busy" @click="editingPic = 'background'">
               <Icon :name="campaign.backgroundImageId ? 'pencil' : 'image'" :size="14" /> {{ campaign.backgroundImageId ? 'Настроить' : 'Выбрать картинку' }}
@@ -208,7 +208,7 @@ async function remove() {
 
     <section v-if="isOwner" class="card card-pad stack danger-zone">
       <h3 class="panel-title" style="margin: 0"><Icon name="triangle-alert" /> Удаление</h3>
-      <p class="small muted" style="margin: 0">Удалится игра с журналом сессий, списком участников и приглашениями. Статьи мира не затрагиваются, тег игры останется обычным тегом. Чтобы подтвердить, введите название игры.</p>
+      <p class="small muted" style="margin: 0">Удалится игра, журнал сессий и приглашения. Статьи мира останутся. Введите название для подтверждения.</p>
       <div class="row gap wrap">
         <input v-model="confirmName" class="input" style="max-width: 320px" :placeholder="campaign.name" />
         <button class="btn btn-danger" :disabled="busy || confirmName.trim() !== campaign.name" @click="remove"><Icon name="trash2" :size="14" /> Удалить игру</button>

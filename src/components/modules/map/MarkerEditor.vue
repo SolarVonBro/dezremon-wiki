@@ -191,7 +191,7 @@ async function remove() {
 
       <div class="field">
         <span>Описание</span>
-        <RichEditor ref="rich" :model-value="draft.html" compact min-height="110px" placeholder="Описание метки… (для меток со статьёй — дополнение к ней)"
+        <RichEditor ref="rich" :model-value="draft.html" compact min-height="110px" placeholder="Описание метки…"
           :upload-visibility="vis" folder="Карты" @dirty="emit('dirty')" @save-now="save" />
       </div>
 

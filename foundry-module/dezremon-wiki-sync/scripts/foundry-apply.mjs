@@ -574,7 +574,7 @@ export async function applyEntityToFoundryDocument(dataset, entityId, doc, opts 
   if (doc.documentName === 'JournalEntry') {
     const { target, parts, effectivelyMasterOnly } = plan
     const canWriteSecrets = opts.includeSecrets !== false && !target.hasPlayerOwner
-    const pageName = e?.name || 'Вики сеттинга'
+    const pageName = e?.name || 'Delve'
     const pageOwnershipDefault = effectivelyMasterOnly && !opts.allowMasterEntityToPublic
       ? (CONST.DOCUMENT_OWNERSHIP_LEVELS?.NONE ?? 0)
       : (CONST.DOCUMENT_OWNERSHIP_LEVELS?.INHERIT ?? -1)

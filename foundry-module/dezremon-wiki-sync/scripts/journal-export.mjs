@@ -123,7 +123,7 @@ export async function exportWorldToJournals(dataset, { onProgress = () => {}, in
 
   const worldId = dataset.world.id
   const rootFolder = await ensureJournalFolder({
-    name: dataset.world.name || 'Вики сеттинга',
+    name: dataset.world.name || 'Delve',
     parentId: null,
     flagKey: `world:${worldId}`,
   })

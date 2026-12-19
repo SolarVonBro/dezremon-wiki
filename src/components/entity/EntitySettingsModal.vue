@@ -54,9 +54,9 @@ async function save() {
         <div class="row wrap gap">
           <label v-for="p in world.players" :key="p.uid" class="check small"><input type="checkbox" :checked="editors.includes(p.uid)" @change="toggleEditor(p.uid)" /> {{ p.displayName }}</label>
         </div>
-        <span class="faint small">Автор статьи и мастера могут редактировать всегда. Статьи с секретами мастера игрокам недоступны для правки.</span>
+        <span class="faint small">Автор и мастера редактируют всегда. Статьи с секретами игрокам недоступны.</span>
       </div>
-      <label class="field"><span>Всплывающая подсказка (вместо начала текста)</span><textarea v-model="tooltip" class="input" rows="2" maxlength="500" placeholder="Короткое описание для карточки при наведении" /></label>
+      <label class="field"><span>Подсказка при наведении</span><textarea v-model="tooltip" class="input" rows="2" maxlength="500" placeholder="Краткое описание…" /></label>
       <label v-if="world.isMaster" class="field"><span>Тип статьи</span>
         <select v-model="type" class="input"><option v-for="t in allTypes()" :key="t.key" :value="t.key">{{ t.label }}</option></select>
         <span v-if="type !== entity.type" class="faint small">Поля типа «{{ typeDef(entity.type).label }}» сохранятся в данных, но могут не отображаться.</span>
@@ -70,7 +70,7 @@ async function save() {
           <button v-if="playlist" type="button" class="icon-btn" title="Очистить" @click="playlist = ''"><Icon name="x" :size="16" /></button>
         </div>
         <span v-if="badPlaylist" class="url-warn small">Укажите корректную ссылку (http:// или https://)</span>
-        <span v-else class="faint small">Ссылка на плейлист персонажа (YouTube, Spotify и т. п.) — отображается в карточке персонажа.</span>
+        <span v-else class="faint small">YouTube, Spotify и т. п.</span>
       </div>
     </div>
     <template #footer>

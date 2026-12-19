@@ -237,7 +237,7 @@ async function openBackup(file: Blob): Promise<OpenedBackup> {
     .sort((x, y) => x.split('/').length - y.split('/').length)
   if (!candidates.length) {
     const kanka = Object.keys(zip.files).some((p) => /(^|\/)(campaign|info)\.json$/.test(p))
-    throw new Error(kanka ? 'Это экспорт Kanka, а не резервная копия — используйте раздел «Импорт из Kanka».' : 'В архиве нет manifest.json — это не резервная копия Dezremon Wiki.')
+    throw new Error(kanka ? 'Это экспорт Kanka, а не резервная копия — используйте раздел «Импорт из Kanka».' : 'В архиве нет manifest.json — это не резервная копия Delve.')
   }
   const mpath = candidates[0]
   const root = mpath.slice(0, mpath.length - 'manifest.json'.length)

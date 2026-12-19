@@ -315,24 +315,24 @@ function formatSummary(r: RoomImportResult): string {
         </button>
         <div v-if="showGuide" class="guide-body">
           <div class="guide-method">
-            <div class="guide-step-title">Способ 1 — закладка в 1 клик (удобно, если комнат несколько)</div>
+            <div class="guide-step-title">Способ 1 — закладка</div>
             <p class="muted small" style="margin: 2px 0 8px">
-              Перетащите эту кнопку на панель закладок браузера — она находится сразу под адресной строкой (если панель скрыта, нажмите <code>Ctrl + Shift + B</code>). Затем откройте любую комнату на <b>w2g.tv</b> и нажмите на созданную закладку — скачается <code>.json</code> со всеми плейлистами комнаты (и скопируется в буфер обмена).
+              Перетащите кнопку на панель закладок (<code>Ctrl+Shift+B</code>), откройте комнату на <b>w2g.tv</b> и нажмите закладку — скачается <code>.json</code>.
             </p>
             <div class="row gap-sm wrap">
               <a class="btn btn-sm btn-primary bookmarklet" :href="W2G_BOOKMARKLET_HREF"
-                title="Перетащите эту кнопку на панель закладок браузера (Ctrl + Shift + B)"
-                @click.prevent="toast.info('Перетащите кнопку «Выгрузить W2G» на панель закладок под адресной строкой (показать её: Ctrl + Shift + B), а затем нажмите на вкладке w2g.tv')">
+                title="Перетащите на панель закладок (Ctrl+Shift+B)"
+                @click.prevent="toast.info('Перетащите «Выгрузить W2G» на панель закладок (Ctrl+Shift+B) и нажмите на вкладке w2g.tv')">
                 <Icon name="bookmark" :size="14" /> Выгрузить W2G
               </a>
-              <span class="faint small">← перетащите на панель закладок (показать: <code>Ctrl + Shift + B</code>)</span>
+              <span class="faint small">← на панель закладок</span>
             </div>
           </div>
 
           <div class="guide-method">
-            <div class="guide-step-title">Способ 2 — через консоль браузера (F12)</div>
+            <div class="guide-step-title">Способ 2 — консоль (F12)</div>
             <p class="muted small" style="margin: 2px 0 8px">
-              Нажмите «Скопировать скрипт», перейдите на открытую вкладку комнаты <b>w2g.tv</b>, нажмите <code>F12</code> → вкладка <b>Console</b> (Консоль), вставьте и нажмите <code>Enter</code>.
+              Скопируйте скрипт, откройте <code>F12</code> → <b>Console</b> на вкладке <b>w2g.tv</b>, вставьте и нажмите <code>Enter</code>.
             </p>
             <button type="button" class="btn btn-sm" @click="copyScript">
               <Icon name="copy" :size="14" /> Скопировать скрипт для w2g.tv
@@ -340,7 +340,7 @@ function formatSummary(r: RoomImportResult): string {
           </div>
 
           <p class="faint small" style="margin: 0">
-            Скрипт работает локально в вашей вкладке, использует вашу текущую сессию W2G и выгружает все плейлисты комнаты (названия, порядок треков и стартовые таймкоды). Также сюда можно загрузить файлы экспорта других комнат этого сайта, M3U/HTML или просто список ссылок YouTube. После завершения импорта перезагрузите страницу (<code>F5</code>).
+            Поддерживаются JSON из W2G/Delve, M3U/HTML и списки ссылок YouTube.
           </p>
         </div>
       </section>
@@ -362,7 +362,7 @@ function formatSummary(r: RoomImportResult): string {
           <span v-if="fileName" class="faint small ellipsis" style="max-width: 240px">{{ fileName }}</span>
         </div>
         <textarea v-model="rawText" class="input paste-area" rows="3" :disabled="!!busy"
-          placeholder="Перетащите файл сюда или вставьте JSON из W2G / список ссылок YouTube (можно с заголовками ## Название плейлиста)…" />
+          placeholder="Вставьте JSON из W2G / Delve или ссылки YouTube…" />
         <div v-if="parseError" class="small danger">{{ parseError }}</div>
       </div>
 
@@ -491,7 +491,7 @@ function formatSummary(r: RoomImportResult): string {
           </label>
           <div class="faint small row gap-sm" style="margin-top: 2px">
             <Icon name="refresh-cw" :size="13" />
-            <span>После завершения импорта перезагрузите страницу (<code>F5</code>), чтобы все плейлисты и треки обновились.</span>
+            <span>После импорта обновите страницу (<code>F5</code>).</span>
           </div>
         </div>
 

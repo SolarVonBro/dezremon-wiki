@@ -78,9 +78,9 @@ Hooks.once('init', () => {
 
   // Settings menu button -> opens DezremonConfigDialog
   game.settings.registerMenu(MODULE_ID, 'connectionMenu', {
-    name: 'Подключение к Вики сеттинга',
-    label: 'Настроить подключение и синхронизацию',
-    hint: 'Укажите ключ подключения из Настроек мира на сайте (или ID мира) и синхронизируйте сущности.',
+    name: 'Подключение к Delve',
+    label: 'Настроить подключение',
+    hint: 'Укажите ключ подключения из настроек мира в Delve.',
     icon: 'fas fa-plug',
     type: DezremonConfigDialog,
     restricted: true,
@@ -88,8 +88,8 @@ Hooks.once('init', () => {
 
   // Keybinding: Alt+W to open Wiki Browser
   game.keybindings.register(MODULE_ID, 'openBrowser', {
-    name: 'Открыть окно Вики сеттинга',
-    hint: 'Быстро открыть справочник сущностей и поиск по миру.',
+    name: 'Открыть окно Delve',
+    hint: 'Открыть справочник мира.',
     editable: [{ key: 'KeyW', modifiers: ['Alt'] }],
     onDown: () => {
       openWikiBrowser()
@@ -141,7 +141,7 @@ Hooks.on('renderJournalDirectory', (_app, html) => {
   const btn = document.createElement('button')
   btn.type = 'button'
   btn.className = 'dw-journal-btn'
-  btn.innerHTML = '<i class="fas fa-book-open"></i> Вики сеттинга'
+  btn.innerHTML = '<i class="fas fa-book-open"></i> Delve'
   btn.addEventListener('click', () => openWikiBrowser())
   footer.appendChild(btn)
 })
@@ -154,7 +154,7 @@ Hooks.on('getSceneControlButtons', (controls) => {
   if (!notes) return
   const tool = {
     name: 'dezremon-wiki',
-    title: 'Вики сеттинга (Alt+W)',
+    title: 'Delve (Alt+W)',
     icon: 'fas fa-book-open',
     button: true,
     onClick: () => openWikiBrowser(),

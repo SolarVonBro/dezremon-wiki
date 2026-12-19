@@ -124,7 +124,7 @@ onBeforeUnmount(() => {
   window.removeEventListener('online', setOnline)
   window.removeEventListener('offline', setOnline)
 })
-watch(() => world.world?.name, (n) => { document.title = n ? `${n} — вики` : 'Dezremon — вики' }, { immediate: true })
+watch(() => world.world?.name, (n) => { document.title = n ? `${n} — Delve` : 'Delve' }, { immediate: true })
 </script>
 
 <template>

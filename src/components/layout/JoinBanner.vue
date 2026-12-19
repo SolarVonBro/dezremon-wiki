@@ -123,8 +123,8 @@ const fromArticle = computed(() => {
   <Modal v-if="asking" title="Попросить доступ к миру" width="520px" @close="asking = false">
     <div class="stack">
       <p style="margin: 0">Мастер мира{{ worldName ? ` «${worldName}»` : '' }} получит вашу заявку и сможет принять вас игроком. Вы увидите статьи, открытые участникам{{ fromArticle ? `, в том числе «${fromArticle}»` : '' }}.</p>
-      <label class="field"><span>Сообщение мастеру (необязательно)</span>
-        <textarea v-model="message" class="input" rows="3" maxlength="1000" placeholder="Например: я Соня, играю у тебя по пятницам — персонаж Аэлин" />
+      <label class="field"><span>Сообщение мастеру</span>
+        <textarea v-model="message" class="input" rows="3" maxlength="1000" placeholder="Необязательно…" />
       </label>
       <p class="faint small" style="margin: 0">Мастер увидит ваше имя «{{ session.displayName() }}» и почту {{ session.user?.email }}.</p>
     </div>

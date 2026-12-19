@@ -217,15 +217,15 @@ async function publishAll(to: 'public' | 'members') {
         <label class="field"><span>Название мира</span><input v-model="name" class="input" /></label>
         <label class="field"><span>Описание (на главной и в каталоге)</span><textarea v-model="description" class="input" rows="3" /></label>
         <label class="field">
-          <span>Игровая система <span class="faint">(для поиска в каталоге)</span></span>
-          <input v-model="system" class="input" list="settings-world-sys" maxlength="60" placeholder="Например: Pathfinder 2e, D&D 5e…" />
+          <span>Игровая система</span>
+          <input v-model="system" class="input" list="settings-world-sys" maxlength="60" placeholder="Pathfinder 2e, D&D 5e…" />
           <datalist id="settings-world-sys"><option v-for="s in SYSTEM_PRESETS" :key="s" :value="s" /></datalist>
         </label>
         <div class="field">
           <span>Жанры и теги сеттинга</span>
           <CatalogTagPicker v-model="genres" />
         </div>
-        <label class="check"><input v-model="recruiting" type="checkbox" /> Ищем игроков или мастеров (отметка в каталоге миров)</label>
+        <label class="check"><input v-model="recruiting" type="checkbox" /> Ищем игроков или мастеров</label>
         <div><button class="btn btn-primary" @click="saveGeneral">Сохранить</button></div>
       </section>
       <section class="card card-pad stack">
@@ -254,8 +254,8 @@ async function publishAll(to: 'public' | 'members') {
       <WorldThemePicker />
       <section class="card card-pad stack">
         <h3 class="panel-title"><Icon name="globe" /> Доступ</h3>
-        <label class="check"><input type="checkbox" :checked="world.world?.isPublic" @change="togglePublic" /> Открытый мир: статьи с видимостью «всем» читаются без входа и мир виден в каталоге</label>
-        <label v-if="world.world?.isPublic" class="check"><input type="checkbox" :checked="!!world.world?.hiddenFromCatalog" @change="toggleHiddenFromCatalog" /> Скрыть мир из общего каталога (останется доступен по прямой ссылке)</label>
+        <label class="check"><input type="checkbox" :checked="world.world?.isPublic" @change="togglePublic" /> Открытый мир (виден в каталоге, публичные статьи доступны гостям)</label>
+        <label v-if="world.world?.isPublic" class="check"><input type="checkbox" :checked="!!world.world?.hiddenFromCatalog" @change="toggleHiddenFromCatalog" /> Скрыть из каталога (доступ только по прямой ссылке)</label>
         <p v-if="world.world?.isPublic" class="small muted" style="margin: 0">Ссылка для гостей: <code>{{ guestUrl }}</code></p>
         <div class="row gap wrap">
           <button v-if="world.world?.isPublic" class="btn btn-sm" :disabled="!!publishBusy" @click="publishAll('public')"><Icon name="globe" :size="14" /> Открыть гостям всё, что видят участники</button>
@@ -277,9 +277,9 @@ async function publishAll(to: 'public' | 'members') {
       <section v-if="world.isOwner || world.member" class="card card-pad stack danger-zone">
         <h3 class="panel-title" style="margin: 0"><Icon name="triangle-alert" /> Опасная зона</h3>
         <template v-if="world.isOwner">
-          <p class="muted small" style="margin: 0">Передать мир другому участнику можно в «Участники и права» → карточка участника → «Передать владение».</p>
+          <p class="muted small" style="margin: 0">Передать владение можно в карточке участника («Участники и права»).</p>
           <div class="row gap wrap">
-            <span class="grow small">Удалить мир со всеми статьями, картинками и участниками. <b>Это нельзя отменить</b> — сначала скачайте бэкап.</span>
+            <span class="grow small">Удалить мир со всеми данными. <b>Необратимо.</b></span>
             <RouterLink class="btn btn-sm" :to="{ name: 'settings', params: { wid: world.wid!, tab: 'backup' } }"><Icon name="download" :size="14" /> Бэкап</RouterLink>
             <button class="btn btn-sm btn-danger" @click="deleting = true">Удалить мир…</button>
           </div>
@@ -334,7 +334,7 @@ async function publishAll(to: 'public' | 'members') {
       </section>
       <section class="card card-pad stack">
         <h3 class="panel-title"><Icon name="plus" /> Свой тип статей</h3>
-        <p class="muted small" style="margin: 0">Например: «Божество», «Заклинание», «Корабль». У своих типов есть текст, атрибуты, связи, иерархия и всё остальное.</p>
+        <p class="muted small" style="margin: 0">Например: «Божество», «Заклинание», «Корабль».</p>
         <div class="row gap wrap">
           <input v-model="newType.label" class="input" style="width: 200px" placeholder="Название (ед. ч.)" />
           <input v-model="newType.plural" class="input" style="width: 200px" placeholder="Мн. число" />

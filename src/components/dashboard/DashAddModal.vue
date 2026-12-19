@@ -21,7 +21,6 @@ const emit = defineEmits<{ close: []; add: [type: DashBlockType] }>()
         </span>
       </button>
     </div>
-    <p class="faint small" style="margin: 12px 0 0">Блоков одного вида может быть сколько угодно — например, несколько списков по разным разделам или несколько текстов.</p>
   </Modal>
 </template>
 

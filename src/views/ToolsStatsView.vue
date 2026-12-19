@@ -29,6 +29,7 @@ const BONUS_ORDER: BonusKind[] = ['p21', 'p111', 'all1', 'p2', 'p11', 'p1', 'cus
 const session = useSession()
 const route = useRoute()
 const router = useRouter()
+document.title = 'Калькулятор характеристик D&D 5e — Delve'
 
 const sets = ref<StatSet[]>([])
 const loading = ref(true)
@@ -361,7 +362,7 @@ const hasAnyFact = computed(() => strVal.value != null || dexMod.value != null |
                 type="text"
                 class="input"
                 maxlength="80"
-                placeholder="Например: «Броски, сессия 0»"
+                placeholder="Сессия 0"
                 :value="d.name"
                 @input="patchData({ name: ($event.target as HTMLInputElement).value })"
               />
@@ -396,15 +397,14 @@ const hasAnyFact = computed(() => strVal.value != null || dexMod.value != null |
           <div class="optional-box">
             <label class="check">
               <input type="checkbox" :checked="d.san" @change="setData(toggleOptional(d, 'san', ($event.target as HTMLInputElement).checked))" />
-              <span><b>Здравомыслие</b> <span class="muted small">— спасброски от безумия, проверки вместо Интеллекта при встрече с непостижимым</span></span>
+              <span><b>Здравомыслие</b> <span class="muted small">— спасброски от безумия</span></span>
             </label>
             <label class="check">
               <input type="checkbox" :checked="d.hon" @change="setData(toggleOptional(d, 'hon', ($event.target as HTMLInputElement).checked))" />
-              <span><b>Честь</b> <span class="muted small">— следование кодексу; не растёт от увеличения характеристик, пределы 1–20</span></span>
+              <span><b>Честь</b> <span class="muted small">— следование кодексу (1–20)</span></span>
             </label>
             <p class="faint small" style="margin: 2px 0 0">
-              Дополнительные характеристики из «Руководства мастера» (с. 264): +{{ PB_PER_OPTIONAL }} очка поинтбая и ещё одно значение 11
-              в стандартный набор за каждую, при бросках — ещё один бросок.
+              +{{ PB_PER_OPTIONAL }} очка поинтбая, значение 11 в набор или доп. бросок за каждую.
             </p>
           </div>
 
@@ -428,12 +428,11 @@ const hasAnyFact = computed(() => strVal.value != null || dexMod.value != null |
               <span :class="{ over: pbLeft < 0 }" :style="{ width: `${pbBarPct}%` }" />
             </div>
             <p class="muted small" style="margin: 0">
-              Стандарт — {{ PB_BASE }} очков{{ d.san || d.hon ? ` + ${PB_PER_OPTIONAL} за каждую дополнительную характеристику = ${pbStd}` : '' }}.
-              Своё число очков впишите в поле — например, 32 для более сильных героев.
+              Стандарт: {{ PB_BASE }} очков{{ d.san || d.hon ? ` (+${PB_PER_OPTIONAL} за доп. = ${pbStd})` : '' }}.
             </p>
             <label class="check">
               <input type="checkbox" :checked="d.extended" @change="onExtendedToggle" />
-              <span>Расширенная таблица 3–18 <span class="muted small">(домашнее правило: значения ниже 8 возвращают очки, выше 15 стоят дороже)</span></span>
+              <span>Расширенная таблица 3–18</span>
             </label>
             <details class="sub-details">
               <summary>Таблица стоимости</summary>
@@ -451,8 +450,7 @@ const hasAnyFact = computed(() => strVal.value != null || dexMod.value != null |
           <!-- Method Panel: Standard Array -->
           <div v-else-if="d.method === 'array'" class="mpanel">
             <p class="small" style="margin: 0">
-              Значения <b>{{ arrayPool(d).map((p) => p.value).join(', ') }}</b> распределяются между характеристиками.
-              Выберите значение у характеристики — оно поменяется местами с той, у которой было.
+              Набор: <b>{{ arrayPool(d).map((p) => p.value).join(', ') }}</b>.
             </p>
           </div>
 

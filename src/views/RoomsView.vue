@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onBeforeUnmount, ref, watch } from 'vue'
+import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useSession } from '@/stores/session'
 import { createRoom, watchMyRooms } from '@/data/rooms'
@@ -26,6 +26,7 @@ watch(() => [session.ready, session.user?.uid] as const, ([ready, u]) => {
   stops.push(watchMyRooms(u, (r) => { rooms.value = r; loading.value = false }, () => { loading.value = false }))
   stops.push(watchMyCampaigns(u, (r) => { campaigns.value = r }))
 }, { immediate: true })
+onMounted(() => { document.title = 'Комнаты — Delve' })
 onBeforeUnmount(() => stops.forEach((s) => s()))
 
 const creating = ref(false)
@@ -62,17 +63,17 @@ async function create() {
 
 <template>
   <div class="page">
-    <div class="row gap wrap" style="margin-bottom: 14px">
-      <h1 class="grow" style="margin: 0">Музыкальные комнаты</h1>
+    <div class="row gap wrap" style="margin-bottom: 10px">
+      <h1 class="grow hub-h1" style="margin: 0"><Icon name="headphones" :size="28" class="hub-h1-ico" /> Комнаты</h1>
       <button class="btn" @click="openImport()"><Icon name="upload" :size="15" /> Импорт из W2G</button>
       <button class="btn btn-primary" @click="openCreate()"><Icon name="plus" :size="16" /> Новая комната</button>
     </div>
-    <p class="muted" style="margin: 0 0 18px; max-width: 760px">Слушайте музыку с YouTube вместе: у всех в комнате играет одно и то же в одну и ту же секунду. Есть очередь, повтор, чат и дополнительные дорожки — фон вроде дождя или шума таверны поверх музыки. Комнату можно привязать к игре.</p>
+    <p class="muted" style="margin: 0 0 18px">Синхронное воспроизведение YouTube, фоновые слои и плейлисты для партии.</p>
 
     <div v-if="loading" class="empty"><Icon name="refresh-cw" class="spin" :size="24" /></div>
     <div v-else-if="!rooms.length" class="card empty">
       <Icon name="headphones" :size="34" />
-      <p>Вы ещё не заходили ни в одну комнату. Создайте свою или откройте ссылку, которую прислал друг.</p>
+      <p>Комнат пока нет.</p>
       <div class="row gap-sm wrap" style="justify-content: center">
         <button class="btn btn-primary" @click="openCreate()"><Icon name="plus" :size="15" /> Создать комнату</button>
         <button class="btn" @click="openImport()"><Icon name="upload" :size="15" /> Импорт из W2G</button>
@@ -93,7 +94,7 @@ async function create() {
 
     <Modal v-if="creating" title="Новая комната" width="520px" @close="creating = false">
       <form class="stack" @submit.prevent="create">
-        <label class="field"><span>Название</span><input v-model="form.name" class="input" maxlength="80" placeholder="Таверна «Пьяный грифон»" autofocus /></label>
+        <label class="field"><span>Название</span><input v-model="form.name" class="input" maxlength="80" placeholder="Название комнаты" autofocus /></label>
         <label class="field"><span>Игра (необязательно)</span>
           <select v-model="form.campaignId" class="input" @change="form.access = form.campaignId ? 'campaign' : 'link'">
             <option value="">— без игры —</option>
@@ -118,11 +119,13 @@ async function create() {
 </template>
 
 <style scoped>
-.page { max-width: 1180px; margin: 0 auto; padding: 22px 24px 60px; }
-.room-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 12px; }
-.room-card { display: flex; align-items: center; gap: 12px; padding: 12px 14px; background: var(--surface); border: 1px solid var(--border); border-radius: 12px; color: var(--text); text-decoration: none !important; }
-.room-card:hover { border-color: var(--accent); }
-.rc-icon { width: 52px; height: 52px; border-radius: 12px; background: linear-gradient(135deg, color-mix(in srgb, var(--accent) 40%, var(--surface-2)), var(--surface-3)); display: flex; align-items: center; justify-content: center; color: var(--accent-fg); flex-shrink: 0; }
+.page { max-width: 1240px; margin: 0 auto; padding: 22px 24px 60px; }
+.hub-h1 { display: inline-flex; align-items: center; gap: 10px; font-size: clamp(28px, 3.6vw, 36px); }
+.hub-h1-ico { color: var(--accent); }
+.room-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 14px; }
+.room-card { display: flex; align-items: center; gap: 12px; padding: 14px 16px; background: var(--surface); border: 1px solid var(--border); border-radius: 14px; color: var(--text); text-decoration: none !important; transition: border-color .14s, transform .14s, box-shadow .14s; }
+.room-card:hover { border-color: var(--accent); transform: translateY(-1px); box-shadow: var(--shadow); }
+.rc-icon { width: 50px; height: 50px; border-radius: 12px; background: var(--accent-soft); border: 1px solid color-mix(in srgb, var(--brand-gold, var(--accent)) 32%, transparent); display: flex; align-items: center; justify-content: center; color: var(--accent); flex-shrink: 0; }
 .rc-name { font: 700 20px var(--font-head); }
 @media (max-width: 720px) { .page { padding: 16px 14px 50px; } }
 </style>

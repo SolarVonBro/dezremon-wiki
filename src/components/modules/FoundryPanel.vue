@@ -113,12 +113,12 @@ async function copyText(val: string, label: string) {
     </section>
 
     <section class="card card-pad stack-sm">
-      <h3 class="panel-title" style="margin: 0"><Icon name="info" /> Как подключить в Foundry VTT</h3>
+      <h3 class="panel-title" style="margin: 0"><Icon name="info" /> Подключение в Foundry VTT</h3>
       <ol class="small muted fvtt-steps">
-        <li>Установите модуль <b>«Вики сеттинга — Справочник и синхронизация»</b> (в Foundry: <i>Add-on Modules → Install Module → вставьте Manifest URL</i>, либо распакуйте ZIP в <code>Data/modules/</code>).</li>
-        <li>Включите модуль в настройках нужного мира Foundry (<i>Управление модулями</i>).</li>
-        <li>Откройте вкладку Журналов и нажмите <b>«Вики сеттинга»</b> (или <b>Alt + W</b>) → <b>Подключить мир</b>.</li>
-        <li>Вставьте скопированный выше ключ и нажмите <b>«Сохранить и синхронизировать»</b>. Все секреты мастера будут видны только вам, а при показе карточек игрокам они автоматически вырезаются.</li>
+        <li>Установите модуль <b>«Delve — Справочник и синхронизация»</b> по Manifest URL или распакуйте ZIP в <code>Data/modules/</code>.</li>
+        <li>Включите модуль в настройках мира Foundry.</li>
+        <li>В Журналах нажмите <b>«Delve»</b> (или <b>Alt + W</b>) → <b>Подключить мир</b>.</li>
+        <li>Вставьте ключ подключения и нажмите <b>«Сохранить и синхронизировать»</b>.</li>
       </ol>
     </section>
   </div>

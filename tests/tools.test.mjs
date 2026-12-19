@@ -675,7 +675,7 @@ test('buildRoomExport round-trips playlists, timing, and layers; chunkItemsForFi
     ],
   )
   const roundTripped = parseRoomImport(JSON.stringify(exported))
-  assert.equal(roundTripped.source, 'Dezremon Wiki')
+  assert.equal(roundTripped.source, 'Delve')
   assert.equal(roundTripped.roomName, 'Тестовая комната')
   assert.equal(roundTripped.playlists[0].items[0].start, 10)
   assert.equal(roundTripped.playlists[0].items[0].end, 180)

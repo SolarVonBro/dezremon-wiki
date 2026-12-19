@@ -176,7 +176,7 @@ const parents = computed(() => {
   return out
 })
 const uploadVis = computed(() => ({ visibility: entity.value?.visibility ?? 'members', allowedUids: entity.value?.allowedUids ?? [] }))
-watch(() => entity.value?.name, (n) => { if (n) document.title = `${n} — ${world.world?.name ?? 'вики'}` }, { immediate: true })
+watch(() => entity.value?.name, (n) => { if (n) document.title = `${n} — ${world.world?.name ?? 'Delve'}` }, { immediate: true })
 </script>
 
 <template>

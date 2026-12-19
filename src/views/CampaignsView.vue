@@ -173,7 +173,7 @@ watch(() => session.user?.uid, (u) => {
 }, { immediate: true })
 
 onMounted(() => {
-  document.title = 'Игры — Вики сеттинга'
+  document.title = 'Игры — Delve'
   void loadCatalog()
 })
 onBeforeUnmount(() => stopMine?.())
@@ -286,7 +286,7 @@ const upcomingOf = (c: Campaign) => (c.nextSessionAt && c.nextSessionAt > Date.n
           </span>
         </div>
         <p class="muted hub-lead">
-          Поиск настольных ролевых игр и кампейнов по всему сервису: отбирайте по системе, формату, статусу и открытому набору игроков.
+          Поиск игр и кампейнов сообщества.
         </p>
       </div>
       <div class="row gap-sm wrap">
@@ -320,7 +320,7 @@ const upcomingOf = (c: Campaign) => (c.nextSessionAt && c.nextSessionAt > Date.n
               v-model="filters.query"
               class="input sb-input"
               type="search"
-              placeholder="Поиск по названию, системе, жанру, миру, описанию, мастеру…"
+              placeholder="Поиск по названию, системе, миру, мастеру…"
               aria-label="Поиск игр"
             />
             <button v-if="filters.query" type="button" class="icon-btn sb-clear" title="Очистить поиск" @click="filters.query = ''">
@@ -466,18 +466,14 @@ const upcomingOf = (c: Campaign) => (c.nextSessionAt && c.nextSessionAt > Date.n
           <button class="btn btn-sm" @click="resetFilters"><Icon name="rotate-ccw" :size="14" /> Сбросить фильтры</button>
         </template>
         <template v-else-if="tab === 'mine'">
-          <p style="margin: 0; max-width: 540px">
-            Вы пока не участвуете ни в одной игре. Откройте каталог игр и подайте заявку на участие — или создайте свою игру в одном из ваших миров.
-          </p>
+          <p style="margin: 0">Вы пока не участвуете ни в одной игре.</p>
           <div class="row gap-sm wrap" style="justify-content: center">
             <button class="btn btn-primary" @click="setTab('catalog')"><Icon name="search" :size="15" /> Искать игры</button>
             <button class="btn" @click="openCreateGame"><Icon name="plus" :size="15" /> Создать игру</button>
           </div>
         </template>
         <template v-else>
-          <p style="margin: 0; max-width: 560px">
-            В общем каталоге пока нет опубликованных игр. Мастер может включить опцию «Показывать в каталоге» или «Открыт набор игроков» в настройках любой своей игры.
-          </p>
+          <p style="margin: 0">В каталоге пока нет опубликованных игр.</p>
           <div class="row gap-sm wrap" style="justify-content: center">
             <button class="btn btn-primary" @click="openCreateGame"><Icon name="plus" :size="15" /> Создать игру</button>
             <button v-if="session.user && mineRows.length" class="btn" @click="setTab('mine')"><Icon name="swords" :size="15" /> Мои игры ({{ mineRows.length }})</button>
@@ -609,9 +605,7 @@ const upcomingOf = (c: Campaign) => (c.nextSessionAt && c.nextSessionAt > Date.n
           <Icon name="refresh-cw" :size="14" :class="{ spin: reqLoading }" /> Обновить
         </button>
       </div>
-      <div v-if="!incoming.length" class="card empty">
-        Новых заявок нет. Когда в игре открыт набор и кто-то подаст заявку из каталога, она появится здесь и в настройках игры.
-      </div>
+      <div v-if="!incoming.length" class="card empty">Новых заявок нет.</div>
       <section v-for="g in incoming" :key="g.campaign.id" class="card card-pad">
         <div class="row gap" style="margin-bottom: 4px">
           <RouterLink class="grow" :to="gameTarget(g.campaign)">

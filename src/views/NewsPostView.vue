@@ -27,7 +27,7 @@ onMounted(async () => {
   if (!id) { post.value = null; return }
   try {
     post.value = await getNewsPost(id)
-    if (post.value?.title) document.title = `${post.value.title} — Новости`
+    if (post.value?.title) document.title = `${post.value.title} — Delve`
   } catch {
     post.value = null
   }

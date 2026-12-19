@@ -55,6 +55,7 @@ async function load() {
   } catch (e: any) { toast.error('Не удалось загрузить данные: ' + errorText(e)) } finally { loading.value = false }
 }
 watch(() => [session.ready, admin.value] as const, ([ready, a]) => {
+  document.title = 'Админ-панель — Delve'
   if (ready && !session.user) { void router.replace({ name: 'login', query: { next: route.fullPath } }); return }
   if (a && !loadedAt.value) void load()
 }, { immediate: true })
@@ -226,7 +227,7 @@ const ROLE: Record<string, string> = { owner: 'владелец', master: 'ма�
     </div>
     <template v-else>
       <div class="row gap wrap" style="margin-bottom: 12px">
-        <h1 class="grow" style="margin: 0"><Icon name="shield-check" :size="30" /> Админка сервиса</h1>
+        <h1 class="grow" style="margin: 0"><Icon name="shield-check" :size="30" /> Админ-панель</h1>
         <span v-if="loadedAt" class="faint small">данные на {{ formatDate(loadedAt).split(', ')[1] }}</span>
         <button class="btn btn-sm" :disabled="loading" @click="load"><Icon name="refresh-cw" :size="14" :class="{ spin: loading }" /> Обновить</button>
       </div>
@@ -258,7 +259,7 @@ const ROLE: Record<string, string> = { owner: 'владелец', master: 'ма�
           <span class="grow" />
           <a class="btn btn-sm btn-ghost" :href="consoleAuth" target="_blank" rel="noopener"><Icon name="external-link" :size="14" /> Аккаунты входа (Firebase)</a>
         </div>
-        <p class="faint small" style="margin: 0">Список строится по профилям, которые пишутся при каждом входе. Удалить сам аккаунт входа или сменить его пароль можно только в консоли Firebase.</p>
+        <p class="faint small" style="margin: 0">Удаление аккаунта входа и смена пароля — в консоли Firebase.</p>
         <div v-for="u in shownUsers" :key="u.uid" class="urow" :class="{ banned: banMap.has(u.uid) }">
           <div class="row gap" style="cursor: pointer" @click="openUser = openUser === u.uid ? null : u.uid">
             <span class="avatar round" style="width: 36px; height: 36px"><img v-if="u.avatar || u.photoURL" :src="(u.avatar || u.photoURL)!" alt="" referrerpolicy="no-referrer" /><Icon v-else name="user" :size="17" /></span>
@@ -376,9 +377,7 @@ const ROLE: Record<string, string> = { owner: 'владелец', master: 'ма�
         <section class="card card-pad stack">
           <h3 class="panel-title" style="margin: 0"><Icon name="headphones" /> Поиск YouTube в музыкальных комнатах</h3>
           <p class="muted small" style="margin: 0">
-            Добавлять музыку по ссылке можно всегда. Для поиска по YouTube прямо в комнате нужен ключ YouTube Data API v3
-            (бесплатно, 10 000 единиц в сутки — около 100 поисков). Создайте ключ в Google Cloud Console проекта
-            «{{ firebaseConfig.projectId }}», включите для него YouTube Data API v3 и ограничьте по HTTP-referrer адресом сайта.
+            Для поиска YouTube в комнатах нужен ключ YouTube Data API v3 из проекта «{{ firebaseConfig.projectId }}» (ограничьте по HTTP-referrer).
           </p>
           <div v-if="!config" class="empty"><Icon name="refresh-cw" class="spin" /></div>
           <template v-else>
@@ -390,9 +389,7 @@ const ROLE: Record<string, string> = { owner: 'владелец', master: 'ма�
         <section class="card card-pad stack">
           <h3 class="panel-title" style="margin: 0"><Icon name="send" /> Telegram: дублирование новостей в топик группы</h3>
           <p class="muted small" style="margin: 0">
-            Создайте бота через <b>@BotFather</b>, добавьте его в нужную супергруппу с включёнными <b>Темами (Topics)</b> и дайте права на отправку сообщений.
-            Токен хранится в закрытом документе Firestore (<code>serviceSecrets/telegram</code>) и доступен на чтение <b>только администратору сервиса</b>.
-            Отправка всегда идёт строго в указанный топик (<code>message_thread_id</code>).
+            Добавьте бота из <b>@BotFather</b> в супергруппу с темами (Topics) и выдайте права на отправку. Токен хранится в <code>serviceSecrets/telegram</code> и доступен только администратору.
           </p>
           <div v-if="!tg" class="empty"><Icon name="refresh-cw" class="spin" /></div>
           <template v-else>
@@ -408,7 +405,7 @@ const ROLE: Record<string, string> = { owner: 'владелец', master: 'ма�
                 </button>
               </div>
               <span class="faint small">
-                Чтобы бот нашёл топик сам: добавьте бота в нужную группу, отправьте любое сообщение вроде <code>/ping</code> прямо в целевой топик и нажмите «Найти группу и топик».
+                Отправьте <code>/ping</code> в нужный топик с ботом и нажмите «Найти группу и топик».
               </span>
             </label>
 
@@ -439,10 +436,10 @@ const ROLE: Record<string, string> = { owner: 'владелец', master: 'ма�
             <div class="tg-parse-box stack-sm">
               <span class="field-label">Или быстрое заполнение по ссылке из Telegram</span>
               <div class="row gap-sm wrap">
-                <input v-model="tgLinkInput" class="input grow" placeholder="https://t.me/c/1234567890/42/155 (ссылка на сообщение в нужном топике)" />
+                <input v-model="tgLinkInput" class="input grow" placeholder="https://t.me/c/1234567890/42/155" />
                 <button type="button" class="btn btn-sm" :disabled="!tgLinkInput.trim()" @click="applyTgLink">Разобрать ссылку</button>
               </div>
-              <span class="faint small">ПКМ по любому сообщению внутри нужного топика в Telegram → «Копировать ссылку на сообщение» → вставьте сюда.</span>
+              <span class="faint small">Вставьте ссылку на любое сообщение из нужного топика.</span>
             </div>
 
             <div class="row gap wrap">
@@ -457,8 +454,8 @@ const ROLE: Record<string, string> = { owner: 'владелец', master: 'ма�
             </div>
 
             <label class="field">
-              <span>Подпись топика (необязательно, отображается только в админке)</span>
-              <input v-model="tg.topicLabel" class="input" maxlength="80" placeholder="Например: Новости и обновления вики" />
+              <span>Подпись топика (необязательно, видна только в админ-панели)</span>
+              <input v-model="tg.topicLabel" class="input" maxlength="80" placeholder="Новости Delve" />
             </label>
 
             <label class="check"><input v-model="tg.enabledByDefault" type="checkbox" /> Включать дублирование в Telegram по умолчанию при создании новости</label>

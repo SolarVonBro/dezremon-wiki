@@ -1,7 +1,7 @@
 {
   "DW_SYNC": {
-    "Title": "Вики сеттинга",
-    "OpenBrowser": "Открыть окно Вики сеттинга",
+    "Title": "Delve",
+    "OpenBrowser": "Открыть окно Delve",
     "Sync": "Синхронизировать",
     "ShowToPlayers": "Показать игрокам",
     "SendToChat": "В чат",

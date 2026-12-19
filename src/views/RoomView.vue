@@ -113,7 +113,7 @@ onBeforeUnmount(() => {
   if (endTimer) clearTimeout(endTimer)
   if (volTimer) clearTimeout(volTimer)
 })
-watch(() => room.value?.name, (n) => { if (n) document.title = `${n} — комната` }, { immediate: true })
+watch(() => room.value?.name, (n) => { if (n) document.title = `${n} — Delve` }, { immediate: true })
 
 const uid = computed(() => session.user?.uid ?? '')
 const admin = computed(() => isServiceAdmin(uid.value))
@@ -706,7 +706,7 @@ function onImported(res: RoomImportResult) {
               </div>
             </div>
             <div v-else-if="isHost && !apiKey" class="faint small" style="margin-top: 8px; line-height: 1.35">
-              Проверка по странам работает при ошибках плеера; для предварительной проверки всех треков по IP укажите ключ YouTube Data API в админке.
+              Для предварительной проверки треков по странам укажите ключ YouTube Data API в админ-панели.
             </div>
           </section>
 

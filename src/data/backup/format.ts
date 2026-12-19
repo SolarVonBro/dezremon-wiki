@@ -188,7 +188,7 @@ export function chunkCountOf(size: number): number {
 
 /** Error text, or null when the manifest is usable by this version of the app. */
 export function validateManifest(m: any): string | null {
-  if (!m || typeof m !== 'object') return 'В архиве нет manifest.json — это не резервная копия Dezremon Wiki.'
+  if (!m || typeof m !== 'object') return 'В архиве нет manifest.json — это не резервная копия Delve.'
   if (m.format !== BACKUP_FORMAT) return `Неизвестный формат архива: «${String(m.format ?? '—')}».`
   const v = Number(m.version)
   if (!Number.isFinite(v) || v < 1) return 'Повреждённый manifest.json: нет версии формата.'

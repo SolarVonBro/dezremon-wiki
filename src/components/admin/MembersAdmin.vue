@@ -80,7 +80,7 @@ function viewAs(m: Member) { world.startPreview({ uid: m.uid, name: m.displayNam
       <template v-if="showRejected">
         <JoinRequestRow v-for="r in rejected" :key="r.uid" :wid="world.wid!" :request="r" :can-master="world.isOwner" :world-name="world.world?.name" />
       </template>
-      <p class="faint small" style="margin: 6px 0 0">Заявку присылает вошедший пользователь, открывший ссылку на мир. Принятый сразу видит статьи для участников — страницу обновлять не нужно.</p>
+      <p class="faint small" style="margin: 6px 0 0">Принятый участник сразу получает доступ к миру.</p>
     </section>
 
     <section class="card card-pad">
@@ -148,7 +148,7 @@ function viewAs(m: Member) { world.startPreview({ uid: m.uid, name: m.displayNam
         <button class="btn btn-sm" @click="copyInvite(i.code)"><Icon name="copy" :size="13" /></button>
         <button class="icon-btn danger" title="Отозвать" @click="world.deleteInvite(i.code)"><Icon name="trash2" :size="15" /></button>
       </div>
-      <p class="faint small" style="margin: 0">Человек открывает ссылку, входит через Google или почту и становится участником. Отзовите ссылку, когда все присоединились.</p>
+      <p class="faint small" style="margin: 0">Отправьте ссылку приглашённому. После вступления всех участников ссылку можно отозвать.</p>
     </section>
 
     <section v-if="bans.length" class="card card-pad stack-sm">

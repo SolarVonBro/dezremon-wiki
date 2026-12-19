@@ -235,20 +235,13 @@ async function doKanka() {
     <template v-else>
       <p class="quota-note small muted">
         <Icon name="info" :size="15" />
-        <span>Бесплатный тариф Firebase (Spark) позволяет <b>20&nbsp;000 записей</b> и <b>50&nbsp;000 чтений</b> в сутки на весь проект.
-        Скачивание копии тратит чтения, восстановление и импорт — записи. Большие операции лучше делать, когда в мире никто не работает.</span>
+        <span>Лимит Firebase Spark: <b>20&nbsp;000 записей</b> и <b>50&nbsp;000 чтений</b> в сутки на проект.</span>
       </p>
 
       <!-- ================= Full backup ================= -->
       <section class="card card-pad block">
         <h3 class="panel-title"><Icon name="archive" /> Полный бэкап</h3>
-        <p class="muted">Скачивает весь мир одним ZIP-архивом. Внутри:</p>
-        <ul class="inside small">
-          <li><code>data/*.json</code> — все документы мира (статьи, тексты, посты, связи, карты, календари, хронологии, закладки…), включая секреты мастера, историю правок, участников и приглашения;</li>
-          <li><code>images/</code> — оригиналы всех изображений галереи;</li>
-          <li><code>html/index.html</code> — читаемая офлайн-копия: все статьи со ссылками друг на друга, открывается в браузере без приложения и интернета;</li>
-          <li><code>manifest.json</code> и <code>world.json</code> — описание копии и настройки мира. Этот же архив можно восстановить ниже.</li>
-        </ul>
+        <p class="muted small">ZIP-архив мира: JSON-данные, оригиналы изображений и офлайн HTML-версия. Подходит для восстановления ниже.</p>
         <div class="row wrap gap opts">
           <label class="check small"><input v-model="expHtmlSecrets" type="checkbox" :disabled="!!busy" /> Показывать секреты мастера в HTML-копии</label>
           <label class="check small"><input v-model="expRevisions" type="checkbox" :disabled="!!busy" /> Включить историю правок</label>
@@ -277,13 +270,12 @@ async function doKanka() {
           </div>
         </div>
         <p v-if="expError" class="result err small"><Icon name="triangle-alert" :size="16" /> {{ expError }}</p>
-        <p class="small faint">Совет: настройте ежедневный автоматический бэкап через GitHub Actions — инструкция в папке <code>backup-runner/</code> репозитория.</p>
       </section>
 
       <!-- ================= Restore ================= -->
       <section class="card card-pad block">
         <h3 class="panel-title"><Icon name="rotate-ccw" /> Восстановление</h3>
-        <p class="muted small">Выберите ZIP, созданный кнопкой выше или автоматическим бэкапом (<code>backup-runner/zip-backup.mjs</code>).</p>
+        <p class="muted small">Выберите ZIP-архив бэкапа Delve.</p>
         <label class="file-pick">
           <input type="file" accept=".zip,application/zip" :disabled="!!busy" @change="onRestoreFile" />
         </label>
@@ -311,7 +303,7 @@ async function doKanka() {
               <input v-model="rMode" type="radio" value="replace" :disabled="!!busy || !world.isOwner && !world.isMaster" />
               <div>
                 <b>Заменить текущий мир «{{ world.world?.name }}»</b>
-                <div class="small muted">Всё содержимое мира станет таким, как в копии; то, чего в копии нет, будет удалено. Совпадающие документы не перезаписываются (экономит лимит). Участники и приглашения не трогаются.</div>
+                <div class="small muted">Заменит содержимое мира данными из копии (участники и приглашения сохранятся).</div>
               </div>
             </label>
           </div>
@@ -367,10 +359,7 @@ async function doKanka() {
       <section class="card card-pad block">
         <h3 class="panel-title"><Icon name="file-up" /> Импорт из Kanka</h3>
         <p class="muted small">
-          В Kanka: <i>Настройки кампании → Экспорт</i>, дождитесь письма и скачайте ZIP. Импорт добавляет в <b>текущий</b> мир все статьи
-          (включая пользовательские модули), тексты с упоминаниями и картинками, посты, атрибуты, связи, теги, инвентарь, способности,
-          календари с датами, хронологии, карты со слоями и метками, участников организаций и элементы квестов.
-          Приватное в Kanka становится видимым только мастерам.
+          В Kanka: <i>Настройки кампании → Экспорт</i> (ZIP). Загружает статьи, связи, карты, календари, хронологии и галерею в текущий мир; приватное видно только мастерам.
         </p>
         <label class="file-pick">
           <input type="file" accept=".zip,application/zip" :disabled="!!busy" @change="onKankaFile" />

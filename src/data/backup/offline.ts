@@ -139,7 +139,7 @@ function page(title: string, worldName: string, homeHref: string, body: string, 
 <title>${escapeHtml(title)}</title><style>${CSS}</style>${extraHead}</head>
 <body><header class="top"><a href="${homeHref}">← ${escapeHtml(worldName)}</a></header>
 <main>${body}</main>
-<footer>Офлайн-копия Dezremon Wiki · экспортировано ${escapeHtml(new Date(exportedAt).toLocaleString('ru-RU'))}</footer>
+<footer>Офлайн-копия Delve · экспортировано ${escapeHtml(new Date(exportedAt).toLocaleString('ru-RU'))}</footer>
 </body></html>`
 }
 

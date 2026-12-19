@@ -31,7 +31,7 @@ watch([uid, me, () => session.ready], async ([u]) => {
   page.value = null
   try { page.value = await loadUserPage(u, me.value) } finally { loading.value = false }
 }, { immediate: true })
-watch(() => page.value?.name, (n) => { document.title = `${n || 'Пользователь'} — Вики сеттинга` }, { immediate: true })
+watch(() => page.value?.name, (n) => { document.title = `${n || 'Пользователь'} — Delve` }, { immediate: true })
 
 const characters = computed(() => (page.value?.worlds ?? []).flatMap((w) => w.characters.map((c) => ({ ...c, world: w }))))
 const found = computed(() => own.value || (!!page.value && (!!page.value.profile || page.value.worlds.length > 0)))
@@ -91,7 +91,7 @@ async function viewPhoto() {
       <p v-if="!session.user" class="card card-pad muted">
         <RouterLink :to="{ name: 'login', query: { next: route.fullPath } }">Войдите</RouterLink>, чтобы увидеть общие миры, персонажей и игры.
       </p>
-      <p v-else-if="!own" class="faint small" style="margin: 0 2px 14px">Здесь видно только то, что у вас общее: миры и игры, где вы оба участники, и персонажи, которых вы можете открыть.</p>
+      <p v-else-if="!own" class="faint small" style="margin: 0 2px 14px">Показаны только ваши общие миры, игры и доступные персонажи.</p>
 
       <template v-if="session.user && tab === 'overview' && page">
         <h2 class="u-h">Персонажи</h2>

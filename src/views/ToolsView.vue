@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useSession } from '@/stores/session'
 import { isServiceAdmin } from '@/data/admin'
@@ -28,22 +28,20 @@ watch(() => [session.ready, session.user?.uid] as const, ([ready, u]) => {
   stops.push(watchStatSets(u, (rows) => { statCount.value = rows.length }))
   if (SHOW_PF2E_TOOL) stops.push(watchPf2eCharacters(u, (rows) => { pf2eCount.value = rows.length }))
 }, { immediate: true })
+onMounted(() => { document.title = 'Инструменты — Delve' })
 onBeforeUnmount(() => stops.forEach((s) => s()))
 </script>
 
 <template>
   <div class="page">
     <div class="row gap wrap" style="margin-bottom: 10px">
-      <h1 class="grow" style="margin: 0">Инструменты</h1>
+      <h1 class="grow hub-h1" style="margin: 0"><Icon name="wrench" :size="28" class="hub-h1-ico" /> Инструменты</h1>
     </div>
-    <p class="muted" style="margin: 0 0 22px; max-width: 780px">
-      Утилиты для подготовки к играм: расчёт характеристик и наборы для персонажей.
-      Ваши наборы сохраняются в аккаунте и доступны на любом устройстве.
-    </p>
+    <p class="muted" style="margin: 0 0 22px">Утилиты для подготовки к играм. Наборы сохраняются в аккаунте.</p>
 
     <div class="tool-grid">
       <RouterLink class="tool-card" :to="{ name: 'toolStats' }">
-        <div class="tc-icon"><Icon name="calculator" :size="30" /></div>
+        <div class="tc-icon"><Icon name="calculator" :size="28" /></div>
         <div class="tc-body">
           <div class="row gap-sm wrap">
             <h2 class="tc-title">Калькулятор характеристик</h2>
@@ -51,15 +49,14 @@ onBeforeUnmount(() => stops.forEach((s) => s()))
             <span v-if="statCount !== null" class="badge">{{ statCount }} {{ plural(statCount, 'набор', 'набора', 'наборов') }}</span>
           </div>
           <p class="muted small tc-desc">
-            Поинтбай (стандартный и расширенный 3–18), стандартный набор, броски по любым формулам костей с историей и перебросами,
-            ручной ввод, бонусы от расы, черт и классов, Здравомыслие и Честь, итоговая сводка и быстрое копирование.
+            Поинтбай, стандартный набор, броски по формулам, бонусы и экспорт сводки.
           </p>
-          <span class="tc-cta">Открыть калькулятор <Icon name="arrow-right" :size="14" /></span>
+          <span class="tc-cta">Открыть <Icon name="arrow-right" :size="14" /></span>
         </div>
       </RouterLink>
 
       <RouterLink v-if="isAdmin" class="tool-card" :to="{ name: 'toolPf2eNpc' }">
-        <div class="tc-icon tc-icon-pf"><Icon name="swords" :size="30" /></div>
+        <div class="tc-icon tc-icon-pf"><Icon name="swords" :size="28" /></div>
         <div class="tc-body">
           <div class="row gap-sm wrap">
             <h2 class="tc-title">Конструктор NPC (PF2e)</h2>
@@ -67,15 +64,14 @@ onBeforeUnmount(() => stops.forEach((s) => s()))
             <span class="badge"><Icon name="lock" :size="11" /> Админ</span>
           </div>
           <p class="muted small tc-desc">
-            Полноценный редактор NPC по актуальным правилам Pathfinder 2e Remaster с таблицами GM Core,
-            глоссарием официальных способностей (UUID), шаблонами из NPC Core / Monster Core, портретом, токеном и связкой с сущностями мира.
+            Редактор NPC по правилам PF2e Remaster с таблицами GM Core, токенами и экспортом в Foundry VTT.
           </p>
-          <span class="tc-cta">Открыть конструктор NPC <Icon name="arrow-right" :size="14" /></span>
+          <span class="tc-cta">Открыть <Icon name="arrow-right" :size="14" /></span>
         </div>
       </RouterLink>
 
       <RouterLink v-if="SHOW_PF2E_TOOL" class="tool-card" :to="{ name: 'toolPf2e' }">
-        <div class="tc-icon tc-icon-pf"><Icon name="sparkles" :size="30" /></div>
+        <div class="tc-icon tc-icon-pf"><Icon name="sparkles" :size="28" /></div>
         <div class="tc-body">
           <div class="row gap-sm wrap">
             <h2 class="tc-title">Pathfinder 2e: Заклинания и снаряжение</h2>
@@ -83,11 +79,9 @@ onBeforeUnmount(() => stops.forEach((s) => s()))
             <span v-if="pf2eCount !== null" class="badge">{{ pf2eCount }} {{ plural(pf2eCount, 'персонаж', 'персонажа', 'персонажей') }}</span>
           </div>
           <p class="muted small tc-desc">
-            Персонажи PF2e со списками заклинаний (традиции, ключевые характеристики, мастерство, ячейки, фокус, ритуалы)
-            и полноценным инвентарём с контейнерами, точным подсчётом массы (Bulk), инвестированием и монетами.
-            Полные актуальные библиотеки всех официальных заклинаний и предметов на русском и английском с расширенными фильтрами.
+            Персонажи, списки заклинаний, инвентарь с Bulk и библиотеки PF2e (RU/EN).
           </p>
-          <span class="tc-cta">Открыть PF2e <Icon name="arrow-right" :size="14" /></span>
+          <span class="tc-cta">Открыть <Icon name="arrow-right" :size="14" /></span>
         </div>
       </RouterLink>
     </div>
@@ -107,7 +101,9 @@ onBeforeUnmount(() => stops.forEach((s) => s()))
 </template>
 
 <style scoped>
-.page { max-width: 1180px; margin: 0 auto; padding: 22px 24px 60px; }
+.page { max-width: 1240px; margin: 0 auto; padding: 22px 24px 60px; }
+.hub-h1 { display: inline-flex; align-items: center; gap: 10px; font-size: clamp(28px, 3.6vw, 36px); }
+.hub-h1-ico { color: var(--accent); }
 .tool-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(360px, 1fr)); gap: 16px; }
 .tool-card {
   display: flex; align-items: flex-start; gap: 16px; padding: 18px 20px;
@@ -117,12 +113,15 @@ onBeforeUnmount(() => stops.forEach((s) => s()))
 }
 .tool-card:hover { border-color: var(--accent); transform: translateY(-2px); }
 .tc-icon {
-  width: 56px; height: 56px; border-radius: 14px; flex-shrink: 0;
-  background: linear-gradient(135deg, color-mix(in srgb, var(--accent) 42%, var(--surface-2)), var(--surface-3));
-  color: var(--accent-fg); display: flex; align-items: center; justify-content: center;
+  width: 52px; height: 52px; border-radius: 13px; flex-shrink: 0;
+  background: var(--accent-soft);
+  border: 1px solid color-mix(in srgb, var(--brand-gold, var(--accent)) 32%, transparent);
+  color: var(--accent); display: flex; align-items: center; justify-content: center;
 }
 .tc-icon-pf {
-  background: linear-gradient(135deg, color-mix(in srgb, var(--info) 46%, var(--surface-2)), color-mix(in srgb, var(--accent) 32%, var(--surface-3)));
+  background: color-mix(in srgb, var(--info) 16%, var(--surface-2));
+  border-color: color-mix(in srgb, var(--info) 35%, transparent);
+  color: var(--info);
 }
 .tc-body { min-width: 0; display: flex; flex-direction: column; gap: 8px; flex: 1; }
 .tc-title { font-size: 23px; margin: 0; }

@@ -40,6 +40,10 @@ const tab = computed<Tab>(() => {
   if (t === 'items') return 'items'
   return 'chars'
 })
+watch(tab, (t) => {
+  const title = t === 'spells' ? 'Заклинания PF2e' : t === 'items' ? 'Предметы PF2e' : 'Персонажи PF2e'
+  document.title = `${title} — Delve`
+}, { immediate: true })
 
 const chars = ref<Pf2eCharacter[]>([])
 const loading = ref(true)

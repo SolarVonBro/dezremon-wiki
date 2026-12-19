@@ -219,7 +219,7 @@ export async function postEntityToChat(entityId, { whisper = false } = {}) {
   const sharedPayload = buildSingleEntitySharePayload(dataset, entityId, { stripInlineColors })
   const msgData = {
     content,
-    speaker: ChatMessage.getSpeaker({ alias: dataset.world?.name || 'Вики сеттинга' }),
+    speaker: ChatMessage.getSpeaker({ alias: dataset.world?.name || 'Delve' }),
     flags: sharedPayload ? { [MODULE_ID]: { sharedPayload } } : {},
   }
   if (whisper) {
@@ -436,7 +436,7 @@ export class DezremonWikiBrowser extends Application {
     const h = typeof window !== 'undefined' ? Math.max(520, Math.min(740, window.innerHeight - 100)) : 740
     return foundry.utils.mergeObject(super.defaultOptions, {
       classes: ['dw-app', 'dw-browser-win'],
-      title: 'Вики сеттинга',
+      title: 'Delve',
       width: w,
       height: h,
       resizable: true,
@@ -447,7 +447,7 @@ export class DezremonWikiBrowser extends Application {
 
   get title() {
     const ds = getActiveDataset()
-    return ds?.world?.name ? `Вики — ${ds.world.name}` : 'Вики сеттинга'
+    return ds?.world?.name ? `Delve — ${ds.world.name}` : 'Delve'
   }
 
   async _renderInner() {
@@ -461,9 +461,9 @@ export class DezremonWikiBrowser extends Application {
           <i class="fas fa-book-atlas dw-empty-ico"></i>
           <h2>Мир ещё не подключён</h2>
           ${isGM
-            ? `<p>Подключите нужный мир из сервиса «Вики сеттинга» — модуль загрузит все включённые сущности (кроме шаблонов атрибутов, календарей, тегов и бросков кубов) с быстрым поиском и показом карточек игрокам.</p>
+            ? `<p>Подключите мир из Delve для быстрого поиска и показа карточек игрокам.</p>
                <button type="button" class="dw-btn dw-btn-primary dw-btn-lg" data-act="open-config"><i class="fas fa-plug"></i> Подключить мир</button>`
-            : '<p>Мастер ещё не синхронизировал Вики для этого мира Foundry.</p>'}
+            : '<p>Мастер ещё не синхронизировал мир Delve.</p>'}
         </div>
       </div>`)
     }
@@ -1200,7 +1200,7 @@ export class DezremonConfigDialog extends FormApplication {
     return foundry.utils.mergeObject(super.defaultOptions, {
       id: 'dezremon-wiki-config',
       classes: ['dw-app', 'dw-config-win'],
-      title: 'Подключение к Вики сеттинга',
+      title: 'Подключение к Delve',
       width: 560,
       height: 'auto',
       closeOnSubmit: false,

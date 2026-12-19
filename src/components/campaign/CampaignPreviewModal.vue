@@ -196,7 +196,7 @@ async function withdraw() {
           class="input"
           rows="3"
           maxlength="1000"
-          placeholder="Расскажите о себе, опыте в системе, удобном времени и идее персонажа…"
+          placeholder="Сообщение мастеру (необязательно)…"
           autofocus
         />
         <div class="row gap-sm wrap" style="justify-content: space-between">

@@ -42,7 +42,7 @@ onMounted(() => {
     document.head.appendChild(l)
     return l
   })
-  document.title = 'Лаборатория дизайна'
+  document.title = 'Лаборатория дизайна — Delve'
 })
 onBeforeUnmount(() => { document.removeEventListener('keydown', onKey); fontLinks.forEach((l) => l.remove()) })
 

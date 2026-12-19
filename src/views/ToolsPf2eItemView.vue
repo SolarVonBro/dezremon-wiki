@@ -40,7 +40,7 @@ watch(() => [session.ready, session.user?.uid] as const, ([r, u]) => {
 onBeforeUnmount(() => stopChars?.())
 
 watch([item, catalog.lang], ([it, l]) => {
-  if (it) document.title = `${l === 'ru' ? it.ru : it.en} — PF2e | Вики сеттинга`
+  if (it) document.title = `${l === 'ru' ? it.ru : it.en} — PF2e | Delve`
 }, { immediate: true })
 
 const activeChar = computed(() => chars.value.find((c) => c.id === ws.activeCharId.value) ?? null)

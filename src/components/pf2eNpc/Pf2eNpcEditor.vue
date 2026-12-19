@@ -514,7 +514,7 @@ function rateClass(r: ReturnType<typeof rateNumericStat>) {
 
       <label class="field">
         <span class="lbl">Роль / краткий подзаголовок</span>
-        <input class="input" :value="npc.blurb" placeholder="Командир городской стражи, опытный фехтовальщик со щитом" @input="mutate((d) => (d.blurb = ($event.target as HTMLInputElement).value))" />
+        <input class="input" :value="npc.blurb" placeholder="Краткое описание…" @input="mutate((d) => (d.blurb = ($event.target as HTMLInputElement).value))" />
       </label>
 
       <div class="grid-3">
@@ -660,7 +660,7 @@ function rateClass(r: ReturnType<typeof rateNumericStat>) {
           class="input input-sm"
           style="margin-top: 6px"
           :value="npc.languages.details"
-          placeholder="Особые пометки (например: телепатия 100 фт, не может говорить)"
+          placeholder="Особые пометки…"
           @input="mutate((d) => (d.languages.details = ($event.target as HTMLInputElement).value))"
         />
       </div>
@@ -782,7 +782,7 @@ function rateClass(r: ReturnType<typeof rateNumericStat>) {
             </div>
           </div>
         </div>
-        <input class="input input-sm" :value="npc.saves.allSaves" placeholder="Бонус ко всем спасброскам (напр.: +1 состояние против магии)" @input="mutate((d) => (d.saves.allSaves = ($event.target as HTMLInputElement).value))" />
+        <input class="input input-sm" :value="npc.saves.allSaves" placeholder="Бонус ко всем спасброскам…" @input="mutate((d) => (d.saves.allSaves = ($event.target as HTMLInputElement).value))" />
       </div>
 
       <!-- Senses & Speed -->

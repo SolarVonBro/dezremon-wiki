@@ -134,7 +134,7 @@ function viewAs() {
         </div>
       </section>
 
-      <p v-if="m.role !== 'player'" class="muted small">{{ m.role === 'owner' ? 'Владелец' : 'Мастер' }} видит и правит всё в мире{{ m.role === 'owner' ? ', управляет ролями и может удалить мир' : '' }}. Ниже — то, что касается игроков.</p>
+      <p v-if="m.role !== 'player'" class="muted small">{{ m.role === 'owner' ? 'Владелец' : 'Мастер' }} имеет полный доступ к миру.</p>
 
       <div class="mm-grid">
         <section class="card card-pad stack-sm">
@@ -145,7 +145,7 @@ function viewAs() {
             <button class="icon-btn" title="Снять персонажа" :disabled="busy" @click="removeCharacter(c.id)"><Icon name="x" :size="15" /></button>
           </div>
           <EntityPicker :model-value="addChar" :types="['character']" :allow-create="false" placeholder="Добавить персонажа…" @update:model-value="addCharacter" />
-          <span class="faint small">Участник найдёт их в меню мира: «Мои персонажи». Закрепить персонажа можно и на его странице, в блоке «Игрок». У персонажа один игрок: если он был у другого участника, то перейдёт к этому.</span>
+          <span class="faint small">Появятся в «Мои персонажи». У каждого персонажа может быть только один игрок.</span>
         </section>
         <section v-if="world.isMaster" class="card card-pad stack-sm mm-camps">
           <div class="section-title">Игры ({{ campaignsOf.length }})</div>
@@ -154,12 +154,12 @@ function viewAs() {
             <span class="grow">{{ c.name }}</span><span v-if="c.gmUids.includes(m.uid)" class="faint">ведёт</span>
           </label>
           <span v-if="!worldCampaigns.length" class="faint small">В мире пока нет игр.</span>
-          <span v-else class="faint small">Отмеченные игры участник видит в меню мира («Мои игры»). Его персонажи с тегом игры станут в ней текущими.</span>
+          <span v-else class="faint small">Отмеченные игры появятся в «Мои игры».</span>
         </section>
         <section v-if="m.role === 'player'" class="card card-pad stack-sm">
           <div class="section-title">Может создавать</div>
           <MultiSelect :model-value="m.createTypes ?? []" :options="typeOptions" placeholder="Только общие разделы" @update:model-value="setCreateTypes" />
-          <span class="faint small">Всем игрокам уже разрешено: {{ defaultTypes }} (Настройки → Разделы).</span>
+          <span class="faint small">Общие права: {{ defaultTypes }}.</span>
         </section>
       </div>
 
@@ -170,7 +170,7 @@ function viewAs() {
             <EntityLink :id="e.id" avatar /><span class="faint small grow">{{ typeDef(e.type).label }} · видят: {{ (e.allowedUids ?? []).map((u) => world.memberName(u)).join(', ') }}</span>
             <button class="icon-btn" title="Закрыть доступ" :disabled="busy" @click="revokeRead(e.id)"><Icon name="x" :size="14" /></button>
           </div>
-          <EntityPicker v-model="addShare" placeholder="Открыть статью, скрытую от остальных…" :allow-create="false" @update:model-value="grantRead" />
+          <EntityPicker v-model="addShare" placeholder="Открыть статью…" :allow-create="false" @update:model-value="grantRead" />
         </section>
         <section class="card card-pad stack-sm">
           <div class="section-title">Может редактировать ({{ editableBy.length }})</div>
@@ -179,7 +179,7 @@ function viewAs() {
             <button class="icon-btn" title="Снять право" :disabled="busy" @click="revokeEdit(e.id)"><Icon name="x" :size="14" /></button>
           </div>
           <EntityPicker v-model="addEdit" placeholder="Разрешить править статью…" :allow-create="false" @update:model-value="grantEdit" />
-          <span class="faint small">Свои статьи участник правит всегда. Статьи с секретами мастера игрокам править нельзя.</span>
+          <span class="faint small">Свои статьи доступны всегда; статьи с секретами мастера — нет.</span>
         </section>
       </template>
 

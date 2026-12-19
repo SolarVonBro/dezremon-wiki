@@ -139,7 +139,7 @@ async function refreshCurrent() {
 }
 
 onMounted(() => {
-  document.title = 'Миры — Вики сеттинга'
+  document.title = 'Миры — Delve'
   void loadCatalog()
 })
 watch(() => session.user?.uid, () => { void loadMyWorlds() }, { immediate: true })
@@ -311,7 +311,7 @@ const isLoading = computed(() => (tab.value === 'mine' ? mineLoading.value : cat
           <span v-if="!catalogLoading" class="badge">{{ catalog.length }} {{ plural(catalog.length, 'мир', 'мира', 'миров') }} в каталоге</span>
         </div>
         <p class="muted hub-lead">
-          Открытые сеттинги и энциклопедии сообщества: статьи о персонажах, локациях, фракциях, интерактивные карты и хронологии.
+          Открытые сеттинги и энциклопедии сообщества.
         </p>
       </div>
       <div class="row gap-sm wrap">
@@ -345,7 +345,7 @@ const isLoading = computed(() => (tab.value === 'mine' ? mineLoading.value : cat
               v-model="filters.query"
               class="input sb-input"
               type="search"
-              placeholder="Поиск по названию, описанию, системе, жанру, автору…"
+              placeholder="Поиск по названию, системе, жанру, автору…"
               aria-label="Поиск миров"
             />
             <button v-if="filters.query" type="button" class="icon-btn sb-clear" title="Очистить поиск" @click="filters.query = ''">
@@ -457,15 +457,15 @@ const isLoading = computed(() => (tab.value === 'mine' ? mineLoading.value : cat
           <button class="btn btn-sm" @click="resetFilters"><Icon name="rotate-ccw" :size="14" /> Сбросить фильтры</button>
         </template>
         <template v-else-if="tab === 'mine'">
-          <p style="margin: 0; max-width: 520px">У вас пока нет своих миров. Создайте собственный сеттинг или откройте каталог и попросите доступ к одному из открытых миров.</p>
+          <p style="margin: 0">У вас пока нет миров.</p>
           <div class="row gap-sm wrap" style="justify-content: center">
-            <button class="btn btn-primary" @click="openCreate"><Icon name="plus" :size="15" /> Создать первый мир</button>
-            <button class="btn" @click="setTab('catalog')"><Icon name="compass" :size="15" /> Смотреть каталог</button>
+            <button class="btn btn-primary" @click="openCreate"><Icon name="plus" :size="15" /> Создать мир</button>
+            <button class="btn" @click="setTab('catalog')"><Icon name="compass" :size="15" /> Каталог</button>
           </div>
         </template>
         <template v-else>
-          <p style="margin: 0; max-width: 520px">В каталоге пока нет открытых миров. Сделайте свой мир открытым в настройках, чтобы он появился здесь!</p>
-          <button class="btn btn-primary" @click="openCreate"><Icon name="plus" :size="15" /> Создать открытый мир</button>
+          <p style="margin: 0">В каталоге пока нет открытых миров.</p>
+          <button class="btn btn-primary" @click="openCreate"><Icon name="plus" :size="15" /> Создать мир</button>
         </template>
       </div>
 
@@ -631,7 +631,7 @@ const isLoading = computed(() => (tab.value === 'mine' ? mineLoading.value : cat
           <Icon name="refresh-cw" :size="14" :class="{ spin: reqLoading }" /> Обновить
         </button>
       </div>
-      <div v-if="!incoming.length" class="card empty">Новых заявок нет. Когда кто-то попросит доступ к вашему миру, заявка появится здесь и в настройках мира.</div>
+      <div v-if="!incoming.length" class="card empty">Новых заявок нет.</div>
       <section v-for="g in incoming" :key="g.wid" class="card card-pad">
         <div class="row gap" style="margin-bottom: 4px">
           <RouterLink class="grow" :to="{ name: 'settings', params: { wid: g.wid, tab: 'members' } }"><b>{{ g.name }}</b></RouterLink>
@@ -659,30 +659,30 @@ const isLoading = computed(() => (tab.value === 'mine' ? mineLoading.value : cat
       <form class="stack" @submit.prevent="create">
         <label class="field">
           <span>Название</span>
-          <input v-model="newWorld.name" class="input" placeholder="Дезремон" maxlength="120" autofocus />
+          <input v-model="newWorld.name" class="input" placeholder="Название мира" maxlength="120" autofocus />
         </label>
         <label class="field">
-          <span>Короткое описание</span>
-          <textarea v-model="newWorld.description" class="input" rows="3" placeholder="О чём этот сеттинг, его атмосфера и особенности…" />
+          <span>Описание</span>
+          <textarea v-model="newWorld.description" class="input" rows="3" placeholder="Кратко о сеттинге…" />
         </label>
         <label class="field">
-          <span>Игровая система (необязательно)</span>
-          <input v-model="newWorld.system" class="input" list="world-system-presets" maxlength="60" placeholder="Например: Pathfinder 2e, D&D 5e…" />
+          <span>Игровая система</span>
+          <input v-model="newWorld.system" class="input" list="world-system-presets" maxlength="60" placeholder="Pathfinder 2e, D&D 5e…" />
           <datalist id="world-system-presets">
             <option v-for="s in SYSTEM_PRESETS" :key="s" :value="s" />
           </datalist>
         </label>
         <div class="field">
-          <span>Жанры и теги сеттинга</span>
+          <span>Жанры и теги</span>
           <CatalogTagPicker v-model="newWorld.genres" />
         </div>
         <label class="check">
           <input v-model="newWorld.isPublic" type="checkbox" />
-          Открытый мир: виден в общем каталоге, статьи с видимостью «всем» читаются без входа
+          Открытый мир (виден в каталоге и гостям)
         </label>
         <label class="check">
           <input v-model="newWorld.recruiting" type="checkbox" />
-          Ищем игроков или мастеров (отметит мир в каталоге)
+          Ищем игроков или мастеров
         </label>
         <div class="row gap-sm">
           <button type="submit" class="btn btn-primary" :disabled="!newWorld.name.trim() || createBusy">
@@ -696,14 +696,11 @@ const isLoading = computed(() => (tab.value === 'mine' ? mineLoading.value : cat
     <!-- ============ Quick Join Request Modal ============ -->
     <Modal v-if="requestTarget" title="Попросить доступ к миру" width="520px" @close="requestTarget = null">
       <div class="stack">
-        <p style="margin: 0">
-          Мастер мира <b>«{{ requestTarget.name }}»</b> получит вашу заявку и сможет принять вас участником.
-        </p>
+        <p style="margin: 0">Заявка в мир <b>«{{ requestTarget.name }}»</b>.</p>
         <label class="field">
-          <span>Сообщение мастеру (необязательно)</span>
-          <textarea v-model="requestMsg" class="input" rows="3" maxlength="1000" placeholder="Расскажите, кто вы и почему интересен этот сеттинг…" />
+          <span>Сообщение мастеру</span>
+          <textarea v-model="requestMsg" class="input" rows="3" maxlength="1000" placeholder="Необязательно…" />
         </label>
-        <p class="faint small" style="margin: 0">Мастер увидит ваше имя «{{ session.displayName() }}» и почту {{ session.user?.email }}.</p>
       </div>
       <template #footer>
         <button class="btn" @click="requestTarget = null">Отмена</button>

@@ -43,6 +43,7 @@ const session = useSession()
 const route = useRoute()
 const router = useRouter()
 const npcCat = usePf2eNpcCatalog()
+document.title = 'Мастерская NPC PF2e — Delve'
 
 const isAdmin = computed(() => isServiceAdmin(session.user?.uid))
 const uid = computed(() => session.user?.uid ?? '')

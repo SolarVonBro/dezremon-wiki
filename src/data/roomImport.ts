@@ -268,7 +268,7 @@ function parseJsonImport(parsed: unknown, fallbackName: string): ParsedRoomImpor
   } else if (parsed && typeof parsed === 'object') {
     const root = parsed as Record<string, unknown>
     if (root.format === ROOM_EXPORT_FORMAT) {
-      source = root.source === 'w2g' ? 'Watch2Gether' : root.source === 'dezremon' ? 'Dezremon Wiki' : 'JSON'
+      source = root.source === 'w2g' ? 'Watch2Gether' : (root.source === 'dezremon' || root.source === 'delve') ? 'Delve' : 'JSON'
     } else if (root.source === 'w2g' || root.source === 'watch2gether') {
       source = 'Watch2Gether'
     }

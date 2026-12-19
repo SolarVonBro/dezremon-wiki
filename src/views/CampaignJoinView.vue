@@ -5,6 +5,7 @@ import { useRoute, useRouter } from 'vue-router'
 import { useSession } from '@/stores/session'
 import { acceptCampaignInvite, readCampaignInvite, ROLE_LABELS } from '@/data/campaigns'
 import Icon from '@/components/common/Icon.vue'
+import DelveLogo from '@/components/common/DelveLogo.vue'
 import { toast } from '@/components/common/toast'
 import type { CampaignInvite } from '@/model/types'
 
@@ -19,6 +20,7 @@ const error = ref('')
 const busy = ref(false)
 
 onMounted(async () => {
+  document.title = 'Приглашение в игру — Delve'
   await session.whenReady
   if (!session.user) { state.value = 'login'; return }
   invite.value = await readCampaignInvite(cid, code)
@@ -40,7 +42,7 @@ async function accept() {
 <template>
   <div class="join-page">
     <div class="card auth-card center stack">
-      <Icon name="swords" :size="40" />
+      <div style="display: flex; justify-content: center"><DelveLogo variant="mark" :size="48" /></div>
       <template v-if="state === 'loading'"><Icon name="refresh-cw" class="spin" :size="22" /></template>
       <template v-else-if="state === 'login'">
         <h2>Приглашение в игру</h2>

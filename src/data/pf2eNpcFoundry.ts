@@ -30,7 +30,7 @@ export function loadCustomFoundrySnapshot(): CustomFoundryPackSnapshot | null {
 
 export function saveCustomFoundrySnapshot(raw: unknown): CustomFoundryPackSnapshot {
   if (!raw || typeof raw !== 'object' || (raw as any).format !== 'dezremon-foundry-pf2e-packs') {
-    throw new Error('Неверный формат файла. Выгрузите слепок через модуль dezremon-wiki-sync в Foundry («Слепок паков PF2e»).')
+    throw new Error('Неверный формат файла. Выгрузите слепок через модуль Delve в Foundry («Слепок паков PF2e»).')
   }
   const snap = raw as CustomFoundryPackSnapshot
   try {

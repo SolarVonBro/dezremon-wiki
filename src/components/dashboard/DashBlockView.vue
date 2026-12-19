@@ -92,7 +92,7 @@ const linkRows = computed(() => props.data.links(b.value).map((l) => {
       <div v-else class="card card-pad">
         <template v-if="world.isMaster">
           <h3 style="margin-top: 0">Мир пока пуст</h3>
-          <p class="muted">Начните с ключевых статей: регион, где начнётся игра, пара персонажей, главная фракция. Ссылки между статьями ставятся через «@» прямо в тексте.</p>
+          <p class="muted">Создайте первую статью. Упоминания между статьями добавляются через «@».</p>
           <button class="btn btn-primary" :disabled="editing" @click="createRequest = { type: null }"><Icon name="plus" :size="16" /> Создать первую статью</button>
         </template>
         <template v-else>

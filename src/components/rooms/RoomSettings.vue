@@ -76,10 +76,9 @@ async function remove() {
         <label class="check"><input v-model="form.controlMode" type="radio" value="everyone" /> Все слушатели</label>
       </div>
       <div v-if="mainTrack" class="field"><span>Переключение треков</span>
-        <label class="check"><input v-model="form.noAutoNext" type="checkbox" /> Не переключать автоматически на следующий трек в плейлисте</label>
-        <p class="faint small" style="margin: 2px 0 0">Когда песня закончится, воспроизведение остановится вместо автоматического перехода к следующей (ручное переключение и повтор одного трека работают как обычно).</p>
+        <label class="check"><input v-model="form.noAutoNext" type="checkbox" /> Останавливать после каждого трека</label>
       </div>
-      <p class="faint small" style="margin: 0">Ведущих назначают в списке слушателей. Даже без прав управления слушатели не дают очереди застрять: когда трек кончается, состояние комнаты обновляется само.</p>
+      <p class="faint small" style="margin: 0">Ведущие назначаются в списке слушателей.</p>
     </div>
     <template #footer>
       <button v-if="isOwner" class="btn btn-danger" style="margin-right: auto" :disabled="busy" @click="remove"><Icon name="trash2" :size="14" /> Удалить</button>

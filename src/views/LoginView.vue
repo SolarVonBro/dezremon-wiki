@@ -1,8 +1,8 @@
 <script setup lang="ts">
-const logo = import.meta.env.BASE_URL + 'favicon.svg'
-import { computed, onBeforeUnmount, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useSession, authErrorText } from '@/stores/session'
+import DelveLogo from '@/components/common/DelveLogo.vue'
 import Icon from '@/components/common/Icon.vue'
 import { toast } from '@/components/common/toast'
 
@@ -55,6 +55,7 @@ function clearGoogleTimers() {
   if (slowTimer) { clearTimeout(slowTimer); slowTimer = null }
   if (hangTimer) { clearTimeout(hangTimer); hangTimer = null }
 }
+onMounted(() => { document.title = 'Вход — Delve' })
 onBeforeUnmount(clearGoogleTimers)
 
 function cancelGoogle() {
@@ -128,13 +129,15 @@ async function submit() {
 <template>
   <div class="landing">
     <div class="card auth-card stack">
-      <RouterLink to="/" class="brand" style="font-size: 24px; color: var(--text)"><img class="brand-mark" :src="logo" alt="" /> Вики сеттинга</RouterLink>
-      <h2 style="margin: 4px 0 0">{{ mode === 'login' ? 'Вход' : mode === 'register' ? 'Регистрация' : 'Сброс пароля' }}</h2>
+      <RouterLink to="/" class="auth-logo-link" title="Delve — на главную">
+        <DelveLogo variant="full" class="auth-logo" />
+      </RouterLink>
+      <h2 class="center" style="margin: 0">{{ mode === 'login' ? 'Вход' : mode === 'register' ? 'Регистрация' : 'Сброс пароля' }}</h2>
       <p v-if="inAppBrowser" class="auth-hint small" style="margin: 0">
-        <Icon name="triangle-alert" :size="14" /> Вы открыли сайт во встроенном браузере — вход через Google в нём может не работать. Откройте ссылку в обычном браузере (Chrome, Safari, Firefox) или войдите по почте.
+        <Icon name="triangle-alert" :size="14" /> Встроенный браузер может блокировать вход через Google. Откройте сайт в обычном браузере или войдите по почте.
       </p>
       <p v-if="storageBlocked" class="auth-hint small" style="margin: 0">
-        <Icon name="triangle-alert" :size="14" /> В браузере отключено сохранение данных сайтов — вход может сбрасываться после обновления страницы.
+        <Icon name="triangle-alert" :size="14" /> В браузере отключено сохранение данных сайтов — вход может сбрасываться.
       </p>
       <template v-if="mode !== 'reset'">
         <button class="btn btn-lg" :disabled="googleBusy" @click="google">
@@ -148,7 +151,7 @@ async function submit() {
         <div class="divider-text">или по почте</div>
       </template>
       <form class="stack" @submit.prevent="submit">
-        <label v-if="mode === 'register'" class="field"><span>Имя (видно другим участникам)</span><input v-model="name" class="input" autocomplete="nickname" /></label>
+        <label v-if="mode === 'register'" class="field"><span>Имя</span><input v-model="name" class="input" autocomplete="nickname" /></label>
         <label class="field"><span>Почта</span><input v-model="email" class="input" type="email" autocomplete="email" required /></label>
         <label v-if="mode !== 'reset'" class="field"><span>Пароль</span><input v-model="password" class="input" type="password" :autocomplete="mode === 'login' ? 'current-password' : 'new-password'" minlength="6" required /></label>
         <p v-if="shownError" class="danger small" style="margin: 0"><Icon name="triangle-alert" :size="14" /> {{ shownError }}</p>
@@ -164,6 +167,8 @@ async function submit() {
 </template>
 
 <style scoped>
+.auth-logo-link { display: flex; justify-content: center; padding: 4px 0 6px; text-decoration: none !important; }
+.auth-logo { width: 132px; height: auto; }
 .auth-hint {
   padding: 8px 10px;
   border-radius: 8px;

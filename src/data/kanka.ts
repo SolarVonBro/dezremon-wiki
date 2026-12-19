@@ -71,7 +71,7 @@ async function readKanka(file: Blob): Promise<{ zip: JSZip; input: KankaInput }>
   const input = await loadKankaInput(zip)
   if (!input.records.length) {
     const ours = Object.keys(zip.files).some((p) => /(^|\/)manifest\.json$/.test(p))
-    throw new Error(ours ? 'Это резервная копия Dezremon Wiki — используйте раздел «Восстановление».' : 'В архиве не найдено сущностей Kanka. Нужен экспорт кампании (Настройки кампании → Экспорт → JSON).')
+    throw new Error(ours ? 'Это резервная копия Delve — используйте раздел «Восстановление».' : 'В архиве не найдено сущностей Kanka. Нужен экспорт кампании (Настройки кампании → Экспорт → JSON).')
   }
   return { zip, input }
 }

@@ -59,7 +59,7 @@ watch(isGM, (gm) => {
 type Tab = 'overview' | 'sessions' | 'people' | 'rooms' | 'settings'
 const tab = computed<Tab>(() => (route.params.tab as Tab) || 'overview')
 function setTab(t: Tab) { void router.replace({ name: 'wcampaign', params: { wid: world.wid!, cid, tab: t === 'overview' ? undefined : t } }) }
-watch(() => campaign.value?.name, (n) => { if (n) document.title = `${n} — ${world.world?.name ?? 'игра'}` }, { immediate: true })
+watch(() => campaign.value?.name, (n) => { if (n) document.title = `${n} — ${world.world?.name ?? 'Delve'}` }, { immediate: true })
 
 // a participant as the world knows him now (the participant record keeps the name and picture of when he joined)
 const memberOf = (uid: string) => world.members.find((m) => m.uid === uid)

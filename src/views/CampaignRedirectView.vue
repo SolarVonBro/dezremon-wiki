@@ -59,7 +59,7 @@ async function load() {
     return
   }
   campaign.value = c
-  document.title = `${c.name} — Игры`
+  document.title = `${c.name} — Delve`
   state.value = 'preview'
   void readProfile(c.ownerId).then((p) => { ownerProfile.value = p })
   if (uid) {
@@ -188,7 +188,7 @@ async function withdraw() {
           </div>
           <form v-else class="pub-apply stack-sm" @submit.prevent="submit">
             <h3 class="panel-title" style="margin: 0"><Icon name="user-plus" /> Подать заявку в игру</h3>
-            <textarea v-model="message" class="input" rows="3" maxlength="1000" placeholder="Расскажите о себе, опыте в системе и идее персонажа…" />
+            <textarea v-model="message" class="input" rows="3" maxlength="1000" placeholder="Сообщение мастеру (необязательно)…" />
             <div><button type="submit" class="btn btn-primary" :disabled="busy"><Icon name="send" :size="15" /> Отправить заявку</button></div>
           </form>
         </template>

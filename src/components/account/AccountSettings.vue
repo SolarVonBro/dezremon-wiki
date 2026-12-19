@@ -66,9 +66,9 @@ async function deleteAccount() {
 
 // ---------- appearance ----------
 const THEMES: Array<{ v: ThemeMode; label: string; bg: string; fg: string; accent: string }> = [
-  { v: 'auto', label: 'Как в системе', bg: 'linear-gradient(135deg,#f4f1ea 50%,#14120f 50%)', fg: '#2a241c', accent: '#c9a227' },
-  { v: 'dark', label: 'Тёмная', bg: '#14120f', fg: '#ebe3d3', accent: '#d4ad4a' },
-  { v: 'light', label: 'Светлая', bg: '#f4f1ea', fg: '#2a241c', accent: '#9c7a1c' },
+  { v: 'auto', label: 'Как в системе', bg: 'linear-gradient(135deg,#f4f6fa 50%,#0a101d 50%)', fg: '#132039', accent: '#e8af09' },
+  { v: 'dark', label: 'Тёмная', bg: '#0a101d', fg: '#eaf0fa', accent: '#e8af09' },
+  { v: 'light', label: 'Светлая', bg: '#f4f6fa', fg: '#132039', accent: '#b88200' },
 ]
 </script>
 
@@ -82,7 +82,7 @@ const THEMES: Array<{ v: ThemeMode; label: string; bg: string; fg: string; accen
       </section>
       <section class="card card-pad stack">
         <h3 class="panel-title" style="margin: 0"><Icon name="user" /> Имя и почта</h3>
-        <label class="field"><span>Имя (видно другим участникам и в авторстве статей)</span>
+        <label class="field"><span>Имя</span>
           <div class="row gap"><input v-model="name" class="input" maxlength="80" /><button class="btn btn-primary" :disabled="nameBusy || !name.trim() || name === session.user.displayName" @click="saveName">Сохранить</button></div>
         </label>
         <label class="field"><span>Почта</span><input class="input" :value="session.user.email" disabled /></label>
@@ -106,7 +106,7 @@ const THEMES: Array<{ v: ThemeMode; label: string; bg: string; fg: string; accen
         </div>
         <div class="method">
           <Icon name="mail" :size="20" />
-          <span class="grow"><b>Почта и пароль</b><br /><span class="muted small">{{ hasPassword ? 'Подключены' : 'Не подключены — можно задать пароль для входа по почте' }}</span></span>
+          <span class="grow"><b>Почта и пароль</b><br /><span class="muted small">{{ hasPassword ? 'Подключены' : 'Не подключены' }}</span></span>
           <button v-if="hasPassword && providers.length > 1" class="btn btn-sm btn-ghost" :disabled="secBusy" @click="run(() => session.unlinkProvider('password'), 'Вход по паролю отключён')">Отключить</button>
         </div>
         <div v-if="hasPassword && !session.user.emailVerified" class="row gap small">
@@ -125,7 +125,7 @@ const THEMES: Array<{ v: ThemeMode; label: string; bg: string; fg: string; accen
       </section>
       <section class="card card-pad stack danger-zone">
         <h3 class="panel-title" style="margin: 0"><Icon name="triangle-alert" /> Удаление аккаунта</h3>
-        <p class="muted small" style="margin: 0">Вы выйдете из всех миров, профиль будет удалён. Статьи, которые вы написали, останутся в мирах. Миры, которыми вы владеете, нужно сначала передать другому участнику или удалить (Настройки мира → Общие).</p>
+        <p class="muted small" style="margin: 0">Профиль будет удалён, написанные статьи останутся в мирах. Свои миры нужно сначала передать или удалить.</p>
         <div><button class="btn btn-danger" :disabled="!!owned.length" :title="owned.length ? 'Сначала передайте или удалите свои миры' : ''" @click="deleting = true">Удалить аккаунт…</button></div>
       </section>
     </div>
@@ -147,7 +147,7 @@ const THEMES: Array<{ v: ThemeMode; label: string; bg: string; fg: string; accen
           <button v-for="(s, k) in TEXT_SIZES" :key="k" class="chip" :class="{ on: session.textSize === k }" @click="session.textSize = k as TextSize">{{ s.label }}</button>
         </div>
         <p class="prose" style="margin: 0">Летопись хранит то, что забыли люди: имена королей, клятвы и тайные тропы через перевал.</p>
-        <p class="faint small" style="margin: 0">Настройки оформления сохраняются в этом браузере. Если мастер выбрал для мира свою тему, на страницах этого мира будет она, а размер текста останется вашим.</p>
+        <p class="faint small" style="margin: 0">Сохраняется в этом браузере. Тема мира переопределяет цвета на его страницах.</p>
       </section>
     </div>
 

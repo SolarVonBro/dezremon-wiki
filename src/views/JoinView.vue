@@ -4,6 +4,7 @@ import { useRoute, useRouter } from 'vue-router'
 import { useSession } from '@/stores/session'
 import { acceptInvite, readInvite } from '@/stores/world'
 import Icon from '@/components/common/Icon.vue'
+import DelveLogo from '@/components/common/DelveLogo.vue'
 import type { Invite } from '@/model/types'
 
 const route = useRoute()
@@ -18,6 +19,7 @@ const error = ref('')
 const busy = ref(false)
 
 onMounted(async () => {
+  document.title = 'Приглашение в мир — Delve'
   await session.whenReady
   if (!session.user) { state.value = 'ready'; return }
   const r = await readInvite(wid, code)
@@ -39,7 +41,7 @@ async function accept() {
 <template>
   <div class="landing">
     <div class="card auth-card stack center">
-      <Icon name="mail" :size="40" style="margin: 0 auto; color: var(--accent)" />
+      <div style="display: flex; justify-content: center"><DelveLogo variant="mark" :size="48" /></div>
       <h2>Приглашение в мир</h2>
       <template v-if="!session.user">
         <p class="muted">Войдите или зарегистрируйтесь, чтобы принять приглашение.</p>

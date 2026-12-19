@@ -305,7 +305,7 @@ async function removePost(p: NewsPost) {
       </button>
     </div>
     <p class="faint small" style="margin: 0">
-      Опубликованные новости видны всем на главной странице. При создании можно подставить краткое или подробное описание любых версий и сразу продублировать пост в выбранный топик Telegram.
+      Опубликованные записи отображаются на главной и могут дублироваться в Telegram.
     </p>
 
     <div v-if="loading" class="empty"><Icon name="refresh-cw" class="spin" :size="22" /></div>
@@ -375,11 +375,11 @@ async function removePost(p: NewsPost) {
       <div class="stack">
         <label class="field">
           <span>Заголовок</span>
-          <input v-model="form.title" class="input" maxlength="160" placeholder="Например: Обновление v1.4.0 — новости и импорт из W2G" :disabled="!!saving" />
+          <input v-model="form.title" class="input" maxlength="160" placeholder="Заголовок новости" :disabled="!!saving" />
         </label>
         <label class="field">
-          <span>Краткий анонс / вводный текст (показывается на карточке, в начале полной новости и в Telegram; если пусто — возьмётся начало текста)</span>
-          <textarea v-model="form.summary" class="input" rows="2" maxlength="600" placeholder="Пара предложений о главном…" :disabled="!!saving" />
+          <span>Краткий анонс</span>
+          <textarea v-model="form.summary" class="input" rows="2" maxlength="600" placeholder="Коротко о главном…" :disabled="!!saving" />
         </label>
       </div>
 
@@ -408,7 +408,6 @@ async function removePost(p: NewsPost) {
     <div class="ver-box stack-sm">
       <div class="row gap wrap">
         <b class="small"><Icon name="tag" :size="14" /> Связать с версиями ({{ form.versions.length }})</b>
-        <span class="faint small">Можно выбрать одну или несколько версий и подставить их описание в текст</span>
       </div>
       <div class="ver-chips">
         <button
@@ -440,13 +439,13 @@ async function removePost(p: NewsPost) {
 
     <!-- Full RichEditor with service image uploads -->
     <div class="field">
-      <span>Текст новости (поддерживается вставка, перетаскивание и загрузка изображений)</span>
+      <span>Текст новости</span>
       <RichEditor
         :key="editorKey"
         ref="editorRef"
         :model-value="form.initialHtml"
         image-scope="service"
-        placeholder="Напишите новость или заполните её из выбранных версий выше… Картинки можно вставлять через Ctrl+V или перетаскивать прямо в текст."
+        placeholder="Текст новости…"
         min-height="340px"
         @save-now="save"
       />

@@ -46,7 +46,7 @@ function openToPlayer() {
         <span class="grow">{{ player.displayName }} не может открыть эту статью (видимость «{{ VISIBILITY_SHORT[entity.visibility] }}»).</span>
         <button class="btn btn-sm" :disabled="busy" @click="openToPlayer">Открыть доступ</button>
       </div>
-      <span v-else class="faint small">{{ player ? `${player.displayName} найдёт статью в меню мира: «Мои персонажи».` : 'Выбранный участник найдёт статью в меню мира: «Мои персонажи».' }}</span>
+      <span v-else class="faint small">Появится в «Мои персонажи».</span>
     </template>
     <div v-else-if="player" class="row gap-sm">
       <span class="avatar round" style="width: 26px; height: 26px"><img v-if="player.photoURL" :src="player.photoURL" alt="" referrerpolicy="no-referrer" /><Icon v-else name="user" :size="14" /></span>
