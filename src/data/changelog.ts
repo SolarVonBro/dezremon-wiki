@@ -17,6 +17,18 @@ export interface ReleaseNote {
 
 export const RELEASES: readonly ReleaseNote[] = [
   {
+    version: '1.11.1',
+    date: '2026-12-26',
+    kind: 'patch',
+    title: 'Поддержка параметров SCRYPT без кавычек из Firebase Console',
+    short: [
+      'Исправлен разбор параметров SCRYPT из Firebase Console без кавычек',
+    ],
+    long: [
+      'В парсере parseAuthHashConfig (backup-runner/backup.mjs) добавлена поддержка неэкранированных значений base64_signer_key и base64_salt_separator без кавычек, в том формате, который Firebase Console копирует из окна «Password hash parameters».',
+    ],
+  },
+  {
     version: '1.11.0',
     date: '2026-12-26',
     kind: 'minor',

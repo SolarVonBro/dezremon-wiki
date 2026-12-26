@@ -108,8 +108,8 @@ export function parseAuthHashConfig(input) {
     }
     if (!obj) {
       const str = (key) => {
-        const m = text.match(new RegExp(`\\b${key}\\s*[:=]\\s*["']([^"']+)["']`))
-        return m ? m[1] : ''
+        const m = text.match(new RegExp(`\\b${key}\\s*[:=]\\s*(?:["']([^"']+)["']|([^\\s,}\\r\\n]+))`))
+        return m ? (m[1] ?? m[2] ?? '') : ''
       }
       const num = (key) => {
         const m = text.match(new RegExp(`\\b${key}\\s*[:=]\\s*(\\d+)`))

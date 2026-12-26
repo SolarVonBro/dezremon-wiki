@@ -349,7 +349,7 @@ try {
     assert.equal(NON_CONTENT_COLLECTIONS.has('joinRequests'), true)
   })
 
-  await test('parseAuthHashConfig parses both Firebase Console proto-text and JSON', () => {
+  await test('parseAuthHashConfig parses both Firebase Console proto-text (quoted & unquoted) and JSON', () => {
     const fromProto = parseAuthHashConfig(CONSOLE_HASH_TEXT)
     assert.deepEqual(fromProto, {
       algorithm: 'SCRYPT',
@@ -358,6 +358,15 @@ try {
       rounds: 8,
       mem_cost: 14,
     })
+    const fromUnquoted = parseAuthHashConfig(`
+hash_config {
+  algorithm: SCRYPT,
+  base64_signer_key: c2lnbmVyLWtleS10ZXN0,
+  base64_salt_separator: Bw==,
+  rounds: 8,
+  mem_cost: 14,
+}`)
+    assert.deepEqual(fromUnquoted, fromProto)
     const fromJson = parseAuthHashConfig(JSON.stringify({
       signerKey: 'c2lnbmVyLWtleS10ZXN0',
       saltSeparator: 'Bw==',
