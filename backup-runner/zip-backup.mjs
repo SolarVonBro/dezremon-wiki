@@ -1,11 +1,12 @@
 #!/usr/bin/env node
-// Packs one world folder of the automatic backup into a ZIP that the app can restore
-// (Мир → Резервные копии → Восстановление).
+// Minimal zero-dependency ZIP writer & reader for Delve backups:
+//   - Packs one world folder (backups/<worldId>) into a ZIP restorable in the browser app.
+//   - Packs a full-service backup folder (backups/ + platform/) into one portable ZIP for restore.mjs.
+//   - Extracts standard STORE/DEFLATE ZIP archives with CRC-32 verification and path-traversal protection.
 //
-//   node zip-backup.mjs ../backups/<worldId> [out.zip]
-//
-// No dependencies: a minimal ZIP writer (deflate for text, store for already-compressed images).
-import { closeSync, openSync, readFileSync, readdirSync, statSync, writeSync } from 'node:fs'
+// CLI:
+//   node zip-backup.mjs <folder> [out.zip]
+import { closeSync, existsSync, mkdirSync, openSync, readFileSync, readdirSync, statSync, writeFileSync, writeSync } from 'node:fs'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
 import zlib from 'node:zlib'
@@ -20,7 +21,7 @@ const CRC_TABLE = (() => {
   return t
 })()
 
-function crc32(buf) {
+export function crc32(buf) {
   if (typeof zlib.crc32 === 'function') return zlib.crc32(buf) >>> 0
   let c = 0xffffffff
   for (let i = 0; i < buf.length; i++) c = CRC_TABLE[(c ^ buf[i]) & 0xff] ^ (c >>> 8)
@@ -33,11 +34,16 @@ function dosDateTime(d) {
   return { time, date }
 }
 
-function walk(dir, base = dir, out = []) {
+const SKIP_BASENAMES = new Set(['.DS_Store', 'Thumbs.db'])
+
+function walk(dir, base = dir, out = [], filter = null) {
   for (const e of readdirSync(dir, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))) {
+    if (SKIP_BASENAMES.has(e.name)) continue
     const abs = path.join(dir, e.name)
-    if (e.isDirectory()) walk(abs, base, out)
-    else if (e.isFile()) out.push({ abs, rel: path.relative(base, abs).split(path.sep).join('/') })
+    const rel = path.relative(base, abs).split(path.sep).join('/')
+    if (filter && !filter(rel, e)) continue
+    if (e.isDirectory()) walk(abs, base, out, filter)
+    else if (e.isFile()) out.push({ abs, rel })
   }
   return out
 }
@@ -47,6 +53,7 @@ const STORE_EXT = /\.(webp|png|jpe?g|gif|avif|zip|gz)$/i
 /** Writes `files` ([{ rel, abs }]) into a ZIP at `outFile`. Returns the number of entries. */
 export function writeZip(outFile, files) {
   if (files.length >= 0xffff) throw new Error('Слишком много файлов для ZIP без ZIP64')
+  mkdirSync(path.dirname(path.resolve(outFile)), { recursive: true })
   const fd = openSync(outFile, 'w')
   let offset = 0
   const central = []
@@ -114,6 +121,90 @@ export function writeZip(outFile, files) {
   return central.length
 }
 
+/**
+ * Extracts a ZIP archive into `destDir`. Verifies CRC-32 and blocks path-traversal entries.
+ * Returns the number of extracted files.
+ */
+export function extractZip(zipFile, destDir) {
+  const buf = readFileSync(path.resolve(zipFile))
+  if (buf.length < 22) throw new Error('Файл слишком мал для ZIP-архива')
+  // Locate End of Central Directory record (EOCD) scanning backwards (max comment 65535 bytes)
+  const minPos = Math.max(0, buf.length - 65557)
+  let eocd = -1
+  for (let i = buf.length - 22; i >= minPos; i--) {
+    if (buf.readUInt32LE(i) === 0x06054b50) {
+      const commentLen = buf.readUInt16LE(i + 20)
+      if (i + 22 + commentLen === buf.length) { eocd = i; break }
+    }
+  }
+  if (eocd < 0) throw new Error('Не найден заголовок ZIP-архива (повреждённый файл или не ZIP)')
+  const totalEntries = buf.readUInt16LE(eocd + 10)
+  const cdSize = buf.readUInt32LE(eocd + 12)
+  const cdOffset = buf.readUInt32LE(eocd + 16)
+  if (totalEntries === 0xffff || cdOffset === 0xffffffff) {
+    throw new Error('Архив использует ZIP64 — распакуйте его вручную (например, 7-Zip/unzip) и передайте папку в --from')
+  }
+  if (cdOffset + cdSize > buf.length) throw new Error('Повреждённый ZIP: некорректное смещение центрального каталога')
+
+  const root = path.resolve(destDir)
+  mkdirSync(root, { recursive: true })
+
+  let pos = cdOffset
+  let extracted = 0
+  for (let i = 0; i < totalEntries; i++) {
+    if (pos + 46 > buf.length || buf.readUInt32LE(pos) !== 0x02014b50) {
+      throw new Error('Повреждённый ZIP: ошибка в центральном каталоге')
+    }
+    const method = buf.readUInt16LE(pos + 10)
+    const expectedCrc = buf.readUInt32LE(pos + 16)
+    const compSize = buf.readUInt32LE(pos + 20)
+    const uncompSize = buf.readUInt32LE(pos + 24)
+    const nameLen = buf.readUInt16LE(pos + 28)
+    const extraLen = buf.readUInt16LE(pos + 30)
+    const commentLen = buf.readUInt16LE(pos + 32)
+    const localOffset = buf.readUInt32LE(pos + 42)
+    const rawName = buf.subarray(pos + 46, pos + 46 + nameLen).toString('utf8')
+    pos += 46 + nameLen + extraLen + commentLen
+
+    const cleanName = rawName.replace(/\\/g, '/')
+    if (!cleanName || cleanName.startsWith('/') || /^[A-Za-z]:/.test(cleanName)) {
+      throw new Error(`Небезопасный путь внутри ZIP: ${rawName}`)
+    }
+    const target = path.resolve(root, cleanName)
+    const relCheck = path.relative(root, target)
+    if (relCheck.startsWith('..') || path.isAbsolute(relCheck)) {
+      throw new Error(`Небезопасный путь внутри ZIP (выход за пределы папки): ${rawName}`)
+    }
+    if (cleanName.endsWith('/')) {
+      mkdirSync(target, { recursive: true })
+      continue
+    }
+
+    if (localOffset + 30 > buf.length || buf.readUInt32LE(localOffset) !== 0x04034b50) {
+      throw new Error(`Повреждённый локальный заголовок ZIP для ${rawName}`)
+    }
+    const lhNameLen = buf.readUInt16LE(localOffset + 26)
+    const lhExtraLen = buf.readUInt16LE(localOffset + 28)
+    const dataStart = localOffset + 30 + lhNameLen + lhExtraLen
+    const dataEnd = dataStart + compSize
+    if (dataEnd > buf.length) throw new Error(`Обрезанный файл внутри ZIP: ${rawName}`)
+    const compressed = buf.subarray(dataStart, dataEnd)
+
+    let plain
+    if (method === 0) plain = compressed
+    else if (method === 8) plain = zlib.inflateRawSync(compressed)
+    else throw new Error(`Неподдерживаемый метод сжатия ZIP (${method}) для ${rawName}`)
+
+    if (plain.length !== uncompSize) throw new Error(`Несовпадение размера для ${rawName}`)
+    if (crc32(plain) !== expectedCrc) throw new Error(`Несовпадение контрольной суммы CRC-32 для ${rawName}`)
+
+    mkdirSync(path.dirname(target), { recursive: true })
+    writeFileSync(target, plain)
+    extracted++
+  }
+  return extracted
+}
+
 /** Zips a world backup folder (must contain manifest.json). */
 export function zipWorldFolder(folder, outFile) {
   const dir = path.resolve(folder)
@@ -122,23 +213,53 @@ export function zipWorldFolder(folder, outFile) {
   try { manifest = JSON.parse(readFileSync(manifestPath, 'utf8')) } catch {
     throw new Error(`В папке ${dir} нет manifest.json — укажите папку мира, например backups/<worldId>`)
   }
-  if (manifest.format !== 'dezremon-wiki-backup') throw new Error('manifest.json не похож на резервную копию Dezremon Wiki')
+  if (manifest.format !== 'dezremon-wiki-backup') throw new Error('manifest.json не похож на резервную копию Delve')
   const date = String(manifest.exportedAt ?? new Date().toISOString()).slice(0, 10)
   const out = path.resolve(outFile ?? `${path.basename(dir)}-${date}.zip`)
   const files = walk(dir).filter((f) => f.abs !== out)
   const n = writeZip(out, files)
-  return { out, entries: n, world: manifest.world?.name ?? path.basename(dir) }
+  return { out, entries: n, kind: 'world', world: manifest.world?.name ?? path.basename(dir) }
+}
+
+/**
+ * Zips a full-service backup root (containing `backups/` and/or `platform/`) into one portable archive
+ * that `restore.mjs --from <archive.zip>` can restore directly.
+ */
+export function zipBackupRoot(rootDir, outFile) {
+  const dir = path.resolve(rootDir)
+  const hasBackups = existsSync(path.join(dir, 'backups'))
+  const hasPlatform = existsSync(path.join(dir, 'platform'))
+  if (!hasBackups && !hasPlatform) {
+    throw new Error(`В папке ${dir} нет папок backups/ или platform/ — укажите корень полного бэкапа.`)
+  }
+  const date = new Date().toISOString().slice(0, 10)
+  const out = path.resolve(outFile ?? `delve-full-backup-${date}.zip`)
+  const files = walk(dir, dir, [], (rel, entry) => {
+    // Include only backups/, platform/, and top-level backup manifests; skip git/node/checkpoints
+    const top = rel.split('/')[0]
+    if (top === 'backups' || top === 'platform') return !entry.name.startsWith('.restore-state')
+    return false
+  }).filter((f) => f.abs !== out)
+  if (!files.length) throw new Error(`В папке ${dir} не найдено файлов резервной копии.`)
+  const n = writeZip(out, files)
+  return { out, entries: n, kind: 'full', hasBackups, hasPlatform }
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href) {
   const [folder, out] = process.argv.slice(2)
   if (!folder) {
-    console.error('Использование: node zip-backup.mjs <папка мира, напр. ../backups/AbCd123> [файл.zip]')
+    console.error('Использование: node zip-backup.mjs <папка мира или корень полного бэкапа> [файл.zip]')
     process.exit(1)
   }
   try {
-    const r = zipWorldFolder(folder, out)
-    console.log(`Готово: ${r.out} (${r.entries} файлов, мир «${r.world}»). Восстановите его в приложении: Резервные копии → Восстановление.`)
+    const abs = path.resolve(folder)
+    if (existsSync(path.join(abs, 'manifest.json'))) {
+      const r = zipWorldFolder(abs, out)
+      console.log(`Готово: ${r.out} (${r.entries} файлов, мир «${r.world}»). Восстановите его в приложении: Резервные копии → Восстановление.`)
+    } else {
+      const r = zipBackupRoot(abs, out)
+      console.log(`Готово: ${r.out} (${r.entries} файлов, полный бэкап сервиса). Восстановите через: node restore.mjs --from "${r.out}" --confirm-project <NEW_PROJECT_ID>`)
+    }
   } catch (e) {
     console.error(e?.message ?? e)
     process.exit(1)

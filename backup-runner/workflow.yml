@@ -1,6 +1,10 @@
 # Copy this file to .github/workflows/backup.yml of your PRIVATE backup repository.
 # Repository layout:   backup-runner/ (this folder)   backups/ & platform/ (created by the first run)
 # Secret required:     FIREBASE_SA — the full JSON of a Firebase service-account key.
+# Optional secrets/vars for 100% restorable daily snapshots (strictly PRIVATE repo only!):
+#   Repository Variable BACKUP_INCLUDE_AUTH=1     — also export Firebase Auth users (preserves UIDs)
+#   Repository Variable BACKUP_INCLUDE_SECRETS=1  — also export serviceSecrets (Telegram token, etc.)
+#   Repository Secret   FIREBASE_AUTH_HASH_CONFIG — optional SCRYPT params from Firebase Console
 name: Firestore backup
 
 on:
@@ -12,6 +16,16 @@ on:
         description: 'Only this world id (empty = all worlds + platform)'
         required: false
         default: ''
+      include_auth:
+        description: 'Include Firebase Auth users (preserves UIDs for migration)'
+        type: boolean
+        required: false
+        default: false
+      include_secrets:
+        description: 'Include serviceSecrets (Telegram token, AI prompt)'
+        type: boolean
+        required: false
+        default: false
 
 permissions:
   contents: write
@@ -42,6 +56,9 @@ jobs:
         working-directory: backup-runner
         env:
           FIREBASE_SA: ${{ secrets.FIREBASE_SA }}
+          FIREBASE_AUTH_HASH_CONFIG: ${{ secrets.FIREBASE_AUTH_HASH_CONFIG }}
+          BACKUP_INCLUDE_AUTH: ${{ (github.event.inputs.include_auth == 'true' || vars.BACKUP_INCLUDE_AUTH == '1') && '1' || '0' }}
+          BACKUP_INCLUDE_SECRETS: ${{ (github.event.inputs.include_secrets == 'true' || vars.BACKUP_INCLUDE_SECRETS == '1') && '1' || '0' }}
           WORLD: ${{ github.event.inputs.world }}
         run: |
           if [ -n "$WORLD" ]; then node backup.mjs --out ../backups --world "$WORLD"; else node backup.mjs --out ../backups --platform ../platform; fi

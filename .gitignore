@@ -11,3 +11,4 @@ test-results/
 # Kanka exports and other world archives (never commit)
 *.zip
 !public/foundry/*.zip
+.restore-state*.json

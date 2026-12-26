@@ -1,14 +1,16 @@
 {
   "name": "dezremon-wiki-backup-runner",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "private": true,
-  "description": "Ежедневный бэкап Firestore миров Dezremon Wiki в git-репозиторий (GitHub Actions)",
+  "description": "Полный и ежедневный бэкап/восстановление Firestore и Firebase Auth для Delve",
   "type": "module",
   "engines": {
     "node": ">=20"
   },
   "scripts": {
     "backup": "node backup.mjs --out ../backups --platform ../platform",
+    "backup:full": "node backup.mjs --full --zip ../delve-full-backup.zip",
+    "restore": "node restore.mjs",
     "zip": "node zip-backup.mjs"
   },
   "dependencies": {

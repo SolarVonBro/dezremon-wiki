@@ -1,6 +1,13 @@
 // Local IndexedDB cache. Synced collections are stored per world so that a page load only
 // downloads documents changed since the previous visit (Firestore free tier: 50k reads/day).
+// Scoped by Firebase projectId so migrating to another Firebase project starts with a clean cache
+// while keeping the legacy 'dezremon-wiki' database name for the original project.
 import { openDB, type IDBPDatabase } from 'idb'
+import { firebaseConfig } from '@/firebaseConfig'
+
+const LEGACY_PROJECT_ID = 'dezremon-wiki-6118'
+const activeProjectId = import.meta.env.VITE_EMULATOR === '1' ? 'demo-dezremon' : firebaseConfig.projectId
+export const CACHE_DB_NAME = activeProjectId === LEGACY_PROJECT_ID ? 'dezremon-wiki' : `dezremon-wiki-${activeProjectId}`
 
 interface CacheSchema {
   docs: { key: string; value: { wid: string; coll: string; id: string; data: any }; indexes: { byWorldColl: [string, string] } }
@@ -14,7 +21,7 @@ let dbp: Promise<IDBPDatabase<any>> | null = null
 
 function idb() {
   if (!dbp) {
-    dbp = openDB('dezremon-wiki', 1, {
+    dbp = openDB(CACHE_DB_NAME, 1, {
       upgrade(db) {
         const docs = db.createObjectStore('docs')
         docs.createIndex('byWorldColl', ['wid', 'coll'])
