@@ -83,10 +83,11 @@ const {
   STANDARD_EMOJIS, twemojiHex, twemojiUrlFromHex, unicodeToReactionKey,
 } = await import('../src/data/emojiCatalog.ts')
 const {
-  buildCustomEmojiKey, buildQuickReactionKeys, computeReactionToggle, DEFAULT_WORLD_REACTION_SETTINGS,
-  isAnimatedGif, isAnimatedWebp, isEmojiKeyAllowedByWorld, isReactionAllowedByWorld, LEGACY_HEART_KEY,
-  MAX_REACTIONS_PER_TARGET, mergeCommentReactions, normalizeEmojiName, normalizeWorldReactionSettings,
-  parseEmojiKey, pushRecentEmoji, sortedReactionEntries, validateEmojiName,
+  applyOptimisticReactionMap, buildCustomEmojiKey, buildQuickReactionKeys, computeReactionToggle,
+  DEFAULT_WORLD_REACTION_SETTINGS, isAnimatedGif, isAnimatedWebp, isEmojiKeyAllowedByWorld,
+  isReactionAllowedByWorld, LEGACY_HEART_KEY, MAX_REACTIONS_PER_TARGET, mergeCommentReactions,
+  normalizeEmojiName, normalizeWorldReactionSettings, parseEmojiKey, pushRecentEmoji,
+  reconcileOptimisticBucket, sortedReactionEntries, validateEmojiName,
 } = await import('../src/data/emojiPure.ts')
 const {
   clampEmojiPan, clampEmojiZoom, computeEmojiDrawRect, coverZoomFor, DEFAULT_EMOJI_CROP, nextRotation,
@@ -2428,6 +2429,29 @@ test('World owner reaction settings normalization, surface/type gating, emoji po
     (k) => isEmojiKeyAllowedByWorld(noService, k),
   )
   assert.deepEqual(quick, ['u_1f480', 'u_1f525', 'u_1f44d'])
+
+  // Optimistic reaction overlay & snapshot reconciliation (prevents snap-back on remove)
+  const bucket = {
+    u_1f525: { uid: 'u1', present: false, seq: 1, committed: false },
+    u_2764: { uid: 'u1', present: true, seq: 2, committed: true },
+  }
+  const staleBase = { u_1f525: ['u1'] }
+  assert.deepEqual(applyOptimisticReactionMap(staleBase, bucket), { u_2764: ['u1'] })
+  // Reconcile against stale pre-commit snapshot: neither in-flight nor unmatched committed entry drops
+  assert.deepEqual(reconcileOptimisticBucket(bucket, staleBase), [])
+  assert.ok(bucket.u_1f525 && bucket.u_2764)
+  // Mark remove committed; still stays hidden while snapshot lags behind
+  bucket.u_1f525.committed = true
+  assert.deepEqual(reconcileOptimisticBucket(bucket, staleBase), [])
+  assert.deepEqual(applyOptimisticReactionMap(staleBase, bucket), { u_2764: ['u1'] })
+  // Once real post-commit snapshot arrives, both reconcile cleanly
+  assert.deepEqual(reconcileOptimisticBucket(bucket, { u_2764: ['u1'] }).sort(), ['u_1f525', 'u_2764'])
+  assert.equal(Object.keys(bucket).length, 0)
+  // Master clear-all wildcard '*'
+  const clearBucket = { u_1f525: { uid: '*', present: false, seq: 3, committed: true } }
+  assert.deepEqual(applyOptimisticReactionMap({ u_1f525: ['u1', 'u2'], u_2764: ['u2'] }, clearBucket), { u_2764: ['u2'] })
+  assert.deepEqual(reconcileOptimisticBucket(clearBucket, { u_1f525: ['u1'], u_2764: ['u2'] }), [])
+  assert.deepEqual(reconcileOptimisticBucket(clearBucket, { u_2764: ['u2'] }), ['u_1f525'])
 })
 
 console.log(`\n${passed} passed, ${failed} failed`)

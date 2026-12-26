@@ -309,3 +309,69 @@ export function computeReactionToggle(
   nextMap[key] = nextUids
   return { action: 'add', key, nextUids, nextMap }
 }
+
+export interface OptimisticReactionEntry {
+  /** Member UID toggled, or '*' when a master clears an entire emoji key. */
+  uid: string
+  present: boolean
+  /** Monotonic token so a stale timeout/error from an earlier click never clears a newer click. */
+  seq: number
+  /** False while the Firestore transaction is still in flight; true once committed. */
+  committed: boolean
+}
+
+export type OptimisticReactionBucket = Record<string, OptimisticReactionEntry>
+
+/** Applies in-flight and freshly-committed optimistic entries on top of a Firestore reactions map. */
+export function applyOptimisticReactionMap(
+  base: ReactionsMap,
+  bucket?: OptimisticReactionBucket | null,
+): ReactionsMap {
+  if (!bucket) return base
+  const keys = Object.keys(bucket)
+  if (!keys.length) return base
+  const out: ReactionsMap = {}
+  for (const [k, list] of Object.entries(base)) out[k] = [...list]
+  for (const k of keys) {
+    const entry = bucket[k]
+    if (!entry) continue
+    if (entry.uid === '*' && !entry.present) {
+      delete out[k]
+      continue
+    }
+    const cur = out[k] ?? []
+    if (entry.present) {
+      if (!cur.includes(entry.uid)) out[k] = [...cur, entry.uid]
+    } else {
+      const next = cur.filter((u) => u !== entry.uid)
+      if (next.length) out[k] = next
+      else delete out[k]
+    }
+  }
+  return out
+}
+
+/**
+ * Drops committed optimistic entries once the live Firestore map (`base`) matches them.
+ * Never drops in-flight (`committed === false`) entries or entries whose server snapshot has not arrived yet.
+ * Returns the list of reconciled keys.
+ */
+export function reconcileOptimisticBucket(
+  bucket: OptimisticReactionBucket | null | undefined,
+  base: ReactionsMap,
+): string[] {
+  if (!bucket) return []
+  const dropped: string[] = []
+  for (const [key, entry] of Object.entries(bucket)) {
+    if (!entry || !entry.committed) continue
+    const list = base[key] ?? []
+    const matches = entry.uid === '*'
+      ? (!entry.present && list.length === 0)
+      : (list.includes(entry.uid) === entry.present)
+    if (matches) {
+      delete bucket[key]
+      dropped.push(key)
+    }
+  }
+  return dropped
+}

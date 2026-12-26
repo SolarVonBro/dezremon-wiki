@@ -23,7 +23,7 @@ import {
 } from '@/data/emojiPure'
 import { setCustomTypes, typeDef } from '@/model/entityTypes'
 import type {
-  Attribute, Ban, Comment, Entity, Invite, JoinRequest, Member, Relation, Revision, Role, Secrets, Visibility, World, WorldSettings,
+  Attribute, Ban, Comment, Entity, Invite, JoinRequest, Member, ReactionsMap, Relation, Revision, Role, Secrets, Visibility, World, WorldSettings,
 } from '@/model/types'
 import { toast } from '@/components/common/toast'
 
@@ -63,6 +63,8 @@ export const useWorld = defineStore('world', () => {
   let syncs: SyncHandle[] = []
   let openToken = 0
   let syncToken = 0
+  /** Protects freshly-committed local reaction patches from being reverted by an older pre-commit snapshot. */
+  const reactionCommitFloor = new Map<string, { updatedAt: number; expiresAt: number }>()
 
   const uid = computed(() => session.user?.uid ?? null)
   /**
@@ -274,6 +276,7 @@ export const useWorld = defineStore('world', () => {
     members.value = []
     entities.value = new Map()
     relations.value = new Map()
+    reactionCommitFloor.clear()
     secretsState.value = {}
     preview.value = null
     adminMode.value = null
@@ -411,8 +414,25 @@ export const useWorld = defineStore('world', () => {
       syncCollection<Entity>(a, 'entities', acl, (ups, rem) => {
         if (token !== openToken || mySync !== syncToken) return
         const m = new Map(entities.value)
-        for (const u of ups) m.set(u.id, normalizeEntity(u))
-        for (const r of rem) m.delete(r)
+        const nowMs = Date.now()
+        for (const u of ups) {
+          const norm = normalizeEntity(u)
+          const floor = reactionCommitFloor.get(u.id)
+          if (floor) {
+            if (nowMs > floor.expiresAt || norm.updatedAt >= floor.updatedAt) {
+              reactionCommitFloor.delete(u.id)
+            } else {
+              const prev = m.get(u.id)
+              if (prev) {
+                norm.reactions = prev.reactions
+                norm.reactedAt = prev.reactedAt
+                norm.updatedAt = Math.max(norm.updatedAt, prev.updatedAt)
+              }
+            }
+          }
+          m.set(u.id, norm)
+        }
+        for (const r of rem) { reactionCommitFloor.delete(r); m.delete(r) }
         entities.value = m
       }, onErr),
       syncCollection<Relation>(a, 'relations', acl, (ups, rem) => {
@@ -550,6 +570,22 @@ export const useWorld = defineStore('world', () => {
 
   function bodyDoc(e: Entity, html: string, rev: number) {
     return { html, rev, visibility: e.visibility, allowedUids: e.allowedUids ?? [], createdBy: e.createdBy, updatedAt: now(), updatedBy: uid.value }
+  }
+
+  /** Applies a reaction map committed via Firestore transaction immediately into memory and IndexedDB. */
+  function patchEntityReactions(id: string, reactions: ReactionsMap, reactedAt?: number, updatedAt?: number) {
+    const prev = entities.value.get(id)
+    if (!prev) return
+    const nextUpdated = updatedAt && updatedAt > prev.updatedAt ? updatedAt : Math.max(now(), prev.updatedAt)
+    const next: Entity = {
+      ...prev,
+      reactions: { ...reactions },
+      reactedAt: reactedAt ?? prev.reactedAt,
+      updatedAt: nextUpdated,
+    }
+    reactionCommitFloor.set(id, { updatedAt: nextUpdated, expiresAt: Date.now() + 15000 })
+    entities.value = new Map(entities.value).set(id, next)
+    if (wid.value) void cache.putDocs(wid.value, 'entities', [next])
   }
 
   async function updateEntity(id: string, change: Partial<Entity>) {
@@ -1063,7 +1099,7 @@ export const useWorld = defineStore('world', () => {
     wid, world, member, members, players, entities, relations, status, errorText, pendingWrites, lastSavedAt, secretsState,
     uid, role, adminMode, effectiveAdminMode, adminView, adminReadOnly, adminEdit, canReadSecrets, isMaster, isOwner, canManageReactionSettings, isMember, access, settings, reactionSettings, reactionsAllowed, emojiKeyAllowed, preview, realMaster, viewAccess, viewMember, viewCharacters, startPreview, stopPreview, setAdminMode, clearAdminMode, list, trash, byType, children, tags, charTagIds, campaignTags, campaignTagPref, autoCampaignTagId, recent, visibleRelations, backlinks, enabledTypes,
     get, getAny, canEdit, canCreate, open, close, restartSync,
-    createEntity, updateEntity, deleteEntity, restoreEntity, purgeEntity, newEntityData, bulkUpdateEntities, setWorldVisibility,
+    createEntity, updateEntity, patchEntityReactions, deleteEntity, restoreEntity, purgeEntity, newEntityData, bulkUpdateEntities, setWorldVisibility,
     loadText, saveText, saveSecretsMeta,
     watchRows, fetchRows, saveRow, deleteRow,
     saveRelation, deleteRelation, relationsOf, revisionsOf,

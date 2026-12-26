@@ -1,13 +1,16 @@
 <script setup lang="ts">
 // Discord-style floating hover toolbar with 3 recent/popular quick-react buttons + full EmojiPicker trigger.
 // Mount inside any `position: relative` container (EntityHero, Post card, Comment item) with class `has-hover-react`.
-import { computed, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { useWorld } from '@/stores/world'
 import { useEmojis } from '@/stores/emojis'
 import { QUICK_REACTION_KEYS } from '@/data/emojiCatalog'
 import { preloadTwemojiSprite } from '@/data/twemojiSprite'
 import { buildQuickReactionKeys, mergeCommentReactions, type ReactionSurface } from '@/data/emojiPure'
-import { applyOptimisticReactions, toggleReaction, type ReactionTargetKind } from '@/data/reactions'
+import {
+  applyOptimisticReactions, isReactionInFlight, reconcileOptimisticReactions, toggleReaction,
+  type ReactionTargetKind,
+} from '@/data/reactions'
 import Icon from '@/components/common/Icon.vue'
 import EmojiGlyph from './EmojiGlyph.vue'
 import EmojiPicker from './EmojiPicker.vue'
@@ -39,7 +42,6 @@ const emojis = useEmojis()
 
 const pickerOpen = ref(false)
 const triggerEl = ref<HTMLElement | null>(null)
-const inflight = new Set<string>()
 
 const uid = computed(() => world.uid)
 const effectiveSurface = computed<ReactionSurface>(() => props.surface ?? props.targetKind)
@@ -60,6 +62,7 @@ const baseMap = computed(() =>
 )
 
 const mergedMap = computed(() => applyOptimisticReactions(props.targetKind, props.targetId, baseMap.value))
+watch(baseMap, (next) => reconcileOptimisticReactions(props.targetKind, props.targetId, next))
 
 const myActiveKeys = computed(() => {
   const me = uid.value
@@ -82,21 +85,22 @@ const quickKeys = computed(() =>
 )
 
 async function onReact(key: string) {
-  if (!canReact.value || !world.wid || !uid.value || inflight.has(key)) return
+  if (!canReact.value || !world.wid || !uid.value || isReactionInFlight(props.targetKind, props.targetId, key)) return
   const adding = !myActiveKeys.value.has(key)
   if (adding && !world.emojiKeyAllowed(key)) {
     toast.error('Владелец мира отключил этот тип эмодзи')
     return
   }
   if (adding) emojis.rememberRecent(key)
-  inflight.add(key)
   try {
-    const action = await toggleReaction(world.wid, props.targetKind, props.targetId, key, uid.value, baseMap.value)
-    if (action === 'add') emojis.rememberRecent(key)
+    const res = await toggleReaction(world.wid, props.targetKind, props.targetId, key, uid.value, baseMap.value)
+    if (!res) return
+    if (props.targetKind === 'entity') {
+      world.patchEntityReactions(props.targetId, res.nextMap, res.reactedAt, res.updatedAt)
+    }
+    if (res.action === 'add') emojis.rememberRecent(key)
   } catch (e: any) {
     toast.error(e?.code === 'permission-denied' ? 'Нет прав на реакцию' : (e?.message ?? 'Не удалось поставить реакцию'))
-  } finally {
-    inflight.delete(key)
   }
 }
 </script>
