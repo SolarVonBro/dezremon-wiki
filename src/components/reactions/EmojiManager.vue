@@ -48,7 +48,21 @@ const canManageAll = computed(() => props.scope === 'service' || world.isMaster)
 const canAdd = computed(() => {
   if (list.value.length >= limit.value) return false
   if (props.scope === 'service') return true
-  return world.isMaster || (world.isMember && !!world.settings.playersCanAddEmojis)
+  if (world.isMaster) return true
+  return world.isMember
+    && world.reactionSettings.enabled
+    && world.reactionSettings.allowCustomEmojis
+    && world.reactionSettings.playersCanAddEmojis
+})
+const policyNotice = computed(() => {
+  if (props.scope !== 'world') return ''
+  if (!world.reactionSettings.enabled) {
+    return 'Реакции-эмодзи сейчас отключены владельцем мира. Загруженные эмодзи сохранены и снова появятся, если включить реакции.'
+  }
+  if (!world.reactionSettings.allowCustomEmojis) {
+    return 'Кастомные эмодзи отключены владельцем мира — сейчас в реакциях доступны только стандартные.'
+  }
+  return ''
 })
 const canEditEmoji = (e: CustomEmoji) => canManageAll.value || (!!session.user?.uid && e.createdBy === session.user.uid)
 
@@ -85,11 +99,6 @@ async function remove(e: CustomEmoji) {
     busyId.value = null
   }
 }
-
-async function togglePlayersCanAdd() {
-  if (props.scope !== 'world' || !world.isMaster) return
-  await world.updateSettings({ playersCanAddEmojis: !world.settings.playersCanAddEmojis })
-}
 </script>
 
 <template>
@@ -113,10 +122,10 @@ async function togglePlayersCanAdd() {
         </div>
       </div>
 
-      <label v-if="scope === 'world' && world.isMaster" class="em-toggle">
-        <input type="checkbox" :checked="!!world.settings.playersCanAddEmojis" @change="togglePlayersCanAdd" />
-        <span>Разрешить игрокам загружать свои эмодзи (и удалять добавленные ими)</span>
-      </label>
+      <div v-if="policyNotice" class="em-notice">
+        <Icon name="info" :size="15" />
+        <span>{{ policyNotice }}</span>
+      </div>
 
       <div v-if="list.length > 4" class="em-search">
         <Icon name="search" :size="14" class="em-s-ico" />
@@ -177,19 +186,19 @@ async function togglePlayersCanAdd() {
 
 <style scoped>
 .em-h { margin: 0; font-size: 18px; }
-.em-toggle {
-  display: inline-flex;
-  align-items: center;
+.em-notice {
+  display: flex;
+  align-items: flex-start;
   gap: 8px;
-  font-size: 13.5px;
-  cursor: pointer;
-  user-select: none;
-  padding: 8px 10px;
+  font-size: 13px;
+  line-height: 1.45;
+  padding: 9px 12px;
   border-radius: 8px;
-  background: var(--surface-2);
-  border: 1px solid var(--border);
-  width: fit-content;
+  background: color-mix(in srgb, var(--accent) 10%, var(--surface-2));
+  border: 1px solid color-mix(in srgb, var(--accent) 30%, var(--border));
+  color: var(--text-muted);
 }
+.em-notice > .icon { color: var(--accent); flex-shrink: 0; margin-top: 2px; }
 .em-search { position: relative; max-width: 320px; display: flex; align-items: center; }
 .em-s-ico { position: absolute; left: 9px; color: var(--text-faint); pointer-events: none; }
 .em-s-inp { padding-left: 30px; }

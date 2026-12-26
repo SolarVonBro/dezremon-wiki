@@ -2,25 +2,53 @@
 // (worlds/{wid}/emojis), plus resolved Twemoji/custom display info, recent emojis, and skin tone preference.
 import { defineStore } from 'pinia'
 import { computed, ref, shallowRef } from 'vue'
+import { doc, updateDoc } from 'firebase/firestore'
+import { auth, db } from '@/firebase'
+import { cache } from '@/data/cache'
 import {
   deleteCustomEmoji, fetchCustomEmojiBlob, renameCustomEmoji, syncCustomEmojis, uploadCustomEmoji,
   type EmojiSyncHandle,
 } from '@/data/emojis'
-import { buildCustomEmojiKey, parseEmojiKey, SERVICE_EMOJI_LIMIT, WORLD_EMOJI_LIMIT } from '@/data/emojiPure'
+import {
+  buildCustomEmojiKey, parseEmojiKey, pushRecentEmoji, SERVICE_EMOJI_LIMIT, WORLD_EMOJI_LIMIT,
+} from '@/data/emojiPure'
 import { lookupStandardEmoji, SKIN_TONES, twemojiUrlFromHex } from '@/data/emojiCatalog'
 import { preloadTwemojiSprite } from '@/data/twemojiSprite'
 import type { EmojiCropTransform } from '@/data/emojiCrop'
 import type { CustomEmoji } from '@/model/types'
 
 const RECENT_KEY = 'dw.recentEmojis.v1'
+const RECENT_AT_KEY = 'dw.recentEmojisAt.v1'
+const RECENT_IDB_KEY = '__prefs__/recentEmojis'
 const TONE_KEY = 'dw.emojiSkinTone.v1'
 const MAX_RECENT = 24
 
-function readRecent(): string[] {
+function sanitizeRecentList(raw: unknown): string[] {
+  if (!Array.isArray(raw)) return []
+  const seen = new Set<string>()
+  const out: string[] = []
+  for (const x of raw) {
+    if (typeof x !== 'string' || seen.has(x) || !parseEmojiKey(x)) continue
+    seen.add(x)
+    out.push(x)
+    if (out.length >= MAX_RECENT) break
+  }
+  return out
+}
+
+function readRecent(): { list: string[]; at: number } {
   try {
-    const v = JSON.parse(localStorage.getItem(RECENT_KEY) || '[]')
-    return Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string' && !!parseEmojiKey(x)).slice(0, MAX_RECENT) : []
-  } catch { return [] }
+    const list = sanitizeRecentList(JSON.parse(localStorage.getItem(RECENT_KEY) || '[]'))
+    const at = Number(localStorage.getItem(RECENT_AT_KEY) || 0) || 0
+    return { list, at }
+  } catch { return { list: [], at: 0 } }
+}
+
+function writeRecentLocal(list: string[], at: number) {
+  try {
+    localStorage.setItem(RECENT_KEY, JSON.stringify(list))
+    localStorage.setItem(RECENT_AT_KEY, String(at))
+  } catch { /* quota exceeded or private mode — IndexedDB mirror still persists */ }
 }
 
 function readTone(): string {
@@ -50,8 +78,39 @@ export const useEmojis = defineStore('emojis', () => {
   const activeWid = ref<string | null>(null)
   /** Map of custom emoji reaction key (`w_<id>` / `s_<id>`) -> blob object URL. */
   const urls = shallowRef(new Map<string, string>())
-  const recent = ref<string[]>(readRecent())
+  const initialRecent = readRecent()
+  const recent = ref<string[]>(initialRecent.list)
+  let recentAt = initialRecent.at
   const skinTone = ref<string>(readTone())
+  let remoteSaveTimer: ReturnType<typeof setTimeout> | null = null
+
+  // Hydrate from IndexedDB mirror in case localStorage was cleared or hit quota
+  void cache.getMeta<{ list?: unknown; at?: unknown }>(RECENT_IDB_KEY).then((saved) => {
+    if (!saved) return
+    const list = sanitizeRecentList(saved.list)
+    const at = Number(saved.at) || 0
+    if (!list.length) return
+    if (at > recentAt || (!recent.value.length && list.length)) {
+      recent.value = list
+      recentAt = Math.max(recentAt, at)
+      writeRecentLocal(list, recentAt)
+    }
+  }).catch(() => {})
+
+  // Keep recent emojis and skin tone in sync across open browser tabs
+  if (typeof window !== 'undefined') {
+    window.addEventListener('storage', (ev) => {
+      if (ev.key === RECENT_KEY || ev.key === RECENT_AT_KEY) {
+        const next = readRecent()
+        if (next.at >= recentAt || next.list.join(',') !== recent.value.join(',')) {
+          recent.value = next.list
+          recentAt = Math.max(recentAt, next.at)
+        }
+      } else if (ev.key === TONE_KEY) {
+        skinTone.value = readTone()
+      }
+    })
+  }
 
   let serviceSync: EmojiSyncHandle | null = null
   let serviceStarted = false
@@ -231,9 +290,35 @@ export const useEmojis = defineStore('emojis', () => {
 
   function rememberRecent(key: string) {
     if (!parseEmojiKey(key)) return
-    const next = [key, ...recent.value.filter((k) => k !== key)].slice(0, MAX_RECENT)
+    const next = pushRecentEmoji(recent.value, key, MAX_RECENT)
+    const at = Math.max(Date.now(), recentAt + 1)
     recent.value = next
-    try { localStorage.setItem(RECENT_KEY, JSON.stringify(next)) } catch { /* private mode */ }
+    recentAt = at
+    writeRecentLocal(next, at)
+    void cache.setMeta(RECENT_IDB_KEY, { list: next, at })
+    const uid = auth.currentUser?.uid
+    if (uid) {
+      if (remoteSaveTimer) clearTimeout(remoteSaveTimer)
+      remoteSaveTimer = setTimeout(() => {
+        remoteSaveTimer = null
+        if (auth.currentUser?.uid !== uid) return
+        void updateDoc(doc(db, 'users', uid), { recentEmojis: recent.value, recentEmojisAt: recentAt }).catch(() => {})
+      }, 1500)
+    }
+  }
+
+  /** Merges account-synced recent emojis read from users/{uid} without discarding newer local clicks. */
+  function hydrateRemoteRecent(remoteList: unknown, remoteAtRaw: unknown) {
+    const list = sanitizeRecentList(remoteList)
+    if (!list.length) return
+    const remoteAt = Number(remoteAtRaw) || 0
+    if (remoteAt > recentAt || !recent.value.length) {
+      const merged = sanitizeRecentList([...list, ...recent.value])
+      recent.value = merged
+      recentAt = Math.max(recentAt, remoteAt || Date.now())
+      writeRecentLocal(merged, recentAt)
+      void cache.setMeta(RECENT_IDB_KEY, { list: merged, at: recentAt })
+    }
   }
 
   function setSkinTone(toneId: string) {
@@ -280,7 +365,7 @@ export const useEmojis = defineStore('emojis', () => {
 
   return {
     serviceMap, worldMap, serviceEmojis, worldEmojis, activeWid, urls, recent, skinTone,
-    ensureServiceLoaded, openWorld, closeWorld, stopService, resolve, rememberRecent, setSkinTone,
+    ensureServiceLoaded, openWorld, closeWorld, stopService, resolve, rememberRecent, hydrateRemoteRecent, setSkinTone,
     addEmoji, renameEmoji, removeEmoji,
   }
 })

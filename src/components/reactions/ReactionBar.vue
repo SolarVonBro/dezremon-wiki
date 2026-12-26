@@ -3,11 +3,14 @@ import { computed, nextTick, onBeforeUnmount, ref } from 'vue'
 import { autoUpdate, computePosition, flip, offset, shift } from '@floating-ui/dom'
 import { useWorld } from '@/stores/world'
 import { useEmojis } from '@/stores/emojis'
+import { useSession } from '@/stores/session'
 import {
   applyOptimisticReactions, clearReactionEmoji, removeUserReaction, toggleReaction,
   type ReactionTargetKind,
 } from '@/data/reactions'
-import { MAX_REACTIONS_PER_TARGET, mergeCommentReactions, sortedReactionEntries } from '@/data/emojiPure'
+import {
+  MAX_REACTIONS_PER_TARGET, mergeCommentReactions, sortedReactionEntries, type ReactionSurface,
+} from '@/data/emojiPure'
 import { preloadTwemojiSprite } from '@/data/twemojiSprite'
 import Icon from '@/components/common/Icon.vue'
 import EmojiGlyph from './EmojiGlyph.vue'
@@ -18,6 +21,8 @@ import type { ReactionsMap } from '@/model/types'
 const props = withDefaults(defineProps<{
   targetKind: ReactionTargetKind
   targetId: string
+  /** Entity type key for enforcing the world owner's allowedEntityTypes policy. */
+  entityType?: string | null
   reactions?: ReactionsMap | null
   /** Legacy comment likes[] merged seamlessly into ❤️ (u_2764). */
   legacyLikes?: string[] | null
@@ -30,6 +35,7 @@ const props = withDefaults(defineProps<{
   /** Disable interactions (e.g. during entity editing or preview). */
   readonly?: boolean
 }>(), {
+  entityType: null,
   compact: false,
   maxCompact: 5,
   showAddWhenEmpty: false,
@@ -38,9 +44,12 @@ const props = withDefaults(defineProps<{
 
 const world = useWorld()
 const emojis = useEmojis()
+const session = useSession()
 
 const uid = computed(() => world.uid)
-const canReact = computed(() => !props.readonly && !!world.member && !world.preview && !world.adminReadOnly && !!world.wid && !!uid.value)
+const surface = computed<ReactionSurface>(() => (props.compact && props.targetKind === 'entity' ? 'list' : props.targetKind))
+const allowed = computed(() => world.reactionsAllowed(surface.value, props.entityType))
+const canReact = computed(() => allowed.value && !props.readonly && world.isMember && !world.preview && !world.adminReadOnly && !!world.wid && !!uid.value)
 const canModerate = computed(() => !props.readonly && world.isMaster && !world.preview && !world.adminReadOnly && !!world.wid)
 
 const baseMap = computed(() =>
@@ -68,6 +77,12 @@ const addBtnEl = ref<HTMLElement | null>(null)
 
 async function onToggle(key: string) {
   if (!canReact.value || !world.wid || !uid.value || inflightKeys.has(key)) return
+  const adding = !myActiveKeys.value.has(key)
+  if (adding && !world.emojiKeyAllowed(key)) {
+    toast.error('Владелец мира отключил этот тип эмодзи')
+    return
+  }
+  if (adding) emojis.rememberRecent(key)
   inflightKeys.add(key)
   try {
     const action = await toggleReaction(world.wid, props.targetKind, props.targetId, key, uid.value, baseMap.value)
@@ -99,7 +114,10 @@ async function onRemoveUser(key: string, targetUid: string) {
 }
 
 function memberLabel(u: string): string {
-  if (u === uid.value) return `${world.memberName(u)} (вы)`
+  if (u === uid.value) {
+    const mine = world.members.find((m) => m.uid === u)?.displayName || session.displayName()
+    return `${mine} (вы)`
+  }
   return world.memberName(u)
 }
 
@@ -167,7 +185,7 @@ function hideTooltip() {
 
 onBeforeUnmount(hideTooltip)
 
-const showBar = computed(() => allPills.value.length > 0 || (!props.compact && canReact.value && props.showAddWhenEmpty))
+const showBar = computed(() => allowed.value && (allPills.value.length > 0 || (!props.compact && canReact.value && props.showAddWhenEmpty)))
 </script>
 
 <template>

@@ -6,7 +6,7 @@ import { useWorld } from '@/stores/world'
 import { useEmojis } from '@/stores/emojis'
 import { QUICK_REACTION_KEYS } from '@/data/emojiCatalog'
 import { preloadTwemojiSprite } from '@/data/twemojiSprite'
-import { mergeCommentReactions } from '@/data/emojiPure'
+import { buildQuickReactionKeys, mergeCommentReactions, type ReactionSurface } from '@/data/emojiPure'
 import { applyOptimisticReactions, toggleReaction, type ReactionTargetKind } from '@/data/reactions'
 import Icon from '@/components/common/Icon.vue'
 import EmojiGlyph from './EmojiGlyph.vue'
@@ -17,6 +17,10 @@ import type { ReactionsMap } from '@/model/types'
 const props = withDefaults(defineProps<{
   targetKind: ReactionTargetKind
   targetId: string
+  /** Entity type key for enforcing the world owner's allowedEntityTypes policy. */
+  entityType?: string | null
+  /** Explicit policy surface override (e.g. 'list' on EntityCard). */
+  surface?: ReactionSurface
   reactions?: ReactionsMap | null
   legacyLikes?: string[] | null
   quickCount?: number
@@ -24,6 +28,7 @@ const props = withDefaults(defineProps<{
   placement?: 'edge' | 'inset' | 'row'
   disabled?: boolean
 }>(), {
+  entityType: null,
   quickCount: 3,
   placement: 'edge',
   disabled: false,
@@ -37,7 +42,16 @@ const triggerEl = ref<HTMLElement | null>(null)
 const inflight = new Set<string>()
 
 const uid = computed(() => world.uid)
-const canReact = computed(() => !props.disabled && !!world.member && !world.preview && !world.adminReadOnly && !!world.wid && !!uid.value)
+const effectiveSurface = computed<ReactionSurface>(() => props.surface ?? props.targetKind)
+const canReact = computed(() =>
+  !props.disabled
+  && world.reactionsAllowed(effectiveSurface.value, props.entityType)
+  && world.isMember
+  && !world.preview
+  && !world.adminReadOnly
+  && !!world.wid
+  && !!uid.value,
+)
 
 const baseMap = computed(() =>
   props.targetKind === 'comment'
@@ -58,22 +72,23 @@ const myActiveKeys = computed(() => {
 })
 
 /** Recent valid emojis first, topped up with popular Discord/TTRPG presets so 3 quick options are always ready. */
-const quickKeys = computed(() => {
-  const out: string[] = []
-  const seen = new Set<string>()
-  const push = (k: string) => {
-    if (out.length >= props.quickCount || seen.has(k)) return
-    if (emojis.resolve(k).missing) return
-    seen.add(k)
-    out.push(k)
-  }
-  for (const k of emojis.recent) push(k)
-  for (const k of QUICK_REACTION_KEYS) push(k)
-  return out
-})
+const quickKeys = computed(() =>
+  buildQuickReactionKeys(
+    emojis.recent,
+    QUICK_REACTION_KEYS,
+    props.quickCount,
+    (k) => !emojis.resolve(k).missing && world.emojiKeyAllowed(k),
+  ),
+)
 
 async function onReact(key: string) {
   if (!canReact.value || !world.wid || !uid.value || inflight.has(key)) return
+  const adding = !myActiveKeys.value.has(key)
+  if (adding && !world.emojiKeyAllowed(key)) {
+    toast.error('Владелец мира отключил этот тип эмодзи')
+    return
+  }
+  if (adding) emojis.rememberRecent(key)
   inflight.add(key)
   try {
     const action = await toggleReaction(world.wid, props.targetKind, props.targetId, key, uid.value, baseMap.value)
@@ -94,7 +109,7 @@ async function onReact(key: string) {
     role="toolbar"
     aria-label="Быстрые реакции"
     @mouseenter="preloadTwemojiSprite()"
-    @click.stop.prevent
+    @click.stop
   >
     <button
       v-for="k in quickKeys"
@@ -103,7 +118,7 @@ async function onReact(key: string) {
       class="hreact-btn"
       :class="{ on: myActiveKeys.has(k) }"
       :title="`Реакция :${emojis.resolve(k).shortcode}:`"
-      @click.prevent="onReact(k)"
+      @click.stop.prevent="onReact(k)"
     >
       <EmojiGlyph :emoji-key="k" :size="18" />
     </button>
@@ -115,7 +130,7 @@ async function onReact(key: string) {
       :class="{ on: pickerOpen }"
       title="Добавить реакцию"
       aria-label="Добавить реакцию"
-      @click.prevent="pickerOpen = !pickerOpen"
+      @click.stop.prevent="pickerOpen = !pickerOpen"
     >
       <Icon name="smile" :size="16" />
       <span class="hreact-plus">+</span>

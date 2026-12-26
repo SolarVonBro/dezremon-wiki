@@ -9,7 +9,7 @@ import HoverReactBar from '@/components/reactions/HoverReactBar.vue'
 import type { Comment } from '@/model/types'
 
 // One comment: author (→ their page), time, text with links, Discord hover quick-react bar + reaction pills.
-const props = defineProps<{ c: Comment; canWrite: boolean; articleAuthor: string; highlight: boolean }>()
+const props = defineProps<{ c: Comment; canWrite: boolean; articleAuthor: string; entityType?: string | null; highlight: boolean }>()
 const emit = defineEmits<{ reply: [c: Comment]; save: [c: Comment, text: string]; remove: [c: Comment]; like: [c: Comment]; link: [c: Comment] }>()
 const world = useWorld()
 
@@ -48,9 +48,10 @@ function save() {
 <template>
   <div class="cm has-hover-react" :class="{ reply: !!c.parentId, hl: highlight }" :id="'comment-' + c.id">
     <HoverReactBar
-      v-if="!c.removed && !editing && canWrite"
+      v-if="!c.removed && !editing"
       target-kind="comment"
       :target-id="c.id"
+      :entity-type="entityType"
       :reactions="c.reactions"
       :legacy-likes="c.likes"
       placement="row"
@@ -82,6 +83,7 @@ function save() {
           style="margin-top: 6px"
           target-kind="comment"
           :target-id="c.id"
+          :entity-type="entityType"
           :reactions="c.reactions"
           :legacy-likes="c.likes"
           :show-add-when-empty="false"

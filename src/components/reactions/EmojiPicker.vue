@@ -37,9 +37,16 @@ const uploadOpen = ref(false)
 const hoveredKey = ref<string | null>(null)
 const activeNav = ref<string>('recent')
 
+const allowWorldEmojis = computed(() => world.reactionSettings.allowCustomEmojis)
+const allowServiceEmojis = computed(() => world.reactionSettings.allowCustomEmojis && world.reactionSettings.allowServiceEmojis)
+
 const canAddWorldEmoji = computed(() =>
-  !!world.wid && !world.preview && !world.adminReadOnly
-  && (world.isMaster || (world.isMember && !!world.settings.playersCanAddEmojis)),
+  !!world.wid
+  && !world.preview
+  && !world.adminReadOnly
+  && world.reactionSettings.enabled
+  && world.reactionSettings.allowCustomEmojis
+  && (world.isMaster || (world.isMember && world.reactionSettings.playersCanAddEmojis)),
 )
 
 const currentTone = computed(() => SKIN_TONES.find((t) => t.id === emojis.skinTone) ?? SKIN_TONES[0])
@@ -73,12 +80,14 @@ function customUrl(scope: 'world' | 'service', id: string): string | null {
 const cleanQuery = computed(() => query.value.trim().toLowerCase().replace(/^:+|:+$/g, '').replace(/ё/g, 'е'))
 
 const filteredWorld = computed(() => {
+  if (!allowWorldEmojis.value) return []
   const q = cleanQuery.value
   if (!q) return emojis.worldEmojis
   return emojis.worldEmojis.filter((e) => e.name.toLowerCase().replace(/ё/g, 'е').includes(q))
 })
 
 const filteredService = computed(() => {
+  if (!allowServiceEmojis.value) return []
   const q = cleanQuery.value
   if (!q) return emojis.serviceEmojis
   return emojis.serviceEmojis.filter((e) => e.name.toLowerCase().replace(/ё/g, 'е').includes(q))
@@ -90,7 +99,7 @@ const filteredStandard = computed(() => {
 })
 
 const recentValid = computed(() =>
-  emojis.recent.filter((k) => !emojis.resolve(k).missing).slice(0, 16),
+  emojis.recent.filter((k) => !emojis.resolve(k).missing && world.emojiKeyAllowed(k)).slice(0, 16),
 )
 
 // Static pre-grouped category map (computed once at module-level speed)
@@ -103,8 +112,8 @@ const hoveredInfo = computed(() => (hoveredKey.value ? emojis.resolve(hoveredKey
 const navItems = computed(() => {
   const items: Array<{ id: string; label: string; icon: string }> = []
   if (recentValid.value.length) items.push({ id: 'recent', label: 'Недавние', icon: 'clock' })
-  if (emojis.worldEmojis.length || canAddWorldEmoji.value) items.push({ id: 'world', label: 'Эмодзи мира', icon: 'globe' })
-  if (emojis.serviceEmojis.length) items.push({ id: 'service', label: 'Эмодзи Delve', icon: 'sparkles' })
+  if (allowWorldEmojis.value && (emojis.worldEmojis.length || canAddWorldEmoji.value)) items.push({ id: 'world', label: 'Эмодзи мира', icon: 'globe' })
+  if (allowServiceEmojis.value && emojis.serviceEmojis.length) items.push({ id: 'service', label: 'Эмодзи Delve', icon: 'sparkles' })
   for (const c of EMOJI_CATEGORIES) items.push({ id: c.id, label: c.label, icon: c.icon })
   return items
 })
@@ -121,7 +130,7 @@ function scrollToSection(id: string) {
 }
 
 function choose(key: string) {
-  emojis.rememberRecent(key)
+  if (!props.activeKeys?.has(key)) emojis.rememberRecent(key)
   emit('select', key)
   emit('close')
 }
@@ -162,6 +171,7 @@ function onKeyDown(ev: KeyboardEvent) {
 
 onMounted(() => {
   preloadTwemojiSprite()
+  activeNav.value = navItems.value[0]?.id ?? 'smileys'
   if (props.anchor && panelEl.value) {
     stopFloat = autoUpdate(props.anchor, panelEl.value, updatePos)
   }
@@ -310,6 +320,7 @@ onBeforeUnmount(() => {
                   type="button"
                   class="ep-cell"
                   :class="{ active: activeKeys?.has(k) }"
+                  :title="emojis.resolve(k).title"
                   @mouseenter="hoveredKey = k"
                   @click="choose(k)"
                 >
@@ -319,7 +330,7 @@ onBeforeUnmount(() => {
               </div>
             </div>
 
-            <div v-if="emojis.worldEmojis.length || canAddWorldEmoji" class="ep-sec" data-sec="world">
+            <div v-if="allowWorldEmojis && (emojis.worldEmojis.length || canAddWorldEmoji)" class="ep-sec" data-sec="world">
               <div class="ep-sec-head ep-sec-row">
                 <span class="ellipsis">{{ world.world?.name || 'Эмодзи мира' }}</span>
                 <div v-if="canAddWorldEmoji" class="row gap-sm" style="gap: 4px">
@@ -355,7 +366,7 @@ onBeforeUnmount(() => {
               <div v-else class="ep-world-empty">Пока нет своих эмодзи — нажмите «Добавить»</div>
             </div>
 
-            <div v-if="emojis.serviceEmojis.length" class="ep-sec" data-sec="service">
+            <div v-if="allowServiceEmojis && emojis.serviceEmojis.length" class="ep-sec" data-sec="service">
               <div class="ep-sec-head">Эмодзи Delve</div>
               <div class="ep-grid">
                 <button

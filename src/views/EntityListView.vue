@@ -395,6 +395,7 @@ async function runBulk(kind: 'visibility' | 'addTag' | 'removeTag' | 'trash') {
                   style="margin-top: 0"
                   target-kind="entity"
                   :target-id="e.id"
+                  :entity-type="e.type"
                   :reactions="e.reactions"
                   compact
                   :max-compact="3"

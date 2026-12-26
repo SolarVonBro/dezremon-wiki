@@ -57,6 +57,27 @@ export interface CustomType {
   icon: string
 }
 
+export interface WorldReactionSettings {
+  /** Master switch: completely enable or disable reactions & custom emojis in this world. */
+  enabled: boolean
+  /** Allow reactions on entity pages (hero). */
+  onEntities: boolean
+  /** Show compact reaction pills and hover quick-react bar on entity cards & table rows. */
+  showInLists: boolean
+  /** Allow reactions on additional posts inside entities. */
+  onPosts: boolean
+  /** Allow reactions on comments under entities. */
+  onComments: boolean
+  /** Empty array = all entity types allowed; non-empty = whitelist of entity type keys. */
+  allowedEntityTypes: string[]
+  /** Allow custom emojis (world + service) in reactions; false = standard Twemoji only. */
+  allowCustomEmojis: boolean
+  /** Allow global Delve service emojis in this world. */
+  allowServiceEmojis: boolean
+  /** Allow players (non-masters) to upload/delete their own world custom emojis. */
+  playersCanAddEmojis: boolean
+}
+
 export interface WorldSettings {
   /** Disabled modules (entity type keys). Everything else is on. */
   disabledTypes: string[]
@@ -64,8 +85,10 @@ export interface WorldSettings {
   /** Types players may create on their own. */
   playerCreateTypes: string[]
   playersCanPost: boolean
-  /** Players may create/delete their own custom emojis in this world (default false — masters only). */
+  /** Legacy mirror of `reactions.playersCanAddEmojis` (kept in sync for backward compatibility). */
   playersCanAddEmojis?: boolean
+  /** Owner-only global policy for emoji reactions and custom emojis in this world. */
+  reactions?: Partial<WorldReactionSettings>
   defaultVisibility: Visibility
   dashboardPins: string[]
   /** Calendar used for "current date" widgets and reminders by default. */

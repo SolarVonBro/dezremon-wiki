@@ -46,6 +46,7 @@ function isCollapsed(p: Post) { return collapsed.value[p.id] ?? p.isCollapsed }
         v-if="!editing && !isCollapsed(p)"
         target-kind="post"
         :target-id="p.id"
+        :entity-type="entity.type"
         :reactions="p.reactions"
         placement="edge"
       />
@@ -66,6 +67,7 @@ function isCollapsed(p: Post) { return collapsed.value[p.id] ?? p.isCollapsed }
         style="margin-top: 10px"
         target-kind="post"
         :target-id="p.id"
+        :entity-type="entity.type"
         :reactions="p.reactions"
         :show-add-when-empty="false"
         :readonly="editing"

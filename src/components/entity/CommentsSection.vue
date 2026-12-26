@@ -138,10 +138,10 @@ const label = computed(() => (count.value ? `${count.value} ${plural(count.value
       <p v-else-if="!rows.length" class="faint small cm-note">{{ label }}{{ canWrite ? ' — будьте первым.' : '.' }}</p>
       <div v-else class="cm-list">
         <div v-for="t in threads" :key="t.top.id" class="cm-thread">
-          <CommentItem :c="t.top" :can-write="canWrite" :article-author="entity.createdBy" :highlight="target === t.top.id"
+          <CommentItem :c="t.top" :can-write="canWrite" :article-author="entity.createdBy" :entity-type="entity.type" :highlight="target === t.top.id"
             @reply="startReply" @save="save" @remove="remove" @like="like" @link="copyLink" />
           <div v-if="t.replies.length || replyTo?.thread === t.top.id" class="cm-replies">
-            <CommentItem v-for="r in t.replies" :key="r.id" :c="r" :can-write="canWrite" :article-author="entity.createdBy" :highlight="target === r.id"
+            <CommentItem v-for="r in t.replies" :key="r.id" :c="r" :can-write="canWrite" :article-author="entity.createdBy" :entity-type="entity.type" :highlight="target === r.id"
               @reply="startReply" @save="save" @remove="remove" @like="like" @link="copyLink" />
             <div v-if="replyTo?.thread === t.top.id" class="cm-reply-box stack-sm">
               <div class="faint small"><Icon name="reply" :size="13" /> Ответ {{ nameOf(replyTo.c) }}

@@ -5,11 +5,12 @@
 
 ```
 users/{uid}                                  профиль пользователя (имя, почта, фото входа; своё фото avatar + исходник
-                                             avatarSource и кадр avatarCrop) — только сам и админы
+                                             avatarSource и кадр avatarCrop; недавние эмодзи recentEmojis) — только сам и админы
  ├─ statSets/{id}                            сохранённые наборы характеристик (Инструменты → Калькулятор характеристик)
  └─ pf2eCharacters/{id}                      персонажи PF2e (портрет, описание, списки заклинаний, инвентарь, контейнеры)
 profiles/{uid}                               публичная карточка (имя, аватар, since — без почты): get по uid всем, list нельзя
-worlds/{wid}                                 мир (сеттинг): название, описание, владелец, isPublic, settings, aclVersion
+worlds/{wid}                                 мир (сеттинг): название, описание, владелец, isPublic, settings (в т.ч.
+                                             правила реакций settings.reactions — только владелец), aclVersion
  ├─ members/{uid}                            участник: роль owner | master | player, имя, избранное
  ├─ invites/{code}                           ссылка-приглашение: роль, срок действия
  ├─ entities/{eid}                           статья любого типа (см. ниже)

@@ -26,6 +26,8 @@ const campaign = computed(() => isTag.value && isCampaignTag(props.entity))
     <HoverReactBar
       target-kind="entity"
       :target-id="entity.id"
+      :entity-type="entity.type"
+      surface="list"
       :reactions="entity.reactions"
       placement="inset"
     />
@@ -48,6 +50,7 @@ const campaign = computed(() => isTag.value && isCampaignTag(props.entity))
       <ReactionBar
         target-kind="entity"
         :target-id="entity.id"
+        :entity-type="entity.type"
         :reactions="entity.reactions"
         compact
         :max-compact="4"

@@ -22,6 +22,7 @@ const BackupPanel = defineAsyncComponent(() => import('@/components/modules/Back
 const FoundryPanel = defineAsyncComponent(() => import('@/components/modules/FoundryPanel.vue'))
 const MembersAdmin = defineAsyncComponent(() => import('@/components/admin/MembersAdmin.vue'))
 const WorldThemePicker = defineAsyncComponent(() => import('@/components/admin/WorldThemePicker.vue'))
+const WorldReactionSettings = defineAsyncComponent(() => import('@/components/reactions/WorldReactionSettings.vue'))
 const EmojiManager = defineAsyncComponent(() => import('@/components/reactions/EmojiManager.vue'))
 const route = useRoute()
 const router = useRouter()
@@ -202,7 +203,7 @@ async function publishAll(to: 'public' | 'members') {
 
 <template>
   <Teleport defer to="#crumbs"><span style="color: var(--text)">{{ !world.isMaster && tab === 'emojis' ? 'Эмодзи мира' : 'Настройки мира' }}</span></Teleport>
-  <div v-if="!world.isMaster && tab === 'emojis' && world.isMember && world.settings.playersCanAddEmojis && world.wid" class="content content-narrow">
+  <div v-if="!world.isMaster && tab === 'emojis' && world.isMember && world.reactionSettings.enabled && world.reactionSettings.allowCustomEmojis && world.reactionSettings.playersCanAddEmojis && world.wid" class="content content-narrow">
     <div class="page-head"><Icon name="smile" :size="28" /><h1>Эмодзи мира</h1></div>
     <EmojiManager scope="world" :wid="world.wid" />
   </div>
@@ -274,7 +275,6 @@ async function publishAll(to: 'public' | 'members') {
           </select>
         </label>
         <label class="check"><input type="checkbox" :checked="world.settings.playersCanPost" @change="world.updateSettings({ playersCanPost: ($event.target as HTMLInputElement).checked })" /> Игроки могут добавлять свои заметки к статьям</label>
-        <label class="check"><input type="checkbox" :checked="!!world.settings.playersCanAddEmojis" @change="world.updateSettings({ playersCanAddEmojis: ($event.target as HTMLInputElement).checked })" /> Игроки могут добавлять кастомные эмодзи мира</label>
         <label class="field"><span>Основной календарь (для дат и виджета)</span>
           <select class="input" :value="world.settings.mainCalendarId ?? ''" @change="world.updateSettings({ mainCalendarId: ($event.target as HTMLSelectElement).value || null })">
             <option value="">—</option><option v-for="c in calendars" :key="c.id" :value="c.id">{{ c.name }}</option>
@@ -352,7 +352,10 @@ async function publishAll(to: 'public' | 'members') {
       </section>
     </div>
 
-    <EmojiManager v-else-if="tab === 'emojis' && world.wid" scope="world" :wid="world.wid" />
+    <div v-else-if="tab === 'emojis' && world.wid" class="stack">
+      <WorldReactionSettings />
+      <EmojiManager scope="world" :wid="world.wid" />
+    </div>
 
     <FoundryPanel v-else-if="tab === 'foundry'" />
 

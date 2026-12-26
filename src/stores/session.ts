@@ -12,6 +12,7 @@ import { collection, collectionGroup, deleteDoc, deleteField, doc, getDoc, getDo
 import { auth, db } from '@/firebase'
 import { setUserTheme, type UserTheme } from '@/themes/apply'
 import { publishProfile } from '@/data/profileCard'
+import { useEmojis } from './emojis'
 
 export type ThemeMode = UserTheme
 
@@ -90,9 +91,11 @@ export const useSession = defineStore('session', () => {
       // refreshed only once it is known (a failed read must not publish the provider's photo over the own one)
       void readMine(u.uid).then((s) => {
         if (user.value?.uid !== u.uid) return
-        avatar.value = (s.data()?.avatar as string | undefined) ?? null
+        const d = s.data()
+        avatar.value = (d?.avatar as string | undefined) ?? null
         avatarKnown.value = true
         rememberAvatar(u.uid, avatar.value)
+        if (Array.isArray(d?.recentEmojis)) useEmojis().hydrateRemoteRecent(d.recentEmojis, d.recentEmojisAt)
         void publishProfile(u, photo.value).catch(() => {})
       }).catch(() => {
         // the record could not be read: show at least the provider's photo, but do not publish it

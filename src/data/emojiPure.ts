@@ -1,5 +1,5 @@
 // Pure helpers for custom emojis and Discord-style reactions (no Firebase/DOM imports — Node-testable).
-import type { ReactionsMap } from '@/model/types'
+import type { ReactionsMap, WorldReactionSettings, WorldSettings } from '@/model/types'
 
 export const EMOJI_MAX_BYTES = 256 * 1024 // 256 KiB (matches Discord's custom emoji limit)
 export const EMOJI_MAX_INPUT_BYTES = 8 * 1024 * 1024 // 8 MiB raw input before resizing static images
@@ -8,6 +8,94 @@ export const WORLD_EMOJI_LIMIT = 100
 export const SERVICE_EMOJI_LIMIT = 200
 export const MAX_REACTIONS_PER_TARGET = 20
 export const LEGACY_HEART_KEY = 'u_2764'
+
+export const DEFAULT_WORLD_REACTION_SETTINGS: WorldReactionSettings = {
+  enabled: true,
+  onEntities: true,
+  showInLists: true,
+  onPosts: true,
+  onComments: true,
+  allowedEntityTypes: [],
+  allowCustomEmojis: true,
+  allowServiceEmojis: true,
+  playersCanAddEmojis: false,
+}
+
+/** Normalizes partial world reaction settings, inheriting legacy `settings.playersCanAddEmojis` when present. */
+export function normalizeWorldReactionSettings(settings?: Partial<WorldSettings> | null): WorldReactionSettings {
+  const raw = settings?.reactions
+  const legacyPlayers = Boolean(settings?.playersCanAddEmojis)
+  if (!raw || typeof raw !== 'object') {
+    return { ...DEFAULT_WORLD_REACTION_SETTINGS, playersCanAddEmojis: legacyPlayers }
+  }
+  return {
+    enabled: raw.enabled !== false,
+    onEntities: raw.onEntities !== false,
+    showInLists: raw.showInLists !== false,
+    onPosts: raw.onPosts !== false,
+    onComments: raw.onComments !== false,
+    allowedEntityTypes: Array.isArray(raw.allowedEntityTypes)
+      ? [...new Set(raw.allowedEntityTypes.filter((x): x is string => typeof x === 'string' && x.length > 0))]
+      : [],
+    allowCustomEmojis: raw.allowCustomEmojis !== false,
+    allowServiceEmojis: raw.allowServiceEmojis !== false,
+    playersCanAddEmojis: raw.playersCanAddEmojis !== undefined ? Boolean(raw.playersCanAddEmojis) : legacyPlayers,
+  }
+}
+
+export type ReactionSurface = 'entity' | 'list' | 'post' | 'comment'
+
+/** Checks whether reactions are enabled on a given surface and entity type under the world's owner policy. */
+export function isReactionAllowedByWorld(
+  cfg: WorldReactionSettings,
+  surface: ReactionSurface,
+  entityType?: string | null,
+): boolean {
+  if (!cfg.enabled) return false
+  if (surface === 'entity' && !cfg.onEntities) return false
+  if (surface === 'list' && (!cfg.onEntities || !cfg.showInLists)) return false
+  if (surface === 'post' && !cfg.onPosts) return false
+  if (surface === 'comment' && !cfg.onComments) return false
+  if (cfg.allowedEntityTypes.length > 0 && entityType && !cfg.allowedEntityTypes.includes(entityType)) {
+    return false
+  }
+  return true
+}
+
+/** Checks whether an emoji key is permitted by the world's custom/service emoji policy. */
+export function isEmojiKeyAllowedByWorld(cfg: WorldReactionSettings, key: string): boolean {
+  const parsed = parseEmojiKey(key)
+  if (!parsed) return false
+  if (parsed.kind === 'unicode') return true
+  if (!cfg.allowCustomEmojis) return false
+  if (parsed.kind === 'service' && !cfg.allowServiceEmojis) return false
+  return true
+}
+
+/** Prepends `key` to recent list (deduplicated, capped to `max`). */
+export function pushRecentEmoji(current: readonly string[], key: string, max = 24): string[] {
+  if (!parseEmojiKey(key)) return [...current]
+  return [key, ...current.filter((k) => k !== key)].slice(0, max)
+}
+
+/** Selects up to `count` valid quick-react keys: user's most recent emojis first, filled from defaults. */
+export function buildQuickReactionKeys(
+  recent: readonly string[],
+  defaults: readonly string[],
+  count: number,
+  isAllowed: (key: string) => boolean,
+): string[] {
+  const out: string[] = []
+  const seen = new Set<string>()
+  const push = (k: string) => {
+    if (out.length >= count || seen.has(k) || !parseEmojiKey(k) || !isAllowed(k)) return
+    seen.add(k)
+    out.push(k)
+  }
+  for (const k of recent) push(k)
+  for (const k of defaults) push(k)
+  return out
+}
 
 export interface ParsedEmojiKey {
   kind: 'unicode' | 'world' | 'service'

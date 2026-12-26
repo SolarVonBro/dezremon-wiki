@@ -154,6 +154,7 @@ async function remove() {
       v-if="!editing"
       target-kind="entity"
       :target-id="entity.id"
+      :entity-type="entity.type"
       :reactions="entity.reactions"
       placement="inset"
     />
@@ -190,6 +191,7 @@ async function remove() {
           style="margin-top: 8px"
           target-kind="entity"
           :target-id="entity.id"
+          :entity-type="entity.type"
           :reactions="entity.reactions"
           :show-add-when-empty="false"
         />

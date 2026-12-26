@@ -18,6 +18,9 @@ import { hasSecretBlocks, mentionIds, stripSecrets } from '@/data/html'
 import { clean, excerptOf, htmlToText, now, plural, randomId, sortByName } from '@/data/util'
 import { CHAR_TAG_COLOUR, CHAR_TYPE_KIND, CHAR_TYPES, charTypeFix, charTypeOfKind, type CharTagIds, type CharType } from '@/data/charType'
 import { isCampaignTag } from '@/data/campaignTags'
+import {
+  isEmojiKeyAllowedByWorld, isReactionAllowedByWorld, normalizeWorldReactionSettings, type ReactionSurface,
+} from '@/data/emojiPure'
 import { setCustomTypes, typeDef } from '@/model/entityTypes'
 import type {
   Attribute, Ban, Comment, Entity, Invite, JoinRequest, Member, Relation, Revision, Role, Secrets, Visibility, World, WorldSettings,
@@ -102,6 +105,8 @@ export const useWorld = defineStore('world', () => {
   const canReadSecrets = computed(() => realMaster.value && !preview.value)
   const isMaster = computed(() => realMaster.value && !preview.value && !adminReadOnly.value)
   const isOwner = computed(() => role.value === 'owner' && !preview.value && !adminReadOnly.value)
+  /** Owner (or service admin in edit mode) who may change world-wide reaction & emoji policies. */
+  const canManageReactionSettings = computed(() => isOwner.value || adminEdit.value)
   const isMember = computed(() => !!role.value)
   const access = computed<Access>(() => ({ wid: wid.value ?? '', uid: uid.value, role: role.value }))
   /** Access used to decide what is shown (differs from `access` only in preview mode). */
@@ -111,6 +116,13 @@ export const useWorld = defineStore('world', () => {
   /** The member whose eyes we look through (self, or the previewed player). */
   const viewMember = computed<Member | null>(() => (preview.value?.uid ? members.value.find((m) => m.uid === preview.value!.uid) ?? null : preview.value ? null : member.value))
   const settings = computed<WorldSettings>(() => ({ ...DEFAULT_SETTINGS, ...(world.value?.settings ?? {}) }))
+  const reactionSettings = computed(() => normalizeWorldReactionSettings(settings.value))
+  function reactionsAllowed(surface: ReactionSurface, entityType?: string | null): boolean {
+    return isReactionAllowedByWorld(reactionSettings.value, surface, entityType)
+  }
+  function emojiKeyAllowed(key: string): boolean {
+    return isEmojiKeyAllowedByWorld(reactionSettings.value, key)
+  }
   /** The characters of the member we look through (self, or the previewed player) that this view can open. */
   const viewCharacters = computed(() => {
     const arr = characterIdsOf(viewMember.value).map((id) => get(id)).filter((e): e is Entity => !!e)
@@ -1049,7 +1061,7 @@ export const useWorld = defineStore('world', () => {
 
   return {
     wid, world, member, members, players, entities, relations, status, errorText, pendingWrites, lastSavedAt, secretsState,
-    uid, role, adminMode, effectiveAdminMode, adminView, adminReadOnly, adminEdit, canReadSecrets, isMaster, isOwner, isMember, access, settings, preview, realMaster, viewAccess, viewMember, viewCharacters, startPreview, stopPreview, setAdminMode, clearAdminMode, list, trash, byType, children, tags, charTagIds, campaignTags, campaignTagPref, autoCampaignTagId, recent, visibleRelations, backlinks, enabledTypes,
+    uid, role, adminMode, effectiveAdminMode, adminView, adminReadOnly, adminEdit, canReadSecrets, isMaster, isOwner, canManageReactionSettings, isMember, access, settings, reactionSettings, reactionsAllowed, emojiKeyAllowed, preview, realMaster, viewAccess, viewMember, viewCharacters, startPreview, stopPreview, setAdminMode, clearAdminMode, list, trash, byType, children, tags, charTagIds, campaignTags, campaignTagPref, autoCampaignTagId, recent, visibleRelations, backlinks, enabledTypes,
     get, getAny, canEdit, canCreate, open, close, restartSync,
     createEntity, updateEntity, deleteEntity, restoreEntity, purgeEntity, newEntityData, bulkUpdateEntities, setWorldVisibility,
     loadText, saveText, saveSecretsMeta,

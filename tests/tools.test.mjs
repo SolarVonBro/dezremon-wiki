@@ -83,9 +83,10 @@ const {
   STANDARD_EMOJIS, twemojiHex, twemojiUrlFromHex, unicodeToReactionKey,
 } = await import('../src/data/emojiCatalog.ts')
 const {
-  buildCustomEmojiKey, computeReactionToggle, isAnimatedGif, isAnimatedWebp, LEGACY_HEART_KEY,
-  MAX_REACTIONS_PER_TARGET, mergeCommentReactions, normalizeEmojiName, parseEmojiKey,
-  sortedReactionEntries, validateEmojiName,
+  buildCustomEmojiKey, buildQuickReactionKeys, computeReactionToggle, DEFAULT_WORLD_REACTION_SETTINGS,
+  isAnimatedGif, isAnimatedWebp, isEmojiKeyAllowedByWorld, isReactionAllowedByWorld, LEGACY_HEART_KEY,
+  MAX_REACTIONS_PER_TARGET, mergeCommentReactions, normalizeEmojiName, normalizeWorldReactionSettings,
+  parseEmojiKey, pushRecentEmoji, sortedReactionEntries, validateEmojiName,
 } = await import('../src/data/emojiPure.ts')
 const {
   clampEmojiPan, clampEmojiZoom, computeEmojiDrawRect, coverZoomFor, DEFAULT_EMOJI_CROP, nextRotation,
@@ -2354,6 +2355,79 @@ test('Local Twemoji WebP sprite sheet covers 100% of STANDARD_EMOJIS and emojiCr
   assert.equal(rect.scaleX, -1)
   const clamped = clampEmojiPan(10, -10, 400, 200, { zoom: 1, rotate: 0 })
   assert.ok(Math.abs(clamped.panX) <= 1 && Math.abs(clamped.panY) <= 1)
+})
+
+test('World owner reaction settings normalization, surface/type gating, emoji policy, and recent/quick keys', () => {
+  // Defaults & legacy playersCanAddEmojis inheritance
+  const def = normalizeWorldReactionSettings(undefined)
+  assert.deepEqual(def, DEFAULT_WORLD_REACTION_SETTINGS)
+  const legacy = normalizeWorldReactionSettings({ playersCanAddEmojis: true })
+  assert.equal(legacy.playersCanAddEmojis, true)
+  assert.equal(legacy.enabled, true)
+
+  // Explicit false overrides legacy mirror
+  const overridden = normalizeWorldReactionSettings({
+    playersCanAddEmojis: true,
+    reactions: { playersCanAddEmojis: false, allowedEntityTypes: ['character', 'character', 'quest'] },
+  })
+  assert.equal(overridden.playersCanAddEmojis, false)
+  assert.deepEqual(overridden.allowedEntityTypes, ['character', 'quest'])
+
+  // Global disable turns off every surface
+  const off = normalizeWorldReactionSettings({ reactions: { enabled: false } })
+  assert.equal(isReactionAllowedByWorld(off, 'entity', 'character'), false)
+  assert.equal(isReactionAllowedByWorld(off, 'list', 'character'), false)
+  assert.equal(isReactionAllowedByWorld(off, 'post', 'character'), false)
+  assert.equal(isReactionAllowedByWorld(off, 'comment', 'character'), false)
+
+  // Surface + entity type whitelist
+  const scoped = normalizeWorldReactionSettings({
+    reactions: {
+      onEntities: true,
+      showInLists: false,
+      onPosts: true,
+      onComments: false,
+      allowedEntityTypes: ['character', 'journal'],
+    },
+  })
+  assert.equal(isReactionAllowedByWorld(scoped, 'entity', 'character'), true)
+  assert.equal(isReactionAllowedByWorld(scoped, 'entity', 'location'), false)
+  assert.equal(isReactionAllowedByWorld(scoped, 'list', 'character'), false)
+  assert.equal(isReactionAllowedByWorld(scoped, 'post', 'journal'), true)
+  assert.equal(isReactionAllowedByWorld(scoped, 'post', 'location'), false)
+  assert.equal(isReactionAllowedByWorld(scoped, 'comment', 'character'), false)
+
+  // Disabling onEntities also hides list reactions
+  const noEntities = normalizeWorldReactionSettings({ reactions: { onEntities: false, showInLists: true } })
+  assert.equal(isReactionAllowedByWorld(noEntities, 'list', 'character'), false)
+
+  // Custom & service emoji key policy
+  const stdOnly = normalizeWorldReactionSettings({ reactions: { allowCustomEmojis: false } })
+  assert.equal(isEmojiKeyAllowedByWorld(stdOnly, 'u_1f525'), true)
+  assert.equal(isEmojiKeyAllowedByWorld(stdOnly, 'w_abc123'), false)
+  assert.equal(isEmojiKeyAllowedByWorld(stdOnly, 's_svc99'), false)
+
+  const noService = normalizeWorldReactionSettings({ reactions: { allowCustomEmojis: true, allowServiceEmojis: false } })
+  assert.equal(isEmojiKeyAllowedByWorld(noService, 'u_1f525'), true)
+  assert.equal(isEmojiKeyAllowedByWorld(noService, 'w_abc123'), true)
+  assert.equal(isEmojiKeyAllowedByWorld(noService, 's_svc99'), false)
+
+  // Recent emoji prepend/dedupe/cap & quick-react key selection
+  const r1 = pushRecentEmoji(['u_2764', 'u_1f525'], 'u_1f480', 3)
+  assert.deepEqual(r1, ['u_1f480', 'u_2764', 'u_1f525'])
+  const r2 = pushRecentEmoji(r1, 'u_1f525', 3)
+  assert.deepEqual(r2, ['u_1f525', 'u_1f480', 'u_2764'])
+  const r3 = pushRecentEmoji(r2, 'u_2694', 3)
+  assert.deepEqual(r3, ['u_2694', 'u_1f525', 'u_1f480'])
+  assert.deepEqual(pushRecentEmoji(r3, 'invalid', 3), r3)
+
+  const quick = buildQuickReactionKeys(
+    ['s_blocked', 'u_1f480', 'u_1f525'],
+    ['u_1f44d', 'u_2764', 'u_1f525'],
+    3,
+    (k) => isEmojiKeyAllowedByWorld(noService, k),
+  )
+  assert.deepEqual(quick, ['u_1f480', 'u_1f525', 'u_1f44d'])
 })
 
 console.log(`\n${passed} passed, ${failed} failed`)
