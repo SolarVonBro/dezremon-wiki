@@ -1,15 +1,22 @@
 <script setup lang="ts">
 import { computed, nextTick, ref } from 'vue'
 import { useWorld } from '@/stores/world'
+import { useEmojis } from '@/stores/emojis'
 import { formatDate, relativeTime } from '@/data/util'
 import { COMMENT_MAX } from '@/data/comments'
+import { mergeCommentReactions, sortedReactionEntries } from '@/data/emojiPure'
+import { toggleReaction } from '@/data/reactions'
 import Icon from '@/components/common/Icon.vue'
+import ReactionBar from '@/components/reactions/ReactionBar.vue'
+import EmojiPicker from '@/components/reactions/EmojiPicker.vue'
+import { toast } from '@/components/common/toast'
 import type { Comment } from '@/model/types'
 
-// One comment: author (→ their page), time, text with links, and the actions the viewer may take.
+// One comment: author (→ their page), time, text with links, Discord-style reactions, and the actions the viewer may take.
 const props = defineProps<{ c: Comment; canWrite: boolean; articleAuthor: string; highlight: boolean }>()
 const emit = defineEmits<{ reply: [c: Comment]; save: [c: Comment, text: string]; remove: [c: Comment]; like: [c: Comment]; link: [c: Comment] }>()
 const world = useWorld()
+const emojis = useEmojis()
 
 const mine = computed(() => props.c.createdBy === world.uid && !world.preview)
 // the author as the world knows him now (the comment keeps the name and picture of when it was written)
@@ -17,7 +24,7 @@ const author = computed(() => world.members.find((m) => m.uid === props.c.create
 const authorName = computed(() => author.value?.displayName || props.c.authorName)
 const authorPhoto = computed(() => (author.value ? author.value.photoURL : props.c.authorPhoto))
 const canDelete = computed(() => (mine.value || world.isMaster) && !props.c.removed)
-const liked = computed(() => !!world.uid && props.c.likes.includes(world.uid))
+const hasReactions = computed(() => sortedReactionEntries(mergeCommentReactions(props.c.reactions, props.c.likes)).length > 0)
 const role = computed(() => {
   const m = world.members.find((x) => x.uid === props.c.createdBy)
   if (m?.role === 'owner') return 'владелец'
@@ -30,6 +37,9 @@ const parts = computed(() => props.c.text.split(/(https?:\/\/[^\s<>"]+)/g).map((
 const editing = ref(false)
 const draft = ref('')
 const box = ref<HTMLTextAreaElement | null>(null)
+const quickPickerOpen = ref(false)
+const quickBtnEl = ref<HTMLElement | null>(null)
+
 async function startEdit() {
   draft.value = props.c.text
   editing.value = true
@@ -40,6 +50,15 @@ function save() {
   if (!draft.value.trim()) return
   if (draft.value.trim() !== props.c.text) emit('save', props.c, draft.value)
   editing.value = false
+}
+async function quickReact(key: string) {
+  if (!world.wid || !world.uid) return
+  try {
+    const action = await toggleReaction(world.wid, 'comment', props.c.id, key, world.uid)
+    if (action === 'add') emojis.rememberRecent(key)
+  } catch (e: any) {
+    toast.error(e?.code === 'permission-denied' ? 'Нет прав на реакцию' : (e?.message ?? 'Не удалось поставить реакцию'))
+  }
 }
 </script>
 
@@ -67,11 +86,32 @@ function save() {
           </div>
         </div>
         <div v-else class="cm-text"><template v-for="(p, i) in parts" :key="i"><a v-if="p.link" :href="p.v" target="_blank" rel="noopener noreferrer nofollow">{{ p.v }}</a><template v-else>{{ p.v }}</template></template></div>
+        <ReactionBar
+          v-if="!editing && hasReactions"
+          style="margin-top: 6px"
+          target-kind="comment"
+          :target-id="c.id"
+          :reactions="c.reactions"
+          :legacy-likes="c.likes"
+          :show-add-when-empty="false"
+        />
         <div v-if="!editing" class="cm-actions">
-          <button v-if="canWrite" class="cm-act" :class="{ on: liked }" :title="liked ? 'Убрать отметку' : 'Нравится'" @click="emit('like', c)">
-            <Icon name="heart" :size="14" /><span v-if="c.likes.length">{{ c.likes.length }}</span>
+          <button
+            v-if="canWrite && !hasReactions"
+            ref="quickBtnEl"
+            type="button"
+            class="cm-act"
+            title="Добавить реакцию"
+            @click="quickPickerOpen = !quickPickerOpen"
+          >
+            <Icon name="smile" :size="14" /> Реакция
           </button>
-          <span v-else-if="c.likes.length" class="cm-act static"><Icon name="heart" :size="14" />{{ c.likes.length }}</span>
+          <EmojiPicker
+            v-if="quickPickerOpen"
+            :anchor="quickBtnEl"
+            @select="quickReact"
+            @close="quickPickerOpen = false"
+          />
           <button v-if="canWrite" class="cm-act" @click="emit('reply', c)"><Icon name="reply" :size="14" /> Ответить</button>
           <button v-if="mine" class="cm-act" @click="startEdit"><Icon name="pencil" :size="13" /> Изменить</button>
           <button v-if="canDelete" class="cm-act danger" @click="emit('remove', c)"><Icon name="trash2" :size="13" /> Удалить</button>

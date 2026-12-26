@@ -13,6 +13,7 @@ import Icon from '@/components/common/Icon.vue'
 import Thumb from '@/components/common/Thumb.vue'
 import Dropdown from '@/components/common/Dropdown.vue'
 import ImageModal, { type CropKind, type ImageSavePayload } from '@/components/common/ImageModal.vue'
+import ReactionBar from '@/components/reactions/ReactionBar.vue'
 import EntitySettingsModal from './EntitySettingsModal.vue'
 import { cropOf, type CropField } from '@/data/crop'
 import { useGallery } from '@/stores/gallery'
@@ -176,6 +177,13 @@ async function remove() {
         <div v-if="tags.length" class="hero-tags">
           <RouterLink v-for="t in tags" :key="t.id" class="tag-chip" :style="{ '--tag-color': t.fields?.colour || undefined }" :to="{ name: 'entity', params: { wid: world.wid!, eid: t.id } }" :title="t.name"><span class="ellipsis">{{ t.name }}</span></RouterLink>
         </div>
+        <ReactionBar
+          v-if="!editing"
+          style="margin-top: 8px"
+          target-kind="entity"
+          :target-id="entity.id"
+          :reactions="entity.reactions"
+        />
       </div>
       <div class="entity-actions no-print">
         <button

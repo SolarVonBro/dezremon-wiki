@@ -16,19 +16,20 @@ export const SPARK = { storageBytes: 1024 ** 3, reads: 50_000, writes: 20_000, d
  * Nothing queries them on the server, so indexing them would only waste storage and write cost.
  */
 export const INDEX_EXEMPT: Record<string, string[]> = {
-  entities: ['name', 'kind', 'fields', 'attributes', 'excerpt', 'tooltip', 'links', 'aliases', 'mentions', 'tagIds', 'commentCount', 'commentedAt'],
+  entities: ['name', 'kind', 'fields', 'attributes', 'excerpt', 'tooltip', 'links', 'aliases', 'mentions', 'tagIds', 'commentCount', 'commentedAt', 'reactions', 'lastReactionKey', 'reactedAt'],
   bodies: ['html'],
   secrets: ['html', 'attributes', 'gmNotes'],
   revisions: ['html', 'name', 'createdByName'],
-  posts: ['html', 'title'],
+  posts: ['html', 'title', 'reactions', 'lastReactionKey'],
   images: ['thumb', 'name'],
   imageChunks: ['data'],
+  emojis: ['data', 'name', 'createdByName', 'mime'],
   timelineEras: ['html'],
   timelineElements: ['html'],
   questElements: ['html'],
   mapMarkers: ['html', 'points'],
   messages: ['text'],
-  comments: ['id', 'parentId', 'replyToUid', 'replyToName', 'text', 'authorName', 'authorPhoto', 'likes', 'editedAt', 'removed', 'createdAt', 'updatedAt', 'updatedBy'],
+  comments: ['id', 'parentId', 'replyToUid', 'replyToName', 'text', 'authorName', 'authorPhoto', 'likes', 'reactions', 'lastReactionKey', 'editedAt', 'removed', 'createdAt', 'updatedAt', 'updatedBy'],
   statSets: ['data'],
   pf2eCharacters: ['portrait', 'portraitSource', 'description', 'spellLists', 'inventory', 'containers', 'coins'],
   playlists: ['items'],
@@ -40,6 +41,7 @@ export const INDEX_EXEMPT: Record<string, string[]> = {
   serviceNews: ['html', 'summary', 'title', 'coverCrop'],
   serviceImages: ['thumb', 'name'],
   serviceImageChunks: ['data'],
+  serviceEmojis: ['data', 'name', 'createdByName', 'mime'],
   serviceSecrets: ['botToken', 'defaultSystemPrompt'],
   pf2eNpcs: [
     'attributes', 'perception', 'languages', 'skills', 'lores', 'ac', 'hp', 'saves',
@@ -231,7 +233,7 @@ export async function measureService(onProgress: (name: string) => void = () => 
     c.bytes += documentStorage(name, segments, data)
   }
 
-  for (const top of ['profiles', 'serviceBans', 'service', 'serviceSecrets', 'usage', 'serviceNews'] as const) {
+  for (const top of ['profiles', 'serviceBans', 'service', 'serviceSecrets', 'usage', 'serviceNews', 'serviceEmojis'] as const) {
     onProgress(top)
     const s = await getDocs(collection(db, top)).catch(() => null)
     s?.forEach((d) => add(top, [top, d.id], d.data()))

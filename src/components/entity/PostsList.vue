@@ -5,6 +5,7 @@ import { useRows } from '@/composables/useRows'
 import { VISIBILITY_SHORT } from '@/data/access'
 import Icon from '@/components/common/Icon.vue'
 import RichView from '@/components/viewer/RichView.vue'
+import ReactionBar from '@/components/reactions/ReactionBar.vue'
 import { defineAsyncComponent } from 'vue'
 const PostEditor = defineAsyncComponent(() => import('./PostEditor.vue'))
 import type { Entity, Post } from '@/model/types'
@@ -52,6 +53,14 @@ function isCollapsed(p: Post) { return collapsed.value[p.id] ?? p.isCollapsed }
       </div>
       <RichView v-if="!isCollapsed(p)" :html="p.html" />
       <div v-if="!isCollapsed(p) && p.createdBy !== entity.createdBy" class="faint small">Автор: {{ world.memberName(p.createdBy) }}</div>
+      <ReactionBar
+        v-if="!isCollapsed(p)"
+        style="margin-top: 10px"
+        target-kind="post"
+        :target-id="p.id"
+        :reactions="p.reactions"
+        :readonly="editing"
+      />
     </section>
   </template>
   <button v-if="editing && canPost && position === 'after'" class="btn btn-ghost" style="align-self: flex-start" @click="add"><Icon name="plus" :size="15" /> Добавить раздел<span class="hide-sm">&nbsp;(отдельный блок с собственной видимостью)</span></button>

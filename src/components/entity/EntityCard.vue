@@ -8,6 +8,7 @@ import { isCampaignTag } from '@/data/campaignTags'
 import { plural } from '@/data/util'
 import Icon from '@/components/common/Icon.vue'
 import Thumb from '@/components/common/Thumb.vue'
+import ReactionBar from '@/components/reactions/ReactionBar.vue'
 import type { Entity } from '@/model/types'
 
 // A card of an article in a section list. Tags show their colour as a plaque and say whether they mark a campaign.
@@ -37,6 +38,14 @@ const campaign = computed(() => isTag.value && isCampaignTag(props.entity))
         <span v-if="entity.fields?.isDead" class="badge badge-dead" style="margin-left: 4px">†</span>
       </div>
       <div v-if="entity.tooltip || entity.excerpt" class="ecard-text">{{ entity.tooltip || entity.excerpt }}</div>
+      <ReactionBar
+        target-kind="entity"
+        :target-id="entity.id"
+        :reactions="entity.reactions"
+        compact
+        :max-compact="4"
+        :show-add-when-empty="false"
+      />
     </div>
   </RouterLink>
 </template>

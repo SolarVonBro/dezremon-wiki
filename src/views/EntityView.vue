@@ -240,8 +240,8 @@ watch(() => entity.value?.name, (n) => { if (n) document.title = `${n} — ${wor
             <p>Здесь пока нет текста.</p>
             <button v-if="canEdit" class="btn btn-primary" @click="toggleEdit"><Icon name="pencil" :size="15" /> Написать статью</button>
           </div>
-          <!-- a comment bumps updatedAt too (so its number reaches every reader): that is not an edit -->
-          <div v-if="entity.updatedAt && entity.updatedAt !== entity.commentedAt" class="faint small" style="margin-top: 18px">Изменено {{ relativeTime(entity.updatedAt) }} · {{ world.memberName(entity.updatedBy) }}</div>
+          <!-- a comment or reaction bumps updatedAt too (so counts reach every reader): that is not an edit -->
+          <div v-if="entity.updatedAt && entity.updatedAt !== entity.commentedAt && entity.updatedAt !== entity.reactedAt" class="faint small" style="margin-top: 18px">Изменено {{ relativeTime(entity.updatedAt) }} · {{ world.memberName(entity.updatedBy) }}</div>
         </article>
         <PostsList :entity="entity" position="after" :editing="editing" />
         <CommentsSection v-if="!editing" :entity="entity" />

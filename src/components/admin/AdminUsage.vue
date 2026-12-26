@@ -47,6 +47,7 @@ const SVC_LABELS: Record<string, string> = {
   serviceNews: 'Новости сервиса',
   serviceImages: 'Изображения новостей (метаданные)',
   serviceImageChunks: 'Изображения новостей (файлы)',
+  serviceEmojis: 'Общие кастомные эмодзи сервиса',
   service: 'Конфиг сервиса',
   serviceSecrets: 'Секреты админ-панели (Telegram и др.)',
   serviceBans: 'Блокировки сервиса',

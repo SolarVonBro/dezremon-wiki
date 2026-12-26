@@ -19,7 +19,7 @@ const COLLECTION_LABELS: Record<string, string> = {
   entities: 'Статьи', bodies: 'Тексты статей', secrets: 'Секреты мастера', posts: 'Посты', relations: 'Связи',
   orgMembers: 'Участники организаций', inventory: 'Инвентарь', entityAbilities: 'Способности статей', questElements: 'Элементы квестов',
   reminders: 'Даты календарей', timelineEras: 'Эпохи хронологий', timelineElements: 'События хронологий', mapLayers: 'Слои карт',
-  mapGroups: 'Группы меток', mapMarkers: 'Метки карт', messages: 'Сообщения', images: 'Изображения', imageChunks: 'Части изображений',
+  mapGroups: 'Группы меток', mapMarkers: 'Метки карт', messages: 'Сообщения', images: 'Изображения', imageChunks: 'Части изображений', emojis: 'Кастомные эмодзи',
   revisions: 'История правок', bookmarks: 'Закладки', members: 'Участники', invites: 'Приглашения', users: 'Профили',
 }
 const colLabel = (k: string) => COLLECTION_LABELS[k] ?? k

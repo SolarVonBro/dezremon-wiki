@@ -59,7 +59,7 @@ async function sha256Hex(bytes: Uint8Array): Promise<string> {
 
 async function readCollection(a: Access, name: string, master: boolean): Promise<Map<string, any>> {
   const m = new Map<string, any>()
-  if (master) {
+  if (master || name === 'emojis') {
     const s = await getDocs(coll(a.wid, name))
     s.docs.forEach((d) => m.set(d.id, d.data()))
     return m
@@ -296,7 +296,7 @@ export interface BackupInspection {
 }
 
 function contentCollections(b: OpenedBackup, skip: Set<string>): string[] {
-  const ORDER = ['images', 'entities', 'bodies', 'secrets', 'relations', 'posts', 'orgMembers', 'inventory', 'entityAbilities',
+  const ORDER = ['images', 'emojis', 'entities', 'bodies', 'secrets', 'relations', 'posts', 'orgMembers', 'inventory', 'entityAbilities',
     'questElements', 'reminders', 'timelineEras', 'timelineElements', 'mapLayers', 'mapGroups', 'mapMarkers', 'messages', 'comments', 'bookmarks', 'revisions']
   const names = [...b.collections.keys()].filter((n) => !NON_CONTENT_COLLECTIONS.has(n) && !skip.has(n))
   return names.sort((x, y) => {

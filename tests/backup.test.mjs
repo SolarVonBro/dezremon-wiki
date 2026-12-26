@@ -192,10 +192,12 @@ async function test(name, fn) {
   }
 }
 
-// Multi-chunk world image (> 900 KB = 2 chunks) and service news image
+// Multi-chunk world image (> 900 KB = 2 chunks), service news image, and custom emojis
 const bigWorldImg = Buffer.alloc(IMAGE_CHUNK + 4096)
 for (let i = 0; i < bigWorldImg.length; i++) bigWorldImg[i] = (i * 31 + 7) & 0xff
 const smallNewsImg = Buffer.from([0x52, 0x49, 0x46, 0x46, 0xaa, 0xbb, 0xcc, 0xdd, 0xee])
+const worldEmojiBytes = Buffer.from([0x52, 0x49, 0x46, 0x46, 0x10, 0x20, 0x30, 0x40])
+const serviceEmojiBytes = Buffer.from([0x47, 0x49, 0x46, 0x38, 0x39, 0x61, 0x01, 0x00])
 const refTargetDb = createMockDb({})
 
 const sourceDb = createMockDb({
@@ -217,6 +219,16 @@ const sourceDb = createMockDb({
               backgroundImageId: 'img1',
               rawPayload: Buffer.from([1, 2, 3, 4]),
               originRef: refTargetDb.doc('worlds/w1/entities/e1'),
+              reactions: { u_1f525: ['u1', 'u2'], w_em1: ['u1'] },
+            },
+          },
+        },
+        emojis: {
+          em1: {
+            data: {
+              id: 'em1', scope: 'world', name: 'дракон', mime: 'image/webp', animated: false,
+              width: 128, height: 128, size: worldEmojiBytes.length, data: worldEmojiBytes,
+              createdBy: 'u1', createdAt: 1700001500, updatedAt: 1700001500, deleted: false,
             },
           },
         },
@@ -297,6 +309,15 @@ const sourceDb = createMockDb({
   },
   serviceImageChunks: {
     svc_cover1_0: { data: { imageId: 'svc_cover1', n: 0, data: smallNewsImg, createdBy: 'u1', createdAt: 1700002000 } },
+  },
+  serviceEmojis: {
+    sem1: {
+      data: {
+        id: 'sem1', scope: 'service', name: 'catjam', mime: 'image/gif', animated: true,
+        width: 128, height: 128, size: serviceEmojiBytes.length, data: serviceEmojiBytes,
+        createdBy: 'u1', createdAt: 1700002500, updatedAt: 1700002500, deleted: false,
+      },
+    },
   },
   serviceSecrets: {
     telegram: { data: { botToken: '123456:SECRET_TOKEN', chatId: '-1001234', topicId: 42 } },
@@ -498,12 +519,15 @@ hash_config {
     // Critical check: worlds/w1/users subcollection MUST NOT be created from data/users.json
     assert.equal(w1.sub.users, undefined)
 
-    // Secrets, members, bans, joinRequests, pf2eNpcs all restored
+    // Secrets, members, bans, joinRequests, pf2eNpcs, custom emojis & reactions all restored
     assert.equal(w1.sub.secrets.e1.data.gmNotes, 'Босс')
     assert.equal(w1.sub.members.u1.data.role, 'owner')
     assert.equal(w1.sub.bans.u9.data.reason, 'Спам')
     assert.equal(w1.sub.joinRequests.u2.data.status, 'pending')
     assert.equal(w1.sub.pf2eNpcs.npc1.data.level, 12)
+    assert.deepEqual(w1.sub.entities.e1.data.reactions, { u_1f525: ['u1', 'u2'], w_em1: ['u1'] })
+    assert.equal(w1.sub.emojis.em1.data.name, 'дракон')
+    assert.equal(w1.sub.emojis.em1.data.data.equals(worldEmojiBytes), true)
 
     // Multi-chunk world image rebuilt identically (2 chunks -> exact bytes!)
     const rebuiltWorldImg = Buffer.concat([w1.sub.imageChunks.img1_0.data.data, w1.sub.imageChunks.img1_1.data.data])
@@ -522,6 +546,9 @@ hash_config {
     assert.equal(targetDb.tree.serviceBans.u9.data.reason, 'Бан')
     assert.equal(targetDb.tree.serviceNews.n1.data.title, 'Релиз 1.11')
     assert.equal(targetDb.tree.serviceImageChunks.svc_cover1_0.data.data.equals(smallNewsImg), true)
+    assert.equal(targetDb.tree.serviceEmojis.sem1.data.name, 'catjam')
+    assert.equal(targetDb.tree.serviceEmojis.sem1.data.animated, true)
+    assert.equal(targetDb.tree.serviceEmojis.sem1.data.data.equals(serviceEmojiBytes), true)
     assert.equal(targetDb.tree.serviceSecrets.telegram.data.botToken, '123456:SECRET_TOKEN')
   })
 

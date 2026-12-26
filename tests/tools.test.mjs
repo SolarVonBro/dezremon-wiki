@@ -78,6 +78,15 @@ const {
   defaultCampaignFilters, defaultWorldFilters, extractCampaignFacets, extractWorldFacets,
   filterCampaigns, filterWorlds, normalizeCatalogTags,
 } = await import('../src/data/catalog.ts')
+const {
+  applySkinTone, EMOJI_CATEGORIES, hexToUnicode, lookupStandardEmoji, searchStandardEmojis,
+  STANDARD_EMOJIS, twemojiHex, twemojiUrlFromHex, unicodeToReactionKey,
+} = await import('../src/data/emojiCatalog.ts')
+const {
+  buildCustomEmojiKey, computeReactionToggle, isAnimatedGif, isAnimatedWebp, LEGACY_HEART_KEY,
+  MAX_REACTIONS_PER_TARGET, mergeCommentReactions, normalizeEmojiName, parseEmojiKey,
+  sortedReactionEntries, validateEmojiName,
+} = await import('../src/data/emojiPure.ts')
 
 let passed = 0
 let failed = 0
@@ -2218,6 +2227,100 @@ test('Campaign catalog extracts system/genres from intro, calculates free seats,
   assert.deepEqual(filterCampaigns(camps, { ...defaultCampaignFilters('relevant') }, { nowMs }).map((c) => c.id), ['c1', 'c2', 'c3'])
   assert.deepEqual(filterCampaigns(camps, { ...defaultCampaignFilters('nextSession') }, { nowMs }).map((c) => c.id), ['c2', 'c1', 'c3'])
   assert.deepEqual(filterCampaigns(camps, { ...defaultCampaignFilters('seats') }, { nowMs }).map((c) => c.id), ['c1', 'c2', 'c3'])
+})
+
+console.log('\n14. Discord-style Emoji Reactions & Custom Emojis (Twemoji, Animated Detection, Limits & Legacy Likes)')
+
+test('Twemoji hex conversion, URLs, skin tones, and Russian/English emoji search', () => {
+  assert.ok(STANDARD_EMOJIS.length >= 280)
+  assert.equal(EMOJI_CATEGORIES.length, 8)
+  assert.equal(twemojiHex('🔥'), '1f525')
+  assert.equal(twemojiHex('⚔️'), '2694')
+  assert.equal(twemojiHex('❤️'), '2764')
+  assert.equal(twemojiHex('❤️‍🔥'), '2764-fe0f-200d-1f525')
+  assert.equal(unicodeToReactionKey('🔥'), 'u_1f525')
+  assert.equal(twemojiUrlFromHex('1f525'), 'https://cdn.jsdelivr.net/gh/jdecked/twemoji@15.1.0/assets/svg/1f525.svg')
+  assert.equal(hexToUnicode('1f525'), '🔥')
+
+  const toned = applySkinTone('👍', '1f3fd')
+  assert.equal(twemojiHex(toned), '1f44d-1f3fd')
+  const looked = lookupStandardEmoji(`u_${twemojiHex(toned)}`)
+  assert.equal(looked?.slug, 'thumbsup')
+
+  // Russian (ё/е insensitive) + English shortcode search
+  assert.ok(searchStandardEmojis('огонь').some((e) => e.slug === 'fire'))
+  assert.ok(searchStandardEmojis(':crossed_swords:').some((e) => e.slug === 'crossed_swords'))
+  assert.ok(searchStandardEmojis('череп').some((e) => e.slug === 'skull'))
+  assert.ok(searchStandardEmojis('ёлка').some((e) => e.slug === 'evergreen_tree'))
+})
+
+test('Custom emoji shortcodes, keys, and binary GIF/WebP animation detection', () => {
+  assert.equal(normalizeEmojiName('  :Cat Jam! 2: '), 'cat_jam_2')
+  assert.equal(normalizeEmojiName('Дракон_Огня'), 'дракон_огня')
+  assert.equal(validateEmojiName('a').ok, false)
+  assert.equal(validateEmojiName('ok').ok, true)
+
+  assert.deepEqual(parseEmojiKey('u_1f525'), { kind: 'unicode', id: '1f525' })
+  assert.deepEqual(parseEmojiKey(buildCustomEmojiKey('world', 'abc123')), { kind: 'world', id: 'abc123' })
+  assert.deepEqual(parseEmojiKey(buildCustomEmojiKey('service', 'svc99')), { kind: 'service', id: 'svc99' })
+  assert.equal(parseEmojiKey('bad:key'), null)
+
+  // Minimal 1-frame vs 2-frame GIF binary buffers
+  const gif1 = new Uint8Array([
+    0x47, 0x49, 0x46, 0x38, 0x39, 0x61, 1, 0, 1, 0, 0x00, 0, 0,
+    0x2c, 0, 0, 0, 0, 1, 0, 1, 0, 0, 2, 2, 0x4c, 0x01, 0,
+    0x3b,
+  ])
+  const gif2 = new Uint8Array([
+    0x47, 0x49, 0x46, 0x38, 0x39, 0x61, 1, 0, 1, 0, 0x00, 0, 0,
+    0x2c, 0, 0, 0, 0, 1, 0, 1, 0, 0, 2, 2, 0x4c, 0x01, 0,
+    0x2c, 0, 0, 0, 0, 1, 0, 1, 0, 0, 2, 2, 0x4c, 0x01, 0,
+    0x3b,
+  ])
+  assert.equal(isAnimatedGif(gif1), false)
+  assert.equal(isAnimatedGif(gif2), true)
+
+  // Minimal static vs animated WebP (RIFF/WEBP + VP8X animation flag 0x02)
+  const webpStatic = new Uint8Array([
+    0x52, 0x49, 0x46, 0x46, 22, 0, 0, 0, 0x57, 0x45, 0x42, 0x50,
+    0x56, 0x50, 0x38, 0x58, 10, 0, 0, 0, 0x10, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+  ])
+  const webpAnim = new Uint8Array([...webpStatic])
+  webpAnim[20] = 0x12 // alpha + animation bit (0x02)
+  assert.equal(isAnimatedWebp(webpStatic), false)
+  assert.equal(isAnimatedWebp(webpAnim), true)
+})
+
+test('Reaction toggle transitions, distinct 20-emoji cap, sorting, and legacy comment likes merge', () => {
+  const r1 = computeReactionToggle(undefined, 'u_1f525', 'u1')
+  assert.equal(r1.action, 'add')
+  assert.deepEqual(r1.nextMap, { u_1f525: ['u1'] })
+
+  const r2 = computeReactionToggle(r1.nextMap, 'u_1f525', 'u2')
+  assert.deepEqual(r2.nextMap, { u_1f525: ['u1', 'u2'] })
+
+  const r3 = computeReactionToggle(r2.nextMap, 'u_1f525', 'u1')
+  assert.equal(r3.action, 'remove')
+  assert.deepEqual(r3.nextMap, { u_1f525: ['u2'] })
+
+  const r4 = computeReactionToggle(r3.nextMap, 'u_1f525', 'u2')
+  assert.deepEqual(r4.nextMap, {})
+
+  // Cap at 20 distinct emojis
+  const full = {}
+  for (let i = 0; i < MAX_REACTIONS_PER_TARGET; i++) full[`w_e${i}`] = ['u1']
+  assert.throws(() => computeReactionToggle(full, 'u_1f525', 'u1'), /лимит реакций/i)
+  // Still allows joining an existing emoji or removing own reaction when at 20
+  assert.equal(computeReactionToggle(full, 'w_e0', 'u2').action, 'add')
+  assert.equal(computeReactionToggle(full, 'w_e0', 'u1').action, 'remove')
+
+  // Legacy comment likes seamlessly merge into ❤️ u_2764
+  const merged = mergeCommentReactions({ u_1f525: ['u2'], [LEGACY_HEART_KEY]: ['u1'] }, ['u1', 'u3'])
+  assert.deepEqual(merged[LEGACY_HEART_KEY], ['u1', 'u3'])
+  const pills = sortedReactionEntries(merged)
+  assert.equal(pills[0].key, LEGACY_HEART_KEY)
+  assert.equal(pills[0].count, 2)
+  assert.equal(pills[1].key, 'u_1f525')
 })
 
 console.log(`\n${passed} passed, ${failed} failed`)

@@ -6,6 +6,7 @@ import {
 } from 'firebase/firestore'
 import { db } from '@/firebase'
 import { useSession } from './session'
+import { useEmojis } from './emojis'
 import { deleteCampaignTree, isServiceAdmin } from '@/data/admin'
 import { cache } from '@/data/cache'
 import { syncCollection, type SyncHandle } from '@/data/sync'
@@ -28,6 +29,7 @@ export const DEFAULT_SETTINGS: WorldSettings = {
   customTypes: [],
   playerCreateTypes: ['journal', 'note'],
   playersCanPost: true,
+  playersCanAddEmojis: false,
   defaultVisibility: 'members',
   dashboardPins: [],
   mainCalendarId: null,
@@ -40,6 +42,7 @@ export type AdminMode = 'view' | 'edit' | null
 
 export const useWorld = defineStore('world', () => {
   const session = useSession()
+  const emojis = useEmojis()
   const wid = ref<string | null>(null)
   const world = ref<World | null>(null)
   const member = ref<Member | null>(null)
@@ -251,6 +254,7 @@ export const useWorld = defineStore('world', () => {
     syncToken++
     unsubs.forEach((u) => u())
     syncs.forEach((s) => s.stop())
+    emojis.closeWorld()
     unsubs = []
     syncs = []
     world.value = null
@@ -288,6 +292,7 @@ export const useWorld = defineStore('world', () => {
       setCustomTypes(settings.value.customTypes)
       loadCampaignTagPref()
       if (!member.value && !world.value.isPublic && !isServiceAdmin(u?.uid)) { deny(id, token); return }
+      emojis.openWorld(id)
       startLive(id, token)
       const syncedAsMaster = realMaster.value
       await startSync(token)

@@ -17,7 +17,7 @@ export const BACKUP_VERSION = 1
 export const WORLD_COLLECTIONS = [
   'entities', 'bodies', 'secrets', 'posts', 'relations', 'orgMembers', 'inventory', 'entityAbilities', 'questElements',
   'reminders', 'timelineEras', 'timelineElements', 'mapLayers', 'mapGroups', 'mapMarkers', 'messages', 'comments', 'images',
-  'revisions', 'bookmarks', 'pf2eNpcs', 'members', 'invites',
+  'emojis', 'revisions', 'bookmarks', 'pf2eNpcs', 'members', 'invites',
 ] as const
 
 /** Readable only by masters: a player's export skips them. */

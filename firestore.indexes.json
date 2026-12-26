@@ -1427,6 +1427,96 @@
       "fieldPath": "agentMeta",
       "ttl": false,
       "indexes": []
+    },
+    {
+      "collectionGroup": "entities",
+      "fieldPath": "reactions",
+      "ttl": false,
+      "indexes": []
+    },
+    {
+      "collectionGroup": "entities",
+      "fieldPath": "lastReactionKey",
+      "ttl": false,
+      "indexes": []
+    },
+    {
+      "collectionGroup": "entities",
+      "fieldPath": "reactedAt",
+      "ttl": false,
+      "indexes": []
+    },
+    {
+      "collectionGroup": "posts",
+      "fieldPath": "reactions",
+      "ttl": false,
+      "indexes": []
+    },
+    {
+      "collectionGroup": "posts",
+      "fieldPath": "lastReactionKey",
+      "ttl": false,
+      "indexes": []
+    },
+    {
+      "collectionGroup": "comments",
+      "fieldPath": "reactions",
+      "ttl": false,
+      "indexes": []
+    },
+    {
+      "collectionGroup": "comments",
+      "fieldPath": "lastReactionKey",
+      "ttl": false,
+      "indexes": []
+    },
+    {
+      "collectionGroup": "emojis",
+      "fieldPath": "data",
+      "ttl": false,
+      "indexes": []
+    },
+    {
+      "collectionGroup": "emojis",
+      "fieldPath": "name",
+      "ttl": false,
+      "indexes": []
+    },
+    {
+      "collectionGroup": "emojis",
+      "fieldPath": "createdByName",
+      "ttl": false,
+      "indexes": []
+    },
+    {
+      "collectionGroup": "emojis",
+      "fieldPath": "mime",
+      "ttl": false,
+      "indexes": []
+    },
+    {
+      "collectionGroup": "serviceEmojis",
+      "fieldPath": "data",
+      "ttl": false,
+      "indexes": []
+    },
+    {
+      "collectionGroup": "serviceEmojis",
+      "fieldPath": "name",
+      "ttl": false,
+      "indexes": []
+    },
+    {
+      "collectionGroup": "serviceEmojis",
+      "fieldPath": "createdByName",
+      "ttl": false,
+      "indexes": []
+    },
+    {
+      "collectionGroup": "serviceEmojis",
+      "fieldPath": "mime",
+      "ttl": false,
+      "indexes": []
     }
   ]
 }

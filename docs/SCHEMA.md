@@ -31,6 +31,7 @@ worlds/{wid}                                 мир (сеттинг): назва
  ├─ messages/{id}         N:1 → conversation реплики разговора
  ├─ comments/{id}         N:1 → entities     комментарии под статьёй (ответы, лайки); число — entities.commentCount
  ├─ bookmarks/{id}                           закладки в боковом меню
+ ├─ emojis/{id}                              кастомные эмодзи мира (≤ 256 КБ Bytes, WebP/GIF/SVG, до 100 шт)
  ├─ images/{iid}                             метаданные изображения + миниатюра (галерея)
  └─ imageChunks/{iid}_{n} N:1 → images       байты изображения кусками ≤ 900 КБ (в Spark нет Cloud Storage)
 
@@ -57,6 +58,10 @@ rooms/{rid}                                  музыкальная комнат
 
 serviceBans/{uid}                            блокировка аккаунта администратором сервиса
 service/config                               настройки сервиса (ключ YouTube Data API для поиска в комнатах)
+serviceSecrets/{id}                          только админ: токен Telegram-бота, промпт агента, детали квоты
+serviceNews/{id}                             новости и анонсы релизов на главной странице
+serviceImages/{id}, serviceImageChunks/{id}  картинки новостей
+serviceEmojis/{id}                           общие кастомные эмодзи сервиса (≤ 256 КБ Bytes, до 200 шт)
 usage/{wid | service}                        замеры объёма: по миру и служебных данных (админка → Ресурсы)
 ```
 

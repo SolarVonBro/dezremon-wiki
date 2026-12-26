@@ -64,6 +64,8 @@ export interface WorldSettings {
   /** Types players may create on their own. */
   playerCreateTypes: string[]
   playersCanPost: boolean
+  /** Players may create/delete their own custom emojis in this world (default false — masters only). */
+  playersCanAddEmojis?: boolean
   defaultVisibility: Visibility
   dashboardPins: string[]
   /** Calendar used for "current date" widgets and reminders by default. */
@@ -234,6 +236,35 @@ export interface Entity extends Visible, Stamped {
   /** When the last comment was written: a comment also bumps updatedAt (so the count reaches every reader), and this
    *  tells «a comment» from «an edit». */
   commentedAt?: number
+  /** Discord-style emoji reactions: emojiKey (`u_<hex>`, `w_<id>`, `s_<id>`) → unique member uids. */
+  reactions?: ReactionsMap
+  /** Last toggled reaction key (used by Firestore rules to verify single-key non-master updates). */
+  lastReactionKey?: string
+  /** When the last reaction was toggled (keeps «Изменено …» from mistaking a reaction for a text edit). */
+  reactedAt?: number
+}
+
+/** Map of emojiKey (`u_<hex>`, `w_<id>`, `s_<id>`) → list of unique member uids who reacted. */
+export type ReactionsMap = Record<string, string[]>
+
+/** Custom emoji stored in `worlds/{wid}/emojis/{id}` or globally in `serviceEmojis/{id}`. */
+export interface CustomEmoji {
+  id: string
+  scope: 'world' | 'service'
+  /** Shortcode without colons (2–32 chars, lowercase Latin/Cyrillic/digits/_/-). */
+  name: string
+  mime: string
+  animated: boolean
+  width: number
+  height: number
+  size: number
+  /** Raw image bytes stored directly in Firestore (<= 256 KB); stripped after caching blob in IndexedDB. */
+  data?: unknown
+  createdBy: string
+  createdByName?: string
+  createdAt: number
+  updatedAt: number
+  deleted?: boolean
 }
 
 /**
@@ -250,8 +281,11 @@ export interface Comment extends Visible, Stamped {
   text: string
   authorName: string
   authorPhoto: string | null
-  /** uids of members who liked it */
+  /** uids of members who liked it (legacy; merged seamlessly into ❤️ `u_2764` reaction). */
   likes: string[]
+  /** Discord-style emoji reactions. */
+  reactions?: ReactionsMap
+  lastReactionKey?: string
   editedAt: number | null
   /** Deleted while it had replies: stays as «Комментарий удалён» so the thread keeps its place. */
   removed: boolean
@@ -284,6 +318,9 @@ export interface Post extends Visible, Stamped {
   position: 'before' | 'after'
   isCollapsed: boolean
   deleted: boolean
+  /** Discord-style emoji reactions. */
+  reactions?: ReactionsMap
+  lastReactionKey?: string
 }
 
 export type RelationKind = 'generic' | 'parent' | 'spouse' | 'sibling'

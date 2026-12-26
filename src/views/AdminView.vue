@@ -24,13 +24,14 @@ import type { Campaign, Member, Room, ServiceBan, ServiceConfig, TelegramNewsCon
 
 const AdminUsage = defineAsyncComponent(() => import('@/components/admin/AdminUsage.vue'))
 const AdminNews = defineAsyncComponent(() => import('@/components/admin/AdminNews.vue'))
+const EmojiManager = defineAsyncComponent(() => import('@/components/reactions/EmojiManager.vue'))
 
 const route = useRoute()
 const router = useRouter()
 const hasRooms = router.hasRoute('room')
 const session = useSession()
 const admin = computed(() => isServiceAdmin(session.user?.uid))
-type Tab = 'users' | 'worlds' | 'campaigns' | 'rooms' | 'news' | 'usage' | 'service'
+type Tab = 'users' | 'worlds' | 'campaigns' | 'rooms' | 'news' | 'emojis' | 'usage' | 'service'
 const tab = computed<Tab>(() => (route.params.tab as Tab) || 'users')
 function setTab(t: Tab) { void router.replace({ name: 'admin', params: { tab: t === 'users' ? undefined : t } }) }
 
@@ -245,6 +246,7 @@ const ROLE: Record<string, string> = { owner: 'владелец', master: 'ма�
         <button class="tab" :class="{ on: tab === 'campaigns' }" @click="setTab('campaigns')"><Icon name="swords" :size="16" /> Игры</button>
         <button class="tab" :class="{ on: tab === 'rooms' }" @click="setTab('rooms')"><Icon name="headphones" :size="16" /> Комнаты</button>
         <button class="tab" :class="{ on: tab === 'news' }" @click="setTab('news')"><Icon name="newspaper" :size="16" /> Новости</button>
+        <button class="tab" :class="{ on: tab === 'emojis' }" @click="setTab('emojis')"><Icon name="smile" :size="16" /> Эмодзи</button>
         <button class="tab" :class="{ on: tab === 'usage' }" @click="setTab('usage')"><Icon name="database" :size="16" /> Ресурсы</button>
         <button class="tab" :class="{ on: tab === 'service' }" @click="setTab('service')"><Icon name="server-cog" :size="16" /> Сервис</button>
       </div>
@@ -369,6 +371,8 @@ const ROLE: Record<string, string> = { owner: 'владелец', master: 'ма�
       </section>
 
       <AdminNews v-else-if="tab === 'news'" @open-telegram-settings="setTab('service')" />
+
+      <EmojiManager v-else-if="tab === 'emojis'" scope="service" />
 
       <AdminUsage v-else-if="tab === 'usage'" :worlds="worlds" :users="userMap" />
 

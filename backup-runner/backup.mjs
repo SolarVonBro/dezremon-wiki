@@ -44,7 +44,7 @@ const MIME_EXT = {
 const SKIP_WORLD_COLLECTIONS = new Set(['imageChunks'])
 const SKIP_ROOM_SUBCOLLECTIONS = new Set(['listeners'])
 const HANDLED_TOP_COLLECTIONS = new Set(['worlds', 'users', 'campaigns', 'rooms', 'usage', 'serviceSecrets', 'serviceImageChunks'])
-const DEFAULT_FLAT_TOP_COLLECTIONS = ['profiles', 'service', 'serviceBans', 'serviceNews', 'serviceImages']
+const DEFAULT_FLAT_TOP_COLLECTIONS = ['profiles', 'service', 'serviceBans', 'serviceNews', 'serviceImages', 'serviceEmojis']
 
 // ---------------------------------------------------------------- encoding (same rules as format.ts)
 

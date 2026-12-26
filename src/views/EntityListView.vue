@@ -12,6 +12,7 @@ import Icon from '@/components/common/Icon.vue'
 import EntityLink from '@/components/common/EntityLink.vue'
 import TreeNode from '@/components/entity/TreeNode.vue'
 import EntityCard from '@/components/entity/EntityCard.vue'
+import ReactionBar from '@/components/reactions/ReactionBar.vue'
 import MultiSelect, { type MultiOption } from '@/components/common/MultiSelect.vue'
 import { createRequest } from '@/components/layout/createRequest'
 import Dropdown from '@/components/common/Dropdown.vue'
@@ -385,7 +386,22 @@ async function runBulk(kind: 'visibility' | 'addTag' | 'removeTag' | 'trash') {
         </thead>
         <tbody>
           <tr v-for="e in items" :key="e.id" style="cursor: pointer" @click="open(e)">
-            <td><EntityLink :id="e.id" avatar /><span v-if="isCampaignTag(e)" class="badge" style="margin-left: 6px" title="Тег игры"><Icon name="swords" :size="11" /> игра</span></td>
+            <td>
+              <div class="row gap-sm wrap" style="align-items: center">
+                <EntityLink :id="e.id" avatar />
+                <span v-if="isCampaignTag(e)" class="badge" title="Тег игры"><Icon name="swords" :size="11" /> игра</span>
+                <ReactionBar
+                  v-if="e.reactions && Object.keys(e.reactions).length"
+                  style="margin-top: 0"
+                  target-kind="entity"
+                  :target-id="e.id"
+                  :reactions="e.reactions"
+                  compact
+                  :max-compact="3"
+                  :show-add-when-empty="false"
+                />
+              </div>
+            </td>
             <template v-if="type === 'tag'">
               <td><span class="tag-chip" :style="{ '--tag-color': e.fields?.colour }" :title="e.fields?.colour || 'цвет по умолчанию'">{{ e.fields?.colour || 'по умолчанию' }}</span></td>
               <td class="muted">{{ tagUse.get(e.id) ?? 0 }}</td>

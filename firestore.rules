@@ -39,6 +39,22 @@ service cloud.firestore {
         || (resource != null && resource.data.visibility == 'public');
     }
 
+    // Verifies that a non-master member toggled only their own uid on a single emoji key in `reactions`
+    // (at most 20 distinct emojis per target, no duplicate uids in the array).
+    function validReactionUpdate() {
+      let prev = resource.data.get('reactions', {});
+      let next = request.resource.data.get('reactions', {});
+      let k = request.resource.data.get('lastReactionKey', '');
+      let prevList = prev.get(k, []);
+      let nextList = next.get(k, []);
+      return k is string && k.size() >= 3 && k.size() <= 64
+        && next is map && next.size() <= 20
+        && next.diff(prev).affectedKeys().hasOnly([k])
+        && nextList is list && nextList.size() == nextList.toSet().size()
+        && nextList.toSet().difference(prevList.toSet())
+             .union(prevList.toSet().difference(nextList.toSet())).hasOnly([uid()]);
+    }
+
     function entityAfter(w, e) { return getAfter(/databases/$(database)/documents/worlds/$(w)/entities/$(e)).data; }
     function entityNow(w, e) { return get(/databases/$(database)/documents/worlds/$(w)/entities/$(e)).data; }
     function canEditEntityData(ent) {
@@ -112,6 +128,11 @@ service cloud.firestore {
       allow write: if isAdmin();
     }
     match /serviceImageChunks/{id} {
+      allow read: if true;
+      allow write: if isAdmin();
+    }
+    // Global custom emojis managed by service admins (<= 256 KB raw Bytes each, readable by everyone)
+    match /serviceEmojis/{id} {
       allow read: if true;
       allow write: if isAdmin();
     }
@@ -226,7 +247,11 @@ service cloud.firestore {
         )
           // whoever reads the article keeps its comment counter (in one batch with the comment, see comments below)
           || (isMember(w) && canRead(w, resource.data)
-              && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['commentCount', 'commentedAt', 'updatedAt']));
+              && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['commentCount', 'commentedAt', 'updatedAt']))
+          // any member who reads the article may toggle their own emoji reaction on it
+          || (isMember(w) && canRead(w, resource.data)
+              && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['reactions', 'lastReactionKey', 'reactedAt', 'updatedAt'])
+              && validReactionUpdate());
         allow delete: if isMaster(w);
       }
 
@@ -251,6 +276,12 @@ service cloud.firestore {
               && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['likes'])
               && request.resource.data.likes.toSet().difference(resource.data.likes.toSet())
                    .union(resource.data.likes.toSet().difference(request.resource.data.likes.toSet())).hasOnly([uid()]))
+          // Discord-style emoji reaction on a comment (optionally clearing own legacy like in the same tx)
+          || (isMember(w) && canRead(w, resource.data)
+              && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['reactions', 'lastReactionKey', 'likes'])
+              && validReactionUpdate()
+              && request.resource.data.get('likes', []).toSet().difference(resource.data.get('likes', []).toSet())
+                   .union(resource.data.get('likes', []).toSet().difference(request.resource.data.get('likes', []).toSet())).hasOnly([uid()]))
           // whoever edits the article carries its comments along when its visibility changes
           || (canEditEntity(w, resource.data.entityId)
               && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['visibility', 'allowedUids']));
@@ -303,6 +334,22 @@ service cloud.firestore {
         allow read, write: if isAdmin();
       }
 
+      // Custom emojis of this world (<= 256 KB raw Bytes each; readable by members and guests in public worlds)
+      match /emojis/{id} {
+        allow read: if isMember(w) || worldPublic(w) || isAdmin();
+        allow create: if isMaster(w) || (
+          isMember(w) && settings(w).get('playersCanAddEmojis', false) == true
+          && request.resource.data.createdBy == uid()
+          && request.resource.data.get('size', 0) <= 262144
+        );
+        allow update: if isMaster(w) || (
+          isMember(w) && resource.data.createdBy == uid()
+          && request.resource.data.createdBy == resource.data.createdBy
+          && request.resource.data.get('size', 0) <= 262144
+        );
+        allow delete: if isMaster(w) || (isMember(w) && resource.data.createdBy == uid());
+      }
+
       // Rows hanging off an entity. `parent` names the field that points at the owning entity.
       match /{coll}/{id} {
         function parentField() {
@@ -340,7 +387,12 @@ service cloud.firestore {
             && request.resource.data.characterId == resource.data.characterId
           ))
           && (resource.data.createdBy == uid() || parentEditable(resource.data))
-        ));
+        )
+          // any member who reads a post may toggle their own emoji reaction on it
+          || (coll == 'posts' && isMember(w) && canRead(w, resource.data)
+              && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['reactions', 'lastReactionKey'])
+              && validReactionUpdate())
+        );
         allow delete: if isChild() && (isMaster(w) || (
           isMember(w) && (resource.data.createdBy == uid() || (coll == 'orgMembers' && parentEditable(resource.data)))
         ));
