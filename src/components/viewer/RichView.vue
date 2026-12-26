@@ -16,29 +16,57 @@ const world = useWorld()
 const router = useRouter()
 const root = ref<HTMLElement | null>(null)
 
+/**
+ * Updates @mention links in place whenever `world.entities` changes, WITHOUT wiping `el.innerHTML`
+ * or touching images/spoilers/headings (so reactions, comments, and edits elsewhere never flash the page).
+ */
+function syncMentions() {
+  const el = root.value
+  if (!el) return
+  el.querySelectorAll<HTMLElement>('[data-entity-id]').forEach((node) => {
+    const id = node.getAttribute('data-entity-id')
+    if (!id) return
+    const e = world.get(id)
+    if (!e) {
+      if (node.tagName === 'A') {
+        const span = document.createElement('span')
+        span.setAttribute('data-entity-id', id)
+        if (node.hasAttribute('data-label')) span.setAttribute('data-label', node.getAttribute('data-label') ?? '')
+        span.className = 'mention mention-missing'
+        span.textContent = node.textContent ?? ''
+        span.title = 'Статья недоступна или удалена'
+        node.replaceWith(span)
+      }
+      return
+    }
+    let a: HTMLAnchorElement
+    if (node.tagName !== 'A') {
+      a = document.createElement('a')
+      a.setAttribute('data-entity-id', id)
+      if (node.hasAttribute('data-label')) a.setAttribute('data-label', node.getAttribute('data-label') ?? '')
+      a.textContent = node.textContent ?? ''
+      node.replaceWith(a)
+    } else {
+      a = node as HTMLAnchorElement
+    }
+    const nextName = a.hasAttribute('data-label') ? (a.textContent ?? e.name) : e.name
+    if (a.textContent !== nextName) a.textContent = nextName
+    const nextHref = router.resolve({ name: 'entity', params: { wid: world.wid!, eid: id } }).href
+    if (a.getAttribute('href') !== nextHref) a.href = nextHref
+    a.classList.add('mention')
+    a.classList.remove('mention-missing')
+    a.style.setProperty('--mention-color', typeDef(e.type).color)
+    a.removeAttribute('target')
+    a.removeAttribute('title')
+  })
+}
+
 async function render() {
   const el = root.value
   if (!el) return
   el.innerHTML = sanitize(props.html || '')
   await nextTick()
-  // mentions: current names, links, broken references
-  el.querySelectorAll<HTMLAnchorElement>('a[data-entity-id]').forEach((a) => {
-    const id = a.getAttribute('data-entity-id')!
-    const e = world.get(id)
-    if (!e) {
-      const span = document.createElement('span')
-      span.className = 'mention mention-missing'
-      span.textContent = a.textContent ?? ''
-      span.title = 'Статья недоступна или удалена'
-      a.replaceWith(span)
-      return
-    }
-    if (!a.hasAttribute('data-label')) a.textContent = e.name
-    a.href = router.resolve({ name: 'entity', params: { wid: world.wid!, eid: id } }).href
-    a.classList.add('mention')
-    a.style.setProperty('--mention-color', typeDef(e.type).color)
-    a.removeAttribute('target')
-  })
+  syncMentions()
   // images
   el.querySelectorAll<HTMLImageElement>('img[data-image-id]').forEach((img) => {
     const id = img.getAttribute('data-image-id')!
@@ -68,7 +96,8 @@ async function render() {
   emit('headings', hs)
 }
 
-watch(() => [props.html, world.entities], () => { void render() }, { flush: 'post' })
+watch(() => props.html, () => { void render() }, { flush: 'post' })
+watch(() => world.entities, () => { syncMentions() }, { flush: 'post' })
 watch(root, (r) => { if (r) void render() })
 
 function onClick(e: MouseEvent) {

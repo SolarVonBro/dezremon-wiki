@@ -87,6 +87,12 @@ const {
   MAX_REACTIONS_PER_TARGET, mergeCommentReactions, normalizeEmojiName, parseEmojiKey,
   sortedReactionEntries, validateEmojiName,
 } = await import('../src/data/emojiPure.ts')
+const {
+  clampEmojiPan, clampEmojiZoom, computeEmojiDrawRect, coverZoomFor, DEFAULT_EMOJI_CROP, nextRotation,
+} = await import('../src/data/emojiCrop.ts')
+const {
+  TWEMOJI_SPRITE_COLS, TWEMOJI_SPRITE_INDEX, TWEMOJI_SPRITE_PATH, twemojiSpriteStyle,
+} = await import('../src/data/twemojiSprite.ts')
 
 let passed = 0
 let failed = 0
@@ -2321,6 +2327,33 @@ test('Reaction toggle transitions, distinct 20-emoji cap, sorting, and legacy co
   assert.equal(pills[0].key, LEGACY_HEART_KEY)
   assert.equal(pills[0].count, 2)
   assert.equal(pills[1].key, 'u_1f525')
+})
+
+test('Local Twemoji WebP sprite sheet covers 100% of STANDARD_EMOJIS and emojiCrop math is exact', () => {
+  const spriteFile = path.join(process.cwd(), 'public', TWEMOJI_SPRITE_PATH)
+  assert.ok(fs.existsSync(spriteFile), `Missing sprite file: ${spriteFile}`)
+  assert.ok(fs.statSync(spriteFile).size > 100_000)
+  for (const e of STANDARD_EMOJIS) {
+    assert.notEqual(TWEMOJI_SPRITE_INDEX[e.hex], undefined, `Emoji ${e.slug} (${e.hex}) missing from sprite map`)
+  }
+  const st = twemojiSpriteStyle('1f525', 26)
+  assert.ok(st && st.width === '26px' && st.backgroundSize.includes(`${TWEMOJI_SPRITE_COLS * 26}px`))
+  assert.equal(twemojiSpriteStyle('nonexistent', 26), null)
+
+  // Crop/zoom/rotate geometry
+  assert.equal(clampEmojiZoom(0.1), 0.5)
+  assert.equal(clampEmojiZoom(99), 5)
+  assert.equal(coverZoomFor(400, 200, 0), 2)
+  assert.equal(coverZoomFor(400, 200, 90), 2)
+  assert.equal(nextRotation(270), 0)
+  const rect = computeEmojiDrawRect(400, 200, 128, { ...DEFAULT_EMOJI_CROP, zoom: 2, panX: 0.25, panY: -0.25, rotate: 90, flipX: true })
+  assert.equal(rect.drawW, 256)
+  assert.equal(rect.drawH, 128)
+  assert.equal(rect.cx, 96)
+  assert.equal(rect.cy, 32)
+  assert.equal(rect.scaleX, -1)
+  const clamped = clampEmojiPan(10, -10, 400, 200, { zoom: 1, rotate: 0 })
+  assert.ok(Math.abs(clamped.panX) <= 1 && Math.abs(clamped.panY) <= 1)
 })
 
 console.log(`\n${passed} passed, ${failed} failed`)

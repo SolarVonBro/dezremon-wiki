@@ -14,6 +14,7 @@ import {
   EMOJI_MAX_BYTES, EMOJI_MAX_INPUT_BYTES, EMOJI_STATIC_SIZE,
   isAnimatedGif, isAnimatedWebp, validateEmojiName,
 } from './emojiPure'
+import { computeEmojiDrawRect, DEFAULT_EMOJI_CROP, type EmojiCropTransform } from './emojiCrop'
 import { now, randomId } from './util'
 import type { CustomEmoji } from '@/model/types'
 
@@ -68,29 +69,122 @@ function probeImageDimensions(blob: Blob): Promise<{ width: number; height: numb
   })
 }
 
-/**
- * Validates and prepares a user-uploaded file as a custom emoji (<= 256 KB):
- * - Animated GIF / animated WebP: preserved verbatim with animation if <= 256 KB.
- * - SVG: sanitized with DOMPurify, must be <= 256 KB.
- * - Static PNG / JPG / WebP / single-frame GIF: resized to max 128x128 preserving aspect ratio & transparency.
- */
-export async function processEmojiFile(file: Blob): Promise<ProcessedEmoji> {
+function renderCroppedSquare(src: CanvasImageSource, naturalW: number, naturalH: number, side: number, crop: EmojiCropTransform): HTMLCanvasElement {
+  const c = document.createElement('canvas')
+  c.width = side
+  c.height = side
+  const ctx = c.getContext('2d')!
+  ctx.clearRect(0, 0, side, side)
+  ctx.imageSmoothingEnabled = true
+  ctx.imageSmoothingQuality = 'high'
+  const { drawW, drawH, cx, cy, rad, scaleX } = computeEmojiDrawRect(naturalW, naturalH, side, crop)
+  ctx.save()
+  ctx.translate(cx, cy)
+  if (rad) ctx.rotate(rad)
+  if (scaleX !== 1) ctx.scale(scaleX, 1)
+  ctx.drawImage(src, -drawW / 2, -drawH / 2, drawW, drawH)
+  ctx.restore()
+  return c
+}
+
+function loadHtmlImage(blob: Blob): Promise<HTMLImageElement> {
+  return new Promise((resolve, reject) => {
+    const url = URL.createObjectURL(blob)
+    const img = new Image()
+    img.onload = () => { URL.revokeObjectURL(url); resolve(img) }
+    img.onerror = () => { URL.revokeObjectURL(url); reject(new Error('Не удалось загрузить изображение')) }
+    img.src = url
+  })
+}
+
+function isNonDefaultCrop(crop?: EmojiCropTransform | null): crop is EmojiCropTransform {
+  if (!crop) return false
+  return crop.zoom !== 1 || crop.panX !== 0 || crop.panY !== 0 || crop.rotate !== 0 || crop.flipX
+}
+
+/** Quick inspection of an uploaded emoji file before cropping (checks animation, SVG, dimensions & limits). */
+export async function inspectEmojiSource(file: Blob): Promise<{
+  animated: boolean
+  isSvg: boolean
+  mime: string
+  width: number
+  height: number
+  size: number
+  previewBlob: Blob
+}> {
   if (file.size > EMOJI_MAX_INPUT_BYTES) {
     throw new Error('Файл слишком большой (максимум 8 МБ до сжатия).')
   }
   const type = (file.type || '').toLowerCase()
   const rawBytes = new Uint8Array(await file.arrayBuffer())
 
-  // SVG vector emoji
+  if (type === 'image/svg+xml') {
+    const cleanSvg = DOMPurify.sanitize(new TextDecoder().decode(rawBytes), { USE_PROFILES: { svg: true, svgFilters: true } })
+    const cleanBlob = new Blob([cleanSvg], { type: 'image/svg+xml' })
+    const img = await loadHtmlImage(cleanBlob).catch(() => null)
+    return {
+      animated: false,
+      isSvg: true,
+      mime: 'image/svg+xml',
+      width: img?.naturalWidth || 128,
+      height: img?.naturalHeight || 128,
+      size: cleanBlob.size,
+      previewBlob: cleanBlob,
+    }
+  }
+
+  const animGif = type === 'image/gif' && isAnimatedGif(rawBytes)
+  const animWebp = type === 'image/webp' && isAnimatedWebp(rawBytes)
+  if (animGif || animWebp) {
+    if (rawBytes.length > EMOJI_MAX_BYTES) {
+      const kb = Math.ceil(rawBytes.length / 1024)
+      throw new Error(`Анимированный эмодзи весит ${kb} КБ — максимум 256 КБ (уменьшите размер до 128×128 или сократите число кадров).`)
+    }
+    const mime = animGif ? 'image/gif' : 'image/webp'
+    const blob = new Blob([rawBytes], { type: mime })
+    const dims = await probeImageDimensions(blob)
+    return { animated: true, isSvg: false, mime, width: dims.width, height: dims.height, size: rawBytes.length, previewBlob: blob }
+  }
+
+  const bitmap = await createImageBitmap(file)
+  const width = bitmap.width
+  const height = bitmap.height
+  bitmap.close()
+  return { animated: false, isSvg: false, mime: type || 'image/png', width, height, size: rawBytes.length, previewBlob: file }
+}
+
+/**
+ * Validates and prepares a user-uploaded file as a custom emoji (<= 256 KB):
+ * - Animated GIF / animated WebP: preserved verbatim with animation if <= 256 KB.
+ * - Uncropped SVG: sanitized with DOMPurify, must be <= 256 KB.
+ * - Static PNG / JPG / WebP / single-frame GIF (or cropped SVG): rendered to crisp 128x128 WebP with alpha
+ *   using the requested Discord-style crop/zoom/pan/rotate/flip transform.
+ */
+export async function processEmojiFile(file: Blob, crop?: EmojiCropTransform | null): Promise<ProcessedEmoji> {
+  if (file.size > EMOJI_MAX_INPUT_BYTES) {
+    throw new Error('Файл слишком большой (максимум 8 МБ до сжатия).')
+  }
+  const type = (file.type || '').toLowerCase()
+  const rawBytes = new Uint8Array(await file.arrayBuffer())
+  const customCrop = isNonDefaultCrop(crop)
+
+  // SVG vector emoji (keep vector when uncropped; rasterize cleanly to 128x128 WebP if user zoomed/cropped)
   if (type === 'image/svg+xml') {
     const text = new TextDecoder().decode(rawBytes)
     const cleanSvg = DOMPurify.sanitize(text, { USE_PROFILES: { svg: true, svgFilters: true } })
-    const bytes = new TextEncoder().encode(cleanSvg)
-    if (bytes.length > EMOJI_MAX_BYTES) {
-      throw new Error(`SVG-эмодзи слишком большой (${Math.ceil(bytes.length / 1024)} КБ, лимит 256 КБ).`)
+    const cleanBlob = new Blob([cleanSvg], { type: 'image/svg+xml' })
+    if (!customCrop) {
+      const bytes = new TextEncoder().encode(cleanSvg)
+      if (bytes.length > EMOJI_MAX_BYTES) {
+        throw new Error(`SVG-эмодзи слишком большой (${Math.ceil(bytes.length / 1024)} КБ, лимит 256 КБ).`)
+      }
+      return { blob: cleanBlob, bytes, mime: 'image/svg+xml', animated: false, width: 128, height: 128, size: bytes.length }
     }
-    const blob = new Blob([bytes], { type: 'image/svg+xml' })
-    return { blob, bytes, mime: 'image/svg+xml', animated: false, width: 128, height: 128, size: bytes.length }
+    const img = await loadHtmlImage(cleanBlob)
+    const canvas = renderCroppedSquare(img, img.naturalWidth || 128, img.naturalHeight || 128, EMOJI_STATIC_SIZE, crop!)
+    const blob = await canvasToBlob(canvas, 'image/webp', 0.88)
+    const bytes = new Uint8Array(await blob.arrayBuffer())
+    return { blob, bytes, mime: 'image/webp', animated: false, width: EMOJI_STATIC_SIZE, height: EMOJI_STATIC_SIZE, size: bytes.length }
   }
 
   // Animated GIF or Animated WebP: keep original animation bytes (Discord-style 256 KB cap)
@@ -111,8 +205,10 @@ export async function processEmojiFile(file: Blob): Promise<ProcessedEmoji> {
   const bitmap = await createImageBitmap(file)
   try {
     let side = EMOJI_STATIC_SIZE
-    let quality = 0.86
-    let canvas = renderFitted(bitmap, side)
+    let quality = 0.88
+    let canvas = customCrop
+      ? renderCroppedSquare(bitmap, bitmap.width, bitmap.height, side, crop!)
+      : renderFitted(bitmap, side)
     let blob = await canvasToBlob(canvas, 'image/webp', quality)
     let mime = 'image/webp'
     let width = canvas.width
@@ -121,15 +217,18 @@ export async function processEmojiFile(file: Blob): Promise<ProcessedEmoji> {
     while (blob.size > EMOJI_MAX_BYTES && side > 48) {
       quality = Math.max(0.55, quality - 0.1)
       side = Math.round(side * 0.8)
-      canvas = renderFitted(bitmap, side)
+      canvas = customCrop
+        ? renderCroppedSquare(bitmap, bitmap.width, bitmap.height, side, crop!)
+        : renderFitted(bitmap, side)
       blob = await canvasToBlob(canvas, 'image/webp', quality)
       width = canvas.width
       height = canvas.height
     }
 
-    // If original PNG/WebP is already <= 128x128 and smaller than re-encoded WebP, keep original
+    // If uncropped original PNG/WebP is already <= 128x128 and smaller than re-encoded WebP, keep original
     if (
-      (type === 'image/png' || type === 'image/webp')
+      !customCrop
+      && (type === 'image/png' || type === 'image/webp')
       && Math.max(bitmap.width, bitmap.height) <= EMOJI_STATIC_SIZE
       && rawBytes.length < blob.size
       && rawBytes.length <= EMOJI_MAX_BYTES
@@ -147,6 +246,8 @@ export async function processEmojiFile(file: Blob): Promise<ProcessedEmoji> {
     bitmap.close()
   }
 }
+
+export { DEFAULT_EMOJI_CROP }
 
 // ---------- Firestore CRUD ----------
 
@@ -188,6 +289,7 @@ export async function uploadCustomEmoji(opts: {
   wid?: string
   name: string
   file: Blob
+  crop?: EmojiCropTransform | null
   uid: string
   userName: string
 }): Promise<{ meta: CustomEmoji; blob: Blob }> {
@@ -195,7 +297,7 @@ export async function uploadCustomEmoji(opts: {
   if (!v.ok) throw new Error(v.error)
   if (opts.scope === 'world' && !opts.wid) throw new Error('Мир не выбран')
 
-  const processed = await processEmojiFile(opts.file)
+  const processed = await processEmojiFile(opts.file, opts.crop)
   const id = randomId(12)
   const t = now()
   const ref = opts.scope === 'world'

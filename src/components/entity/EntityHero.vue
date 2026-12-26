@@ -14,6 +14,7 @@ import Thumb from '@/components/common/Thumb.vue'
 import Dropdown from '@/components/common/Dropdown.vue'
 import ImageModal, { type CropKind, type ImageSavePayload } from '@/components/common/ImageModal.vue'
 import ReactionBar from '@/components/reactions/ReactionBar.vue'
+import HoverReactBar from '@/components/reactions/HoverReactBar.vue'
 import EntitySettingsModal from './EntitySettingsModal.vue'
 import { cropOf, type CropField } from '@/data/crop'
 import { useGallery } from '@/stores/gallery'
@@ -148,7 +149,14 @@ async function remove() {
 </script>
 
 <template>
-  <section class="entity-hero" :class="{ 'has-header': !!entity.headerImageId }">
+  <section class="entity-hero has-hover-react" :class="{ 'has-header': !!entity.headerImageId }">
+    <HoverReactBar
+      v-if="!editing"
+      target-kind="entity"
+      :target-id="entity.id"
+      :reactions="entity.reactions"
+      placement="inset"
+    />
     <div v-if="entity.headerImageId" class="hero-img"><Thumb :id="entity.headerImageId" variant="full" :crop="cropOf(entity, 'headerCrop')" /></div>
     <div class="hero-body">
       <div v-if="entity.imageId || editing" class="hero-avatar-wrap">
@@ -183,6 +191,7 @@ async function remove() {
           target-kind="entity"
           :target-id="entity.id"
           :reactions="entity.reactions"
+          :show-add-when-empty="false"
         />
       </div>
       <div class="entity-actions no-print">

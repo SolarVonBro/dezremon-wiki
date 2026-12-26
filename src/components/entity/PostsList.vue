@@ -6,6 +6,7 @@ import { VISIBILITY_SHORT } from '@/data/access'
 import Icon from '@/components/common/Icon.vue'
 import RichView from '@/components/viewer/RichView.vue'
 import ReactionBar from '@/components/reactions/ReactionBar.vue'
+import HoverReactBar from '@/components/reactions/HoverReactBar.vue'
 import { defineAsyncComponent } from 'vue'
 const PostEditor = defineAsyncComponent(() => import('./PostEditor.vue'))
 import type { Entity, Post } from '@/model/types'
@@ -40,7 +41,14 @@ function isCollapsed(p: Post) { return collapsed.value[p.id] ?? p.isCollapsed }
 <template>
   <template v-for="p in posts" :key="p.id">
     <PostEditor v-if="editingId === p.id && canEditPost(p)" :post="p" :entity="entity" @done="editingId = null" />
-    <section v-else class="card post-card" :id="'post-' + p.id">
+    <section v-else class="card post-card has-hover-react" :id="'post-' + p.id">
+      <HoverReactBar
+        v-if="!editing && !isCollapsed(p)"
+        target-kind="post"
+        :target-id="p.id"
+        :reactions="p.reactions"
+        placement="edge"
+      />
       <div class="post-head">
         <button class="icon-btn" :title="isCollapsed(p) ? 'Развернуть' : 'Свернуть'" @click="collapsed[p.id] = !isCollapsed(p)"><Icon :name="isCollapsed(p) ? 'chevron-right' : 'chevron-down'" :size="16" /></button>
         <h3>{{ p.title || 'Без названия' }}</h3>
@@ -59,6 +67,7 @@ function isCollapsed(p: Post) { return collapsed.value[p.id] ?? p.isCollapsed }
         target-kind="post"
         :target-id="p.id"
         :reactions="p.reactions"
+        :show-add-when-empty="false"
         :readonly="editing"
       />
     </section>

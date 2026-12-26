@@ -3,8 +3,12 @@ import { computed, nextTick, onBeforeUnmount, ref } from 'vue'
 import { autoUpdate, computePosition, flip, offset, shift } from '@floating-ui/dom'
 import { useWorld } from '@/stores/world'
 import { useEmojis } from '@/stores/emojis'
-import { clearReactionEmoji, removeUserReaction, toggleReaction, type ReactionTargetKind } from '@/data/reactions'
+import {
+  applyOptimisticReactions, clearReactionEmoji, removeUserReaction, toggleReaction,
+  type ReactionTargetKind,
+} from '@/data/reactions'
 import { MAX_REACTIONS_PER_TARGET, mergeCommentReactions, sortedReactionEntries } from '@/data/emojiPure'
+import { preloadTwemojiSprite } from '@/data/twemojiSprite'
 import Icon from '@/components/common/Icon.vue'
 import EmojiGlyph from './EmojiGlyph.vue'
 import EmojiPicker from './EmojiPicker.vue'
@@ -21,14 +25,14 @@ const props = withDefaults(defineProps<{
   compact?: boolean
   /** Maximum pills displayed in compact mode before showing +N. */
   maxCompact?: number
-  /** Show the "+" add-reaction button even when there are no reactions yet. */
+  /** Show the "+" add-reaction button even when there are no reactions yet (false when HoverReactBar is used). */
   showAddWhenEmpty?: boolean
   /** Disable interactions (e.g. during entity editing or preview). */
   readonly?: boolean
 }>(), {
   compact: false,
   maxCompact: 5,
-  showAddWhenEmpty: true,
+  showAddWhenEmpty: false,
   readonly: false,
 })
 
@@ -39,11 +43,13 @@ const uid = computed(() => world.uid)
 const canReact = computed(() => !props.readonly && !!world.member && !world.preview && !world.adminReadOnly && !!world.wid && !!uid.value)
 const canModerate = computed(() => !props.readonly && world.isMaster && !world.preview && !world.adminReadOnly && !!world.wid)
 
-const mergedMap = computed(() =>
+const baseMap = computed(() =>
   props.targetKind === 'comment'
     ? mergeCommentReactions(props.reactions, props.legacyLikes)
     : (props.reactions ?? {}),
 )
+
+const mergedMap = computed(() => applyOptimisticReactions(props.targetKind, props.targetId, baseMap.value))
 
 const allPills = computed(() => sortedReactionEntries(mergedMap.value))
 const shownPills = computed(() => (props.compact ? allPills.value.slice(0, props.maxCompact) : allPills.value))
@@ -56,20 +62,20 @@ const myActiveKeys = computed(() => {
   return s
 })
 
-const busyKey = ref<string | null>(null)
+const inflightKeys = new Set<string>()
 const pickerOpen = ref(false)
 const addBtnEl = ref<HTMLElement | null>(null)
 
 async function onToggle(key: string) {
-  if (!canReact.value || !world.wid || !uid.value || busyKey.value) return
-  busyKey.value = key
+  if (!canReact.value || !world.wid || !uid.value || inflightKeys.has(key)) return
+  inflightKeys.add(key)
   try {
-    const action = await toggleReaction(world.wid, props.targetKind, props.targetId, key, uid.value)
+    const action = await toggleReaction(world.wid, props.targetKind, props.targetId, key, uid.value, baseMap.value)
     if (action === 'add') emojis.rememberRecent(key)
   } catch (e: any) {
     toast.error(e?.code === 'permission-denied' ? 'Нет прав на реакцию' : (e?.message ?? 'Не удалось поставить реакцию'))
   } finally {
-    busyKey.value = null
+    inflightKeys.delete(key)
   }
 }
 
@@ -171,7 +177,7 @@ const showBar = computed(() => allPills.value.length > 0 || (!props.compact && c
       :key="p.key"
       type="button"
       class="rpill"
-      :class="{ mine: !!uid && p.uids.includes(uid), static: !canReact, busy: busyKey === p.key }"
+      :class="{ mine: !!uid && p.uids.includes(uid), static: !canReact }"
       :title="compact ? `${emojis.resolve(p.key).title} (${p.count})` : undefined"
       @mouseenter="openTooltip(p.key, $event)"
       @mouseleave="scheduleHideTooltip"
@@ -191,6 +197,7 @@ const showBar = computed(() => allPills.value.length > 0 || (!props.compact && c
       :class="{ on: pickerOpen }"
       title="Добавить реакцию"
       aria-label="Добавить реакцию"
+      @mouseenter="preloadTwemojiSprite()"
       @click.prevent="pickerOpen = !pickerOpen"
     >
       <Icon name="smile" :size="15" />
@@ -312,9 +319,6 @@ const showBar = computed(() => allPills.value.length > 0 || (!props.compact && c
 }
 .rpill.static {
   cursor: default;
-}
-.rpill.busy {
-  opacity: 0.65;
 }
 .rpill-cnt {
   font-variant-numeric: tabular-nums;

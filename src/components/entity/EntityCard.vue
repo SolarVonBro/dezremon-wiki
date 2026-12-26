@@ -9,6 +9,7 @@ import { plural } from '@/data/util'
 import Icon from '@/components/common/Icon.vue'
 import Thumb from '@/components/common/Thumb.vue'
 import ReactionBar from '@/components/reactions/ReactionBar.vue'
+import HoverReactBar from '@/components/reactions/HoverReactBar.vue'
 import type { Entity } from '@/model/types'
 
 // A card of an article in a section list. Tags show their colour as a plaque and say whether they mark a campaign.
@@ -21,7 +22,13 @@ const campaign = computed(() => isTag.value && isCampaignTag(props.entity))
 </script>
 
 <template>
-  <RouterLink class="ecard" :class="{ 'ecard-tag': isTag }" :to="{ name: 'entity', params: { wid: world.wid!, eid: entity.id } }" :style="isTag ? { '--tag-color': colour } : undefined">
+  <RouterLink class="ecard has-hover-react" :class="{ 'ecard-tag': isTag }" :to="{ name: 'entity', params: { wid: world.wid!, eid: entity.id } }" :style="isTag ? { '--tag-color': colour } : undefined">
+    <HoverReactBar
+      target-kind="entity"
+      :target-id="entity.id"
+      :reactions="entity.reactions"
+      placement="inset"
+    />
     <div class="ecard-img">
       <Thumb :id="entity.imageId" :crop="cropOf(entity)"><Icon :name="campaign ? 'swords' : def.icon" :size="38" :style="{ color: isTag ? colour : def.color, opacity: 0.6 }" /></Thumb>
     </div>

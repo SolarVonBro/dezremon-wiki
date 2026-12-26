@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import { useEmojis } from '@/stores/emojis'
+import { twemojiSpriteStyle } from '@/data/twemojiSprite'
 
 const props = withDefaults(defineProps<{
   emojiKey: string
@@ -9,6 +10,9 @@ const props = withDefaults(defineProps<{
 
 const store = useEmojis()
 const info = computed(() => store.resolve(props.emojiKey))
+const sprite = computed(() =>
+  info.value.kind === 'unicode' ? twemojiSpriteStyle(props.emojiKey.slice(2).toLowerCase(), props.size) : null,
+)
 const imgFailed = ref(false)
 watch(() => [props.emojiKey, info.value.src], () => { imgFailed.value = false })
 </script>
@@ -20,8 +24,9 @@ watch(() => [props.emojiKey, info.value.src], () => { imgFailed.value = false })
     :style="{ width: size + 'px', height: size + 'px', fontSize: Math.round(size * 0.86) + 'px' }"
     :aria-label="info.title"
   >
+    <span v-if="sprite" class="eg-sp" :style="sprite" aria-hidden="true" />
     <img
-      v-if="info.src && !imgFailed"
+      v-else-if="info.src && !imgFailed"
       :src="info.src"
       :alt="info.fallback"
       class="eg-img"
@@ -43,6 +48,10 @@ watch(() => [props.emojiKey, info.value.src], () => { imgFailed.value = false })
   vertical-align: middle;
   line-height: 1;
   user-select: none;
+}
+.eg-sp {
+  display: block;
+  flex-shrink: 0;
 }
 .eg-img {
   width: 100%;

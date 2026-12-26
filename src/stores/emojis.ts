@@ -8,6 +8,8 @@ import {
 } from '@/data/emojis'
 import { buildCustomEmojiKey, parseEmojiKey, SERVICE_EMOJI_LIMIT, WORLD_EMOJI_LIMIT } from '@/data/emojiPure'
 import { lookupStandardEmoji, SKIN_TONES, twemojiUrlFromHex } from '@/data/emojiCatalog'
+import { preloadTwemojiSprite } from '@/data/twemojiSprite'
+import type { EmojiCropTransform } from '@/data/emojiCrop'
 import type { CustomEmoji } from '@/model/types'
 
 const RECENT_KEY = 'dw.recentEmojis.v1'
@@ -140,6 +142,7 @@ export const useEmojis = defineStore('emojis', () => {
 
   function openWorld(wid: string) {
     ensureServiceLoaded()
+    preloadTwemojiSprite()
     if (activeWid.value === wid && worldSync) return
     closeWorld()
     activeWid.value = wid
@@ -239,7 +242,7 @@ export const useEmojis = defineStore('emojis', () => {
     try { localStorage.setItem(TONE_KEY, valid) } catch { /* private mode */ }
   }
 
-  async function addEmoji(opts: { scope: 'world' | 'service'; wid?: string; name: string; file: Blob; uid: string; userName: string }) {
+  async function addEmoji(opts: { scope: 'world' | 'service'; wid?: string; name: string; file: Blob; crop?: EmojiCropTransform | null; uid: string; userName: string }) {
     const existing = opts.scope === 'world' ? worldEmojis.value : serviceEmojis.value
     const limit = opts.scope === 'world' ? WORLD_EMOJI_LIMIT : SERVICE_EMOJI_LIMIT
     if (existing.length >= limit) {
