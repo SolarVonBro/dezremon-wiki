@@ -237,7 +237,7 @@ function adminTooltip(list: AffectedListener[]): string {
 .pl-list {
   display: flex; flex-direction: column; gap: 4px;
   max-height: clamp(280px, calc(100vh - 300px), 660px);
-  overflow-y: auto; overscroll-behavior: contain; padding-right: 4px; scrollbar-width: thin;
+  overflow-y: auto; overscroll-behavior: contain; padding-right: 4px;
 }
 .pl-item { display: flex; align-items: center; gap: 10px; padding: 5px 6px; border-radius: 10px; user-select: none; flex-shrink: 0; }
 .pl-item.clickable { cursor: pointer; }
@@ -265,7 +265,7 @@ function adminTooltip(list: AffectedListener[]): string {
 .icon-btn.xs:disabled { opacity: .28; cursor: default; }
 .pl-menu { min-width: 268px; max-width: min(360px, calc(100vw - 24px)); }
 .pl-order-hint { font-size: 10.5px; font-weight: 500; text-transform: none; letter-spacing: 0; opacity: .75; }
-.pl-menu-list { display: flex; flex-direction: column; gap: 1px; max-height: min(320px, 50vh); overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; }
+.pl-menu-list { display: flex; flex-direction: column; gap: 1px; max-height: min(320px, 50vh); overflow-y: auto; overscroll-behavior: contain; }
 .pl-menu-row { display: flex; align-items: center; gap: 2px; border-radius: 6px; user-select: none; flex-shrink: 0; }
 .pl-menu-row:hover, .pl-menu-row.on { background: var(--surface-2); }
 .pl-grip { width: 20px; height: 28px; margin-left: 2px; }

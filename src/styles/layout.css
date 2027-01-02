@@ -4,7 +4,7 @@
 .shell { display: grid; grid-template-columns: var(--sidebar-w) minmax(0, 1fr); flex: 1; }
 .sidebar {
   position: sticky; top: var(--topbar-h); height: calc(100vh - var(--topbar-h)); overflow-y: auto; background: var(--surface); border-right: 1px solid var(--border);
-  display: flex; flex-direction: column; z-index: 40; scrollbar-width: thin;
+  display: flex; flex-direction: column; z-index: 40;
 }
 .sb-world { display: flex; align-items: center; gap: 10px; padding: 14px 14px 10px; text-decoration: none !important; color: var(--text); }
 .sb-world-img { width: 40px; height: 40px; border-radius: 10px; overflow: hidden; background: var(--surface-3); flex-shrink: 0; display: flex; align-items: center; justify-content: center; color: var(--accent); }
@@ -96,7 +96,7 @@
 .entity-actions { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; margin-left: auto; }
 .entity-grid { display: grid; grid-template-columns: minmax(0, 1fr) 320px; gap: 22px; align-items: start; }
 .entity-grid.no-side { grid-template-columns: minmax(0, 1fr); }
-.entity-side { display: flex; flex-direction: column; gap: 14px; position: sticky; top: calc(var(--topbar-h) + 14px); max-height: calc(100vh - var(--topbar-h) - 28px); overflow-y: auto; scrollbar-width: thin; padding-bottom: 8px; }
+.entity-side { display: flex; flex-direction: column; gap: 14px; position: sticky; top: calc(var(--topbar-h) + 14px); max-height: calc(100vh - var(--topbar-h) - 28px); overflow-y: auto; padding-bottom: 8px; }
 .entity-main { min-width: 0; display: flex; flex-direction: column; gap: 18px; }
 .facts { display: grid; grid-template-columns: auto 1fr; gap: 6px 12px; margin: 0; font-size: 14px; }
 .facts dt { color: var(--text-faint); white-space: nowrap; }

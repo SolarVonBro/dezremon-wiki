@@ -332,7 +332,7 @@ const SHOW_LABEL = { members: 'участникам', masters: 'мастерам
 /* a set height: the block asks its row for that much (the content does not count — `contain: size`) and scrolls
    inside; a taller row still stretches it */
 .db-block.fixed { min-height: var(--h); }
-.fixed .db-body { contain: size; overflow: auto; scrollbar-width: thin; }
+.fixed .db-body { contain: size; overflow: auto; }
 .fixed .db-body > * { flex: 1 0 auto; }
 .db-hero.fixed .db-body { overflow: hidden; }
 

@@ -47,6 +47,7 @@
   --shadow: 0 1px 2px rgb(19 32 57 / 6%), 0 8px 24px -6px rgb(19 32 57 / 10%);
   --shadow-lg: 0 16px 42px -6px rgb(19 32 57 / 20%);
   --secret: #6d3be0;
+  --scroll-accent: 80%;
   color-scheme: light;
 }
 
@@ -86,6 +87,7 @@
     --shadow: 0 2px 6px rgb(0 0 0 / 26%), 0 10px 24px -8px rgb(0 0 0 / 38%);
     --shadow-lg: 0 16px 40px rgb(0 0 0 / 50%);
     --secret: #a891db;
+    --scroll-accent: 50%;
     color-scheme: dark;
   }
 }
@@ -124,6 +126,7 @@
   --shadow: 0 2px 6px rgb(0 0 0 / 26%), 0 10px 24px -8px rgb(0 0 0 / 38%);
   --shadow-lg: 0 16px 40px rgb(0 0 0 / 50%);
   --secret: #a891db;
+  --scroll-accent: 50%;
   color-scheme: dark;
 }
 
@@ -145,9 +148,36 @@ button { font: inherit; color: inherit; }
 ::selection { background: color-mix(in srgb, var(--accent) 30%, transparent); }
 .icon { flex-shrink: 0; vertical-align: middle; }
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-::-webkit-scrollbar { width: 10px; height: 10px; }
-::-webkit-scrollbar-thumb { background: var(--surface-3); border-radius: 10px; border: 2px solid var(--bg); }
-::-webkit-scrollbar-track { background: transparent; }
+
+/* ============ Scrollbars ============ */
+/* Drawn from the theme's own tokens. Declared on .wtheme too: var() resolves where it is declared, so a theme shown on
+   an element (design lab, previews) needs its own copies. A theme may override any --scroll-* in its token block.
+   --scroll-accent: how much accent colour is in the thumb (light / dark token blocks above); the thumb keeps at least
+   3:1 against the page in every theme (tests/e2e_scrollbars.py).
+   Do NOT set `scrollbar-width: thin` or `scrollbar-color` on components: in Chromium either one switches the
+   ::-webkit-scrollbar styles off and the system scrollbar comes back (`scrollbar-width: none` is fine). */
+:root, .wtheme {
+  --scroll-size: 10px;
+  --scroll-thumb: color-mix(in srgb, var(--accent) var(--scroll-accent), var(--text-faint));
+  --scroll-thumb-hover: var(--accent-2);
+  --scroll-track: transparent;
+  --scroll-radius: min(var(--radius-sm), 8px);
+}
+.wtheme { --scroll-accent: 50%; } /* every world theme is dark */
+::-webkit-scrollbar { width: var(--scroll-size); height: var(--scroll-size); }
+/* the transparent border insets the thumb on any background; +2px keeps the visible corner at --scroll-radius */
+::-webkit-scrollbar-thumb {
+  background-color: var(--scroll-thumb); background-clip: padding-box; border: 2px solid transparent;
+  border-radius: calc(var(--scroll-radius) + 2px); min-width: 36px; min-height: 36px;
+}
+::-webkit-scrollbar-thumb:hover, ::-webkit-scrollbar-thumb:active { background-color: var(--scroll-thumb-hover); }
+::-webkit-scrollbar-track { background: var(--scroll-track); }
+::-webkit-scrollbar-corner { background: transparent; }
+/* Firefox: the standard properties only */
+@supports not selector(::-webkit-scrollbar) {
+  * { scrollbar-color: var(--scroll-thumb) var(--scroll-track); }
+  body * { scrollbar-width: thin; }
+}
 
 /* ============ Layout helpers ============ */
 .row { display: flex; align-items: center; }
@@ -248,7 +278,7 @@ kbd { font: 12px var(--font-mono); padding: 1px 5px; border: 1px solid var(--bor
   min-width: 200px; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius);
   box-shadow: var(--shadow-lg); padding: 5px; display: flex; flex-direction: column;
 }
-.menu-scroll { max-height: 340px; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; }
+.menu-scroll { max-height: 340px; overflow-y: auto; overscroll-behavior: contain; }
 .menu-icons { flex-direction: row; min-width: 0; gap: 2px; }
 .menu-item {
   display: flex; align-items: center; gap: 8px; padding: 7px 10px; border: 0; background: none; text-align: left;

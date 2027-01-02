@@ -210,7 +210,7 @@
   --font-ui: 'PT Mono', Consolas, monospace;
   --font-text: 'PT Sans', system-ui, sans-serif;
   --font-head: 'Press Start 2P', 'PT Mono', monospace;
-  --radius: 6px; --radius-sm: 4px;
+  --radius: 6px; --radius-sm: 4px; --scroll-radius: 0px;
   --frame: #eef1ff;
   --win: linear-gradient(180deg, #2a3ca3 0%, #16206a 100%);
   --bg: #0b0d1f; --surface: #16206a; --surface-2: #1d2a85; --surface-3: #2a3ca3;
